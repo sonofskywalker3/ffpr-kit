@@ -772,7 +772,7 @@ class Port(SnesPort):
             if k == ("content", 0):
                 # nothing of its own: 0 gil. With no content at all the game fails as the chest opens, before it sets the
                 # chest's flag: the chest could be opened again, and nothing that counts chests saw it
-                want = {"content_id": self.GIL_CONTENT, "content_num": 0, "message_key": ""}
+                want = {"content_id": 1, "content_num": 0, "message_key": ""}
             parties = None if mpair is None else [self.idm.party(mpair[0]), 0 if mpair[1] == mpair[0] else self.idm.party(mpair[1])]
             for e in found[i]:
                 if e["key"] != k or k == ("content", 0):
