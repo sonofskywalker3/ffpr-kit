@@ -265,9 +265,10 @@ whose last warp leaves the party on another step trigger starts that one at once
 (`party_ff5.goes_on`): both events are run for the record. Evidence is kept as `start/<state>/event:<N>`.
 
 `--only DIR` takes a port folder as it is (one made before a fix, to see its fault again), kept out of the evidence;
-`--blind` plays without a graphics device at three times the game's clock, several times as fast on a machine that other
-runs share (with graphics a second of game time takes 60 frames, and three games at once draw 10 to 45): the way to
-play these, since nothing here is judged by a picture. `--dll FILE` takes a host build made already; `--logs FILE ...` judges the run logs of the same cases again without
+`--blind` plays without a graphics device, several times as fast on a machine that other runs share (a second of game time
+takes 60 frames, and with graphics three games at once draw 10 to 45): the way to play these, since nothing here is judged by
+a picture. The cases run at three times the game's clock (`turbo 3`), the New Game before them at the runner's own: at 3 it never
+loads its first map. `--dll FILE` takes a host build made already; `--logs FILE ...` judges the run logs of the same cases again without
 playing them. All of a seed's starts: about 600 cases. Name the states to queue them one by one (`--starts full`, then
 `--starts krile`, ...): each is a batch of its own, and other runs get the machine in between.
 
