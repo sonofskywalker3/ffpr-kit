@@ -289,8 +289,8 @@ FAIL = r"walk error|error: snesev|error: walk"
 def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=90, blind=False):
     """A tools/test_batch.py batch: the port installed on the host build (the workshop's tools/ff5_port_check.py
     setup, which a remote machine's runner turns into its own install), a New Game, the cases. bits: {case id: hex}.
-    blind: no graphics device, and 3/60 s of game time a frame: several times as fast on a shared machine, where drawing
-    holds the frames up and the runner's usual 1/60 s a frame makes the game slower than real time."""
+    blind: no graphics device, for a shared machine, where drawing holds the frames up and the runner's 1/60 s of game
+    time a frame makes the game slower than real time. (Not a faster clock as well: see docs/port-audit.md.)"""
     runs, k = [], 0
     while k < len(todo):
         # (a chain of plays stays in one launch, one longer than the limit too)
@@ -317,7 +317,7 @@ def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=9
                 cmd += f" near={c['near'][0]},{c['near'][1]}"
             reqs.append({"id": c["id"], "from": f"{c['kind']}: {c['key']}",
                          "steps": [cmd, f"until walk (done|error) {c['id']} {seconds * 3 + 60} check snesev walk status every 0.5"],
-                         "pass": [f"walk done {c['id']} "], "fail": FAIL, **({"turbo": 3} if blind else {})})
+                         "pass": [f"walk done {c['id']} "], "fail": FAIL})
         run = {"name": f"{name}-{len(runs) + 1}", "kind": "kit", "game": "ff5", "graphics": not blind, "reuse": False,
                "minutes": int(6 + len(part) * 0.5), "reqfile": "battleoptions_test.request",
                "setup": [["python", "tools/ff5_port_check.py", "setup", port_dir.replace("\\", "/"), dll.replace("\\", "/")]],
