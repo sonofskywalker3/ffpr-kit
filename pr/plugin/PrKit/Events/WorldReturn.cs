@@ -31,9 +31,12 @@ namespace PrKit.Events
             Hooks.Patch(harmony, AccessTools.DeclaredMethod(typeof(External.Telepo), "CastTelepo", new[] { typeof(MainCore) }),
                 typeof(WorldReturn), prefix: nameof(Cast_Prefix));
             Hooks.Patch(harmony, typeof(OwnedCharacterClient), "UseNontarget", typeof(WorldReturn), prefix: nameof(Spell_Prefix));
-            Harness.Register("worldreturn", _ => $"worldreturn: {(On ? "on" : "off")}; left {Text(SnesEventRunner.State?.Left)}; lands " +
-                $"{(Spot() is { } s ? $"PR map {s.PrMap} point {s.Point}" : "nowhere")}; last: {last}",
-                "worldreturn: the world spot a hosted port's Teleport goes back to (SNES map, cell), where that lands, and the last use");
+            Harness.Register("worldreturn", args =>
+            {
+                if (args.Length > 0 && args[0] == "forget" && SnesEventRunner.State is { } state) state.Left = null;
+                return $"worldreturn: {(On ? "on" : "off")}; left {Text(SnesEventRunner.State?.Left)}; lands " +
+                    $"{(Spot() is { } s ? $"PR map {s.PrMap} point {s.Point}" : "nowhere")}; last: {last}";
+            }, "worldreturn [forget]: the world spot a hosted port's Teleport goes back to (SNES map, cell), where that lands, and the last use; forget: as in a save that has none");
         }
 
         static bool On => SnesEventRunner.Package is { } p && p.WorldArrivals.Count > 0;

@@ -23,7 +23,7 @@ namespace PrKit.Events
         readonly PrScriptBuilder script = new PrScriptBuilder(ScriptName);
         readonly Dictionary<int, SnesEventPackage.Ops> afterWarp = new Dictionary<int, SnesEventPackage.Ops>();
         readonly Dictionary<int, List<PrScriptBuilder.Op>> idle = new Dictionary<int, List<PrScriptBuilder.Op>>();
-        bool playing;
+        bool playing, startedInPlayer;
         int playedFrame;
         public int Scripts { get; private set; }            // scripts played so far
         public string LastScript = "";                       // the last script's ops (Dump), for the trace
@@ -50,6 +50,7 @@ namespace PrKit.Events
             {
                 if (Time.frameCount - playedFrame < 2 || MapScripts.MainCoreAlive(integ)) return;
                 playing = false;
+                if (startedInPlayer) FieldMaps.EndEventState();
             }
             if (script.Empty || integ == null || MapScripts.Busy) return;
             string json;
@@ -62,6 +63,7 @@ namespace PrKit.Events
             ICallbacks cb = null;
             try { cb = new Last.Battle.EventCallBacks().Cast<ICallbacks>(); }
             catch (Exception) { }
+            startedInPlayer = FieldMaps.MainGameState == SubSceneManagerMainGame.State.Player;
             integ.SetScriptName($"{ScriptName}_{Scripts}");
             integ.Execute(json, cb, true);
             playing = true;
