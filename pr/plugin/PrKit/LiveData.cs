@@ -36,11 +36,11 @@ namespace PrKit
         //    splash screen fills them (SceneSplash.SetupOptimizedMasterData), so its calls are made again, in its
         //    order; each starts from an empty table
         // Without this the game kept the caps, levels, resistances and pictures of the tables it started with.
-        static readonly (string What, System.Action Build)[] Lookups =
+        public static readonly Dictionary<string, System.Action> Caches = new Dictionary<string, System.Action>
         {
-            ("caps", () => GameConstantIntUtility.gameConstantIntsDic = null),
-            ("levels", () => { ExpUtility.masterList = null; ExpUtility.cacheMaster?.Clear(); }),
-            ("groups", () =>
+            ["game_constant_int"] = () => GameConstantIntUtility.gameConstantIntsDic = null,
+            ["exp_table"] = () => { ExpUtility.masterList = null; ExpUtility.cacheMaster?.Clear(); },
+            ["the groups"] = () =>
             {
                 GroupMasterUtility.Reset();
                 GroupMasterUtility.SetupActiveAttributeList();
@@ -48,20 +48,20 @@ namespace PrKit
                 GroupMasterUtility.SetupResistanceAttributeDic();
                 GroupMasterUtility.SetupResistanceConditionDic();
                 GroupMasterUtility.SetupSpeciesDictionary();
-            }),
-            ("statuses", () =>
+            },
+            ["condition"] = () =>
             {
                 ConditionUtility.SetUpMaster();
                 ConditionUtility.SetUpCancellionCondition();
                 ConditionUtility.SetUpNegateCondition();
                 ConditionUtility.SetUpInvalidCondition();
-            }),
-            ("picture names", CharacterAssetNameProvider.SetupAssetNames),
+            },
+            ["character_asset"] = CharacterAssetNameProvider.SetupAssetNames,
         };
 
         static void RebuildLookups()
         {
-            foreach (var (what, build) in Lookups)
+            foreach (var (what, build) in Caches)
                 try { build(); }
                 catch (Exception e) { Kit.Warn($"[live] the game's lookup of {what} not rebuilt: {(e.InnerException ?? e).Message}"); }
         }
@@ -82,7 +82,7 @@ namespace PrKit
         {
             var found = new Dictionary<string, string>();
             foreach (var kv in MasterManager.Instance.GetList<ExpTable>())
-                if (kv.Value is { } r) found[$"exp {r.Id}"] = $"{ExpUtility.GetLevelExp(r.GroupId, r.Lv, (Last.Defaine.Master.ExpTableType)r.TypeId)}";
+                if (kv.Value is { } r) found[$"exp {r.Id}"] = $"{ExpUtility.GetExpLevel(r.GroupId, r.TotalExp, (Last.Defaine.Master.ExpTableType)r.TypeId)}";
             foreach (var kv in MasterManager.Instance.GetList<AttributeGroup>())
                 if (kv.Value is { } r)
                     found[$"element group {r.Id}"] = Of(GroupMasterUtility.s_resistance_attributes, r.GroupId, r.AttributeId) +
