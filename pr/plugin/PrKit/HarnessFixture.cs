@@ -42,7 +42,7 @@ namespace PrKit
             Harness.Register("pace", Pace, "pace [KEY1 KEY2 [frames [seconds]]]: walk back and forth (up/down, 24 frames each way) " +
                 "until the place's own random encounter starts or the time is up (90 s)");
             Harness.Register("fixture", Run,"fixture [join|leave ID.. | level ID|party LV | give CONTENT COUNT.. | gil N | name ID NAME | optimize ID|party | " +
-                "job ID JOB | spells | learn ID ABILITY.. | abilities ID|party | flags CAT:I=V.. | heal | items CONTENT.. | vehicles | mount NAME | dismount | saves LIST]: put the game at a story point through its own calls " +
+                "job ID JOB | spells | learn ID ABILITY.. | abilities ID|party | flags CAT:I=V.. | heal | hurt [HP] | items CONTENT.. | vehicles | mount NAME | dismount | saves LIST]: put the game at a story point through its own calls " +
                 "(party, levels by experience, items, Optimize, jobs, flags); items: how many of each content the party holds, " +
                 "and its gil (read only; gil N sets it); vehicles: the save's vehicles as the game stores them (read only); no argument: the party");
         }
@@ -368,8 +368,16 @@ namespace PrKit
                     }
                     return Describe();
                 }
+                case "hurt":
+                {
+                    // everyone owned, the reserve too, down to this HP (1): what an inn or a full heal then has to do
+                    int hp = a.Length > 1 ? int.Parse(a[1]) : 1;
+                    foreach (var c in Owned())
+                        if (c.Parameter != null) c.Parameter.CurrentHP = Math.Min(c.Parameter.CurrentHP, hp);
+                    return Describe();
+                }
             }
-            return "error: fixture [join|leave|level|give|gil|name|optimize|job|spells|learn|flags|heal]";
+            return "error: fixture [join|leave|level|give|gil|name|optimize|job|spells|learn|flags|heal|hurt]";
         }
     }
 }

@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using Last.Data;
 using Last.Data.Master;
 using Last.Management;
+using Last.Systems;
 using UnityEngine;
 
 namespace PrKit
@@ -26,15 +28,73 @@ namespace PrKit
         static readonly Dictionary<string, Dictionary<int, string>> appliedRows = new Dictionary<string, Dictionary<int, string>>();
         static readonly Dictionary<string, string> appliedText = new Dictionary<string, string>();
 
-        // Lookups the game builds once from a table's rows and keeps (it holds the row objects it saw
-        // first, and a table set here gets new ones): dropped after rows of their table are set, so the
-        // game builds them again from the new rows. GameConstantIntUtility's key -> row dictionary is
-        // where every cap comes from (MAX_ATTACK, MAX_LV, MAX_STRNGTH...): without this a table set in
-        // game kept the caps of the tables the game started with.
-        public static readonly Dictionary<string, System.Action> Caches = new Dictionary<string, System.Action>
+        // Lookups the game builds once from the tables and keeps (they hold the row objects the game saw first,
+        // and a table set here gets new ones): built again after rows are set.
+        //  * GameConstantIntUtility: every cap (MAX_ATTACK, MAX_LV...), built at its first use
+        //  * ExpUtility: the experience curve every level-up is judged by, built at its first use
+        //  * the groups (elements, statuses, species, battle flags) and the characters' picture names: the
+        //    splash screen fills them (SceneSplash.SetupOptimizedMasterData), so its calls are made again, in its
+        //    order; each starts from an empty table
+        // Without this the game kept the caps, levels, resistances and pictures of the tables it started with.
+        static readonly (string What, System.Action Build)[] Lookups =
         {
-            ["game_constant_int"] = () => Last.Systems.GameConstantIntUtility.gameConstantIntsDic = null,
+            ("caps", () => GameConstantIntUtility.gameConstantIntsDic = null),
+            ("levels", () => { ExpUtility.masterList = null; ExpUtility.cacheMaster?.Clear(); }),
+            ("groups", () =>
+            {
+                GroupMasterUtility.Reset();
+                GroupMasterUtility.SetupActiveAttributeList();
+                GroupMasterUtility.SetupBattleFlagGroupList();
+                GroupMasterUtility.SetupResistanceAttributeDic();
+                GroupMasterUtility.SetupResistanceConditionDic();
+                GroupMasterUtility.SetupSpeciesDictionary();
+            }),
+            ("statuses", () =>
+            {
+                ConditionUtility.SetUpMaster();
+                ConditionUtility.SetUpCancellionCondition();
+                ConditionUtility.SetUpNegateCondition();
+                ConditionUtility.SetUpInvalidCondition();
+            }),
+            ("picture names", CharacterAssetNameProvider.SetupAssetNames),
         };
+
+        static void RebuildLookups()
+        {
+            foreach (var (what, build) in Lookups)
+                try { build(); }
+                catch (Exception e) { Kit.Warn($"[live] the game's lookup of {what} not rebuilt: {(e.InnerException ?? e).Message}"); }
+        }
+
+        // For the tests: how many of the table rows behind the kept lookups are found there as in lookups built anew
+        // (which it leaves built, so a second call finds all of them).
+        public static string CheckLookups()
+        {
+            var had = LookupsNow();
+            RebuildLookups();
+            var want = LookupsNow();
+            var wrong = want.Where(kv => !had.TryGetValue(kv.Key, out var v) || v != kv.Value).Select(kv => kv.Key).ToList();
+            return $"lookups: {want.Count - wrong.Count}/{want.Count} as the tables" +
+                   (wrong.Count > 0 ? $" (first wrong: {wrong[0]}: {(had.TryGetValue(wrong[0], out var h) ? h : "none")}, should be {want[wrong[0]]})" : "");
+        }
+
+        static Dictionary<string, string> LookupsNow()
+        {
+            var found = new Dictionary<string, string>();
+            foreach (var kv in MasterManager.Instance.GetList<ExpTable>())
+                if (kv.Value is { } r) found[$"exp {r.Id}"] = $"{ExpUtility.GetLevelExp(r.GroupId, r.Lv, (Last.Defaine.Master.ExpTableType)r.TypeId)}";
+            foreach (var kv in MasterManager.Instance.GetList<AttributeGroup>())
+                if (kv.Value is { } r)
+                    found[$"element group {r.Id}"] = Of(GroupMasterUtility.s_resistance_attributes, r.GroupId, r.AttributeId) +
+                        (GroupMasterUtility.s_active_attribute_lists.ContainsKey(r.GroupId) &&
+                         GroupMasterUtility.s_active_attribute_lists[r.GroupId].Contains(r.AttributeId) ? " listed" : "");
+            foreach (var kv in MasterManager.Instance.GetList<ConditionGroup>())
+                if (kv.Value is { } r) found[$"status group {r.Id}"] = Of(GroupMasterUtility.s_resistance_conditions, r.GroupId, r.ConditionId);
+            return found;
+        }
+
+        static string Of(Il2CppSystem.Collections.Generic.Dictionary<int, Il2CppSystem.Collections.Generic.Dictionary<int, int>> groups, int group, int id) =>
+            groups.ContainsKey(group) && groups[group].ContainsKey(id) ? $"{groups[group][id]}" : "none";
 
         public struct Result
         {
@@ -85,6 +145,7 @@ namespace PrKit
                 }
                 ApplyTable(mm, table, rows.Values, ref r);
             }
+            if (r.Rows > 0) RebuildLookups();
             var text = Path.Combine(dir, MessageDir);
             if (MessageManager.Instance != null)
             {
@@ -188,7 +249,6 @@ namespace PrKit
                 var template = Activator.CreateInstance(type);
                 var create = type.GetMethod("CreateMaster", new[] { typeof(string) });
                 var cast = template.GetType().GetMethod("TryCast").MakeGenericMethod(type);
-                int before = r.Rows;
                 foreach (var line in lines)
                 {
                     int comma = line.IndexOf(',');
@@ -201,11 +261,6 @@ namespace PrKit
                     r.Rows++;
                 }
                 r.Tables++;
-                if (r.Rows > before && Caches.TryGetValue(table, out var drop))
-                {
-                    drop();
-                    Kit.Info($"[live] {table}: the game's lookup of it rebuilt ({r.Rows - before} rows)");
-                }
             }
             catch (Exception e)
             {

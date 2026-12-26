@@ -1575,6 +1575,10 @@ by its graphics pointer, not its pixels) for an input with no graphics.
   That rebuilds Magicite's registry (`MagiciteLive`: Magicite's own GenOurFiles/FillOurFiles again, so new
   and dropped files take effect). It sets the port's tables and texts, and puts back to the game's own any
   row or text the earlier port changed and this one doesn't (`LiveData.Apply(dir, vanillaDir)`, `LiveData.Note`).
+  The game keeps lookups it built from the tables it started with: the caps, the experience curve, the element and
+  status groups, the characters' picture names. `LiveData.Apply` builds them again whenever it set a row, so a seed
+  taken in at the title screen levels, resists and looks as after a restart; `LiveData.CheckLookups()` counts them for
+  a mod's own seed check (2026-12-26).
   It also reloads the port hosts (`FeatureHost.ReloadPort`: the event VM reads its package again, and hosts
   that found no port at load start now). An AI or engine package that a host already runs still needs a restart.
   **Which plugin hosts a port** (2026-12-16, `PortClaim.cs`): each kit plugin compiles its own kit copy, and

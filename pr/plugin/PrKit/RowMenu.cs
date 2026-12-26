@@ -26,8 +26,16 @@ namespace PrKit
                 Kit.Warn("[kit rows] the Formation menu is not as expected: places can still be changed");
             Harness.Register("kitrows", _ => $"kitrows: rows only {active()}; party [" + string.Join(" ",
                 UserDataManager.Instance()?.GetCorpsListClone()?.ToArray().Where(c => c != null && c.CharacterId > 0)
-                    .Select(c => $"{c.CharacterId}:{c.Id}") ?? Array.Empty<string>()) + "]",
+                    .Select(c => $"{StatusId(c.CharacterId)}:{c.Id}") ?? Array.Empty<string>()) + "]",
                 "kitrows: the party's places and rows, and whether the Formation menu changes rows only");
+        }
+
+        // a place names an owned character by their number in the owned list; the other commands print the character's id
+        static int StatusId(int owned)
+        {
+            foreach (var d in UserDataManager.Instance().OwnedCharacterList)
+                if (d != null && d.Id == owned) return d.characterStatusId;
+            return -owned;
         }
 
         public static bool Prefix(StatusWindowController __instance)
