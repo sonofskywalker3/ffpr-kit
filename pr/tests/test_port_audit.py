@@ -109,6 +109,18 @@ class Lint(Tmp):
         keys = [f["key"] for f in lint.run(model.Port(self.port, self.van))]
         self.assertEqual(keys, ["lint/script/Map_1_1/sc_e_0003.json:3:party"])
 
+    def test_a_glide_needs_an_animation_of_the_sprite(self):
+        self.table(self.van, "mapobject", [{"id": 9, "asset_name": "mo_spark"}, {"id": 1009, "asset_name": "mo_the_mods"}])
+        write(self.van, "mo_spark/Assets/anim_info.json", {"animation": [{"name": "Default", "frames": []}]})
+        room = [{"id": n, "properties": [{"name": "entity_id", "value": n}, {"name": "asset_id", "value": a}]}
+                for n, a in ((3, 9), (4, 1009))]
+        write(self.van, "map_1/Assets/GameAssets/Serial/Res/Map/Map_1/Map_1_1/entity_default.json", {"layers": [{"objects": room}]})
+        glides = [op("Lerp", s=[name] if name else []) for name in ("Default", "WalkR", "Mine", None)]
+        script(self.port, "Map_1_1", "sc_e_0004", [op("SetPuppet", i=[0, 3, 4]), op("SetPuppet", i=[1, 4, 4]), op("ExecPuppet"),
+                                                   op("Return"), *glides, op("Exit")])
+        keys = [f["key"] for f in lint.run(model.Port(self.port, self.van))]
+        self.assertEqual(keys, ["lint/glide/Map_1_1/sc_e_0004.json:5", "lint/glide/Map_1_1/sc_e_0004.json:6"])
+
     def test_a_character_starts_with_what_each_slot_takes(self):
         def char(cid, *items):
             return dict({"id": cid}, **{f"content_id{k}": c for k, c in enumerate(items, 1)})

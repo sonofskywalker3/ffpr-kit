@@ -5,6 +5,8 @@ missing only when neither has it.
             over to (ChangeScript, the script after a map change, a fight or a timer) that no file holds; a line
             (Msg) whose key has no text in any message file; a fight whose party has no row in monster_party.csv
   object    an object of a room file the port wrote: a script id with no row in script.csv, a line key with no text
+  glide     a script that glides one of its room's people (Lerp) in an animation their sprite lacks and the script
+            doesn't bring: the engine throws, that walk never ends, and what the scene asks of them next is lost
   gear      a character who starts with something a slot doesn't take (a relic as a hat): the game leaves the
             character without that slot, and its own lookups throw in the first fight
   battles   a room with monsters where no step brings a battle nearer
@@ -141,6 +143,7 @@ def run(port):
                 if key and isinstance(key, str) and key not in texts:
                     out.append(finding(AUDIT, "object", f"{short(path)}:e{eid}:line", "medium",
                                        f"{rel(path)} object {eid} ({o.get('name', '')}): the line {key} has no text"))
+    out += glides(port)
     out += gear(port)
     out += learns(port)
     out += battles(port)
@@ -149,6 +152,63 @@ def run(port):
         out += dialog(port, texts)
         out += wording(port)
         out += audio(port)
+    return out
+
+
+def _json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def glides(port):
+    """Glides in an animation the sprite lacks (a mod's own sprite, whose animations no file of the game's lists, and a
+    person of no file of the room are passed over)."""
+    sprites = {i: row.get("asset_name") for i, row in port.table("mapobject").items()}
+    have, rooms, out = {}, {}, []
+
+    def animations(asset):
+        name = sprites.get(asset)
+        if asset not in have:
+            info = next(iter(_files(os.path.join(port.van, name), lambda f: f == "anim_info.json")), None) if name else None
+            have[asset] = {a["name"] for a in _json(info).get("animation", [])} if info else set()
+        return have[asset]
+
+    def people(room):                       # {entity id: sprites} over the room's files, the port's and the game's
+        if room not in rooms:
+            rooms[room] = who = {}
+            files = {f for root in [port.van] + port.roots if os.path.isdir(d := os.path.join(root, *room.split("/")))
+                     for f in os.listdir(d) if f == "entity_default.json" or f.startswith("ev_") and f.endswith(".json")}
+            for f in files:
+                doc = _json(port.path(*room.split("/"), f))
+                for layer in doc.get("layers", []) if isinstance(doc, dict) else []:
+                    for o in layer.get("objects", []):
+                        p = {x["name"]: x["value"] for x in o.get("properties", [])}
+                        if p.get("entity_id") and p.get("asset_id"):
+                            who.setdefault(p["entity_id"], set()).add(p["asset_id"])
+        return rooms[room]
+    for path in port.walk(lambda f: f.startswith("sc_") and f.endswith(".json")):
+        sc = _json(path)
+        ms = sc.get("Mnemonics") or []
+        if not any(m.get("mnemonic") == "Lerp" for m in ms):
+            continue
+        rel = port.rel(path)
+        theirs, own = _vanilla_names(port, path), {a.get("name") for a in sc.get("Animations") or []}
+        for m in ms:
+            ints = m["operands"].get("iValues") or []
+            if m.get("mnemonic") != "SetPuppet" or len(ints) < 3:
+                continue
+            looks = [a for a in map(animations, people(rel.rsplit("/", 1)[0]).get(ints[1], ())) if a]
+            for i in range(ints[2], len(ms)):
+                name = next((s for s in ms[i]["operands"].get("sValues") or [] if s), None)
+                if ms[i]["mnemonic"] in ("Exit", "Return"):
+                    break
+                if ms[i]["mnemonic"] == "Lerp" and name and looks and name not in own and ("Lerp", name) not in theirs \
+                        and not any(name in a for a in looks):
+                    out.append(finding(AUDIT, "glide", f"{'/'.join(rel.split('/')[-2:])}:{i}", "high",
+                                       f"{rel} command {i}: entity {ints[1]} glides as {name}, which its sprite lacks"))
     return out
 
 

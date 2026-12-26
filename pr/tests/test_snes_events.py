@@ -567,11 +567,42 @@ class EventPorting(unittest.TestCase):
         blur = next(o for o in script("62 0F FE")[0] if o["mnemonic"] == "ScreenEffect")["operands"]
         self.assertEqual((blur["iValues"][:2], blur["rValues"][0]), ([3, 1], .5))
 
+    def test_moves_the_scene_goes_on_beside(self):
+        import event_translate as T
+
+        def script(*orders, between=(), before=()):
+            """`orders`: (entity, waited) one after another, with the ops of `between` after each."""
+            t = T.Translator(None, "sc_x")
+            main = list(before)
+            for who, waited in orders:
+                main += t.puppet_ops([who], [[T.op("Move", i=[1, 1, -1], kind=2)]], waited)
+                main += [T.op(m) if isinstance(m, str) else m for m in between]
+            segs = T.moves_together([("Main", main + [T.op("Exit")])] + t.blocks)
+            names = [o["mnemonic"] for o in segs[0][1] if o["mnemonic"] != "Nop"]
+            sets = [o["operands"]["iValues"][:2] for _, b in segs[1:] for o in b if o["mnemonic"] == "SetPuppet"]
+            runs = [(o["operands"]["iValues"] + [0])[0] for _, b in segs[1:] for o in b if o["mnemonic"] == "ExecPuppet"]
+            return names, sets, runs
+        # three people at once: a track each, none waited for until the scene ends
+        self.assertEqual(script((3, False), (4, False), (5, False), between=["Msg"]),
+                         (["Call", "Msg"] * 3 + ["FinishPuppet", "Exit"], [[0, 3], [1, 4], [2, 5]], [1, 1, 1]))
+        # the same person again, or a party slot that may be the character: the first walk ends before the next
+        self.assertEqual(script((3, False), (3, False))[0], ["Call", "FinishPuppet", "Call", "FinishPuppet", "Exit"])
+        self.assertEqual(script((-1001, False), (-3, True))[0], ["Call", "FinishPuppet", "Call", "Exit"])
+        # a waited order waits for everybody; a battle, a map and the like wait for the walks before them
+        self.assertEqual(script((3, False), (4, True)), (["Call", "Call", "Exit"], [[0, 3], [1, 4]], [1, 0]))
+        self.assertEqual(script((3, False), between=["ChangeMap"])[0], ["Call", "FinishPuppet", "ChangeMap", "Exit"])
+        # a scene that waits for all its walks stays as it is
+        self.assertEqual(script((3, True), (4, True)), (["Call", "Call", "Exit"], [[0, 3], [0, 4]], [0, 0]))
+        # round a loop the same order meets itself
+        again = T.op("Branch", i=[1, 0, "@L_0"], s=["ScenarioFlag1", "", "imm"])
+        self.assertEqual(script((3, False), between=[again], before=[T.lab("L_0")])[0], ["FinishPuppet", "Call", "Branch", "FinishPuppet", "Exit"])
+
     def test_a_queue_as_a_puppet(self):
         import event_translate as T
         from unittest.mock import patch
 
-        sprite = {"Default": ["Default_00", "Default_01"], "Dying": ["Dying_00"], "Laugh": ["Laugh_00", "Laugh_01"], "WalkL": ["WalkL_01"]}
+        sprite = {"Default": ["Default_00", "Default_01"], "Dying": ["Dying_00"], "Laugh": ["Laugh_00", "Laugh_01"], "WalkL": ["WalkL_01"],
+                  "WalkR": ["WalkR_01"]}
 
         def body(raw, **tiles):
             with patch.object(T, "pr_animations", return_value=sprite), patch.object(T.Translator, "local", lambda t, x, y: (x + 1, y)):
@@ -604,6 +635,9 @@ class EventPorting(unittest.TestCase):
         # a jump: over the next tiles, or on the spot (its time comes off the wait that follows)
         self.assertEqual(body("01 03 DC 81 FF FE", start={1: (5, 5)})[0], [("Lerp", 6, 5, .267, 10, "WalkR")])
         self.assertEqual(body("01 04 DD E0 0A FF FE", start={1: (5, 5)})[0], [("Lerp", 5, 5, .517, 40, "Default"), ("Wait", .15)])
+        # a spark can only glide: a Lerp with an animation the sprite lacks throws, and its track never ends
+        with patch.dict(sprite, clear=True, Default=["Default_00"]):
+            self.assertEqual(body("01 04 D5 02 03 A1 FF FE")[0], [("SetPos", 3, 3), ("Lerp", 4, 4, .267)])
         # a bit the queue sets (E1) is set by the scene; a picture the PR's sprite lacks is left out, and said
         with patch.object(T, "pr_animations", return_value=sprite):
             ops, t = self.scene("01 04 E1 41 18 FF FE")
