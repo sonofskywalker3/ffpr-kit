@@ -27,6 +27,7 @@ namespace PrKit.Ff5
     {
         public const string Command = "KIT:member";
         const int Galuf = 3, Krile = 5;
+        static readonly int[] NewGame = { 1, 2, Galuf, 4 };
 
         // The place each one left, for the way back; who walked for the party until they left, and who stands in for them
         // (0: nobody). Kept beside the save: a game can be saved in between.
@@ -185,17 +186,20 @@ namespace PrKit.Ff5
             if (Record(who) is { } r) UserDataManager.Instance().OwnedCharacterList.Remove(r);
         }
 
-        // Harness: before a test case's party is put together. Krile comes as in play, in Galuf's stead, and with Galuf in it
-        // the party has never met her.
-        static void Arranging(IReadOnlyList<int> want)
+        // Harness: a test case's party as play makes it: New Game's four, each in their place, then Krile in Galuf's stead,
+        // then those who are away leave (their places are kept for them).
+        static bool Arranging(IReadOnlyList<int> want)
         {
             Fresh();
-            if (want.Contains(Galuf) && Record(Krile) != null)
+            if (Record(Krile) != null)          // (with Galuf there the party has never met her)
             {
                 if (PartyRecords.Places().Contains(Krile)) Native.SecededCharacter(Krile, false);
                 Forget(Krile);
             }
-            if (want.Contains(Krile) && Holder(PartyRecords.Places()) == Galuf) TakeOver(PartyRecords.Places());
+            HarnessFixture.Put(NewGame);
+            if (want.Contains(Krile)) TakeOver(PartyRecords.Places());
+            foreach (int who in PartyRecords.Places().Where(w => w != 0 && !want.Contains(w)).ToList()) Leave(who);
+            return want.SequenceEqual(PartyRecords.Places().Where(w => w != 0));
         }
     }
 }

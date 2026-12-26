@@ -197,15 +197,47 @@ def base_records(seed):
     return rec
 
 
-def startable(seed):
-    """{event}: those a trigger can start in some order of play: the flags its case asks for can stand, by the events
-    that write them, and an NPC's own switch can be on."""
-    ev, st = Events(seed), starters(seed)
+STEPS = range(0x01, 0x05)             # the party takes one step: up, right, down, left
+
+
+def _begun(seed, ev):
+    """{bit}: the flags that stand after New Game."""
     init = seed.pkg.get("init_bits")
     raw = bytes.fromhex(init["hex"]) if init else b""
     on = {init["first"] + 8 * i + b for i, v in enumerate(raw) for b in range(8) if v >> b & 1}
     begun = _writes(ev, (seed.pkg.get("start") or {}).get("event") or 0)
-    on = (on | {b for b, v in begun.items() if v}) - {b for b, v in begun.items() if not v}
+    return (on | {b for b, v in begun.items() if v}) - {b for b, v in begun.items() if not v}
+
+
+def goes_on(seed, e, sets=()):
+    """The event that follows event e at once, or None: its last warp puts the party on a step trigger and leaves it
+    there, and the SNES checks the cell it arrives on as any other (the router's EventDone does). sets: ["+N" | "-N"],
+    the flags e began with."""
+    ev = Events(seed)
+    cmds = _straight(ev, e)
+    last = max((i for i, c in enumerate(cmds) if ev.prim(c) == "warp"), default=None)
+    if last is None or any(c.op in STEPS for c in cmds[last:]):         # (the scene walks the party off the cell)
+        return None
+    m, x, y = (ev.arg(cmds[last], k) for k in ("map", "x", "y"))
+    on = _begun(seed, ev)
+    for b, v in [*((int(s[1:]), s[0] == "+") for s in sets), *_writes(ev, e).items()]:
+        (on.add if v else on.discard)(b)
+    for tx, ty, entry in seed.pkg["maps"].get(str(m), {}).get("tiles", []) if m in seed.owned else []:
+        if (tx, ty) != (x, y):
+            continue
+        for conds, f in (seed.pkg["entries"].get(str(entry)) or {}).get("cases", []):
+            if len(_flags(conds)) != len(conds or []):
+                return None                     # it goes by more than flags (the way the party faces)
+            if all((b in on) == bool(v) for b, v in _flags(conds).items()):
+                return f or None
+    return None
+
+
+def startable(seed):
+    """{event}: those a trigger can start in some order of play: the flags its case asks for can stand, by the events
+    that write them, and an NPC's own switch can be on."""
+    ev, st = Events(seed), starters(seed)
+    on = _begun(seed, ev)
     kept_on = set(on)               # (never cleared so far)
     switch = defaultdict(set)
     for m, d in seed.pkg["maps"].items():

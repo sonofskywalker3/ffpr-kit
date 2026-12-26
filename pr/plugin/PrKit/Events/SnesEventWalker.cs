@@ -195,12 +195,12 @@ namespace PrKit.Events
             if (a.Map != b.Map) o.Add($"map {b.Map} {b.Cell.X} {b.Cell.Y}");
         }
 
-        // the party a case starts with. Only touched when it differs, or when the case says something of it: a party the
-        // base's cases never change is left as the game made it.
+        // the party a case starts with. Only touched when it differs, or when somebody is away (they left a place of their
+        // own): a party the base's cases never change is left as the game made it.
         static void PutParty(List<int> want)
         {
             var now = Take();
-            if (!want.SequenceEqual(now.Members) || now.Down.Count > 0 || now.Placeless.Count > 0)
+            if (want.Count < 4 || !want.SequenceEqual(now.Members) || now.Down.Count > 0 || now.Placeless.Count > 0)
             {
                 HarnessFixture.Arrange(want);
             }

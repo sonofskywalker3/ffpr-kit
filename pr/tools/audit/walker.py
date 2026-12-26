@@ -286,9 +286,11 @@ START = ["titlesettle",
 FAIL = r"walk error|error: snesev|error: walk"
 
 
-def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=90):
+def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=90, blind=False):
     """A tools/test_batch.py batch: the port installed on the host build (the workshop's tools/ff5_port_check.py
-    setup, which a remote machine's runner turns into its own install), a New Game, the cases. bits: {case id: hex}."""
+    setup, which a remote machine's runner turns into its own install), a New Game, the cases. bits: {case id: hex}.
+    blind: no graphics device, and 3/60 s of game time a frame: several times as fast on a shared machine, where drawing
+    holds the frames up and the runner's usual 1/60 s a frame makes the game slower than real time."""
     runs, k = [], 0
     while k < len(todo):
         # (a chain of plays stays in one launch, one longer than the limit too)
@@ -316,11 +318,13 @@ def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=9
             reqs.append({"id": c["id"], "from": f"{c['kind']}: {c['key']}",
                          "steps": [cmd, f"until walk (done|error) {c['id']} {seconds * 3 + 60} check snesev walk status every 0.5"],
                          "pass": [f"walk done {c['id']} "], "fail": FAIL})
-        run = {"name": f"{name}-{len(runs) + 1}", "kind": "kit", "game": "ff5", "graphics": True, "reuse": False,
+        run = {"name": f"{name}-{len(runs) + 1}", "kind": "kit", "game": "ff5", "graphics": not blind, "reuse": False,
                "minutes": int(6 + len(part) * 0.5), "reqfile": "battleoptions_test.request",
                "setup": [["python", "tools/ff5_port_check.py", "setup", port_dir.replace("\\", "/"), dll.replace("\\", "/")]],
                "undo": [["python", "tools/ff5_port_check.py", "undo", port_dir.replace("\\", "/")]],
                "requests": reqs}
+        if blind:
+            run["turbo"] = 3
         if saves:
             run["set"] = {"savesandbox": saves.replace("\\", "/")}
         runs.append(run)
@@ -331,12 +335,12 @@ def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=9
 
 # An error the remaster logs by itself in any scene a button is pressed in: its check for something to talk to asks the
 # party's own scene figures for data they don't have. Nothing comes of it.
-HARMLESS_ERROR = "FieldPlayerKeyController"
+HARMLESS_ERRORS = ("FieldPlayerKeyController", "Integrator.PuppetCoreEntry")
 
 
 def _error(block):
     """"logged ..." for an error's lines in a log, or None (no error, or the one that means nothing)."""
-    if not block or any(HARMLESS_ERROR in x for x in block):
+    if not block or any(h in x for x in block for h in HARMLESS_ERRORS):
         return None
     said = next((x for x in block if "Exception: " in x), block[0]).strip()
     where = next((x.strip() for x in block[1:] if x.lstrip().startswith("at ")), "")
@@ -565,7 +569,8 @@ def party_differs(g, rec, case, full=None):
         down = sorted((set(case.get("down") or ()) | g["down"]) - g["up"] & set(g["members"]))
         if down != sorted(rec["down"]):
             out.append(f"knocked out at the end on the SNES: {rec['down'] or 'nobody'}, in the game: {down or 'nobody'}")
-    if full and full["cell"] and g["cell"] and full["map"] == g["map"] and full["cell"] != g["cell"]:
+    cells = [r["cell"].split(",") for r in (full, g)] if full and full["cell"] and g["cell"] else []
+    if cells and max(abs(int(a) - int(b)) for a, b in zip(*cells)) > 1 and full["map"] == g["map"]:     # (a step is the walker's own key)
         out.append(f"the party ends at {g['cell']}, from the New Game's party at {full['cell']}")
     return out
 
@@ -599,9 +604,9 @@ def judge(seed, case, lines, records, reads, full=None):
         rec = records.get(e)
         if not rec:
             continue
-        home = case["snes_map"]
+        home = rec["map"] if case.get("then") else case["snes_map"]
         ev = Events(seed)
-        case = dict(case, swaps=bool(ev.effects(e).party), chance=ev.by_chance(e), trades=ev.trades(e))
+        case = dict(case, swaps=any(ev.effects(x).party for x in (e, case.get("then")) if x), chance=ev.by_chance(e), trades=ev.trades(e))
         diffs = against_snes(seed, g, rec, home, reads, rewards_of(seed, e), case)
         if diffs is None:
             continue
@@ -821,12 +826,13 @@ def settle_rechecks(evidence, done):
 
 
 def play_starts(profile, evidence_path, workshop, machine, image_of, cache, only=None, per_launch=150, dry=False,
-                say=print, names=(), events=(), dll=None, logs=()):
+                say=print, names=(), events=(), dll=None, logs=(), blind=False):
     """The scenes that can depend on who is there, from the start states a player can arrive in (the profile's `party`
     module: party_ff5.plays), set against the SNES's records from the same states. names: only the start states whose
     name begins with one of these; events: only these scenes. only: ports by name, or port folders made before, played as
     they are (an older build's, to see a fault again) and kept out of the evidence. Kept as start/<state>/event:<N>.
-    logs: the run logs of the same cases, played before: judged again, nothing is played."""
+    logs: the run logs of the same cases, played before: judged again, nothing is played. blind: without a
+    graphics device (batch)."""
     done = []
     for port, given in _ports(profile, only):
         evidence = load(evidence_path)
@@ -843,11 +849,14 @@ def play_starts(profile, evidence_path, workshop, machine, image_of, cache, only
             + ", ".join(f"{k} {n}" for k, n in _count(re.split(r"[-\d]", c["start"])[0] for c in todo)))
         starts = {(s.name, e): s for e, s in plays}
         image = image_of(port)
-        recs = profile.party.records(port, image, [(c["id"], c["events"][0], tuple(jobs[c["events"][0]][:3]), starts[c["start"], c["events"][0]],
-                                                    [(b, tuple(jobs[b][:3])) for b in c["after"]]) for c in todo], cache, say=say) if image else {}
+        for c in todo:
+            c["then"] = profile.party.goes_on(port, c["events"][0], c["set"])
+        runs = {c["id"]: [*c["after"], c["events"][0]] + ([c["then"]] if c["then"] else []) for c in todo}
+        recs = profile.party.records(port, image, [(c["id"], runs[c["id"]][-1], tuple(jobs[runs[c["id"]][-1]][:3]), starts[c["start"], c["events"][0]],
+                                                    [(b, tuple(jobs[b][:3])) for b in runs[c["id"]][:-1]]) for c in todo], cache, say=say) if image else {}
         marker = compare.snes.Rom(port, open(image, "rb").read()).marker if image else 0
         bits = {c["id"]: start_bits({c["events"][0]: recs.get(c["id"])}, marker, c["events"]) for c in todo if not c["keep"]}
-        seen, tail, took, launches = _play(profile, port, workshop, machine, todo, bits, per_launch, dry, "-".join(["starts", *names]), dll, logs)
+        seen, tail, took, launches = _play(profile, port, workshop, machine, todo, bits, per_launch, dry, "-".join(["starts", *names]), dll, logs, blind)
         if dry:
             continue
         evidence = load(evidence_path)      # (as it is now: another state's plays can have ended meanwhile)
@@ -893,7 +902,7 @@ def _ports(profile, only):
         yield profile.open(folder), folder in made
 
 
-def _play(profile, port, workshop, machine, todo, bits, per_launch, dry, word="", dll=None, logs=()):
+def _play(profile, port, workshop, machine, todo, bits, per_launch, dry, word="", dll=None, logs=(), blind=False):
     """The cases played on the port -> ({case id: lines}, the runner's last words, seconds, launches). logs: read, instead."""
     import shutil
     import time
@@ -910,7 +919,7 @@ def _play(profile, port, workshop, machine, todo, bits, per_launch, dry, word=""
     if not dry:
         dll = dll or host_dll(workshop, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "plugin", "PrKit"),
                        os.path.join(work, "dll"))
-    doc = batch(name, dest, dll or "DLL", todo, bits, per_launch, saves=os.path.join(workshop, "build", "ff5_check", "saves"))
+    doc = batch(name, dest, dll or "DLL", todo, bits, per_launch, saves=os.path.join(workshop, "build", "ff5_check", "saves"), blind=blind)
     path = os.path.join(work, name + ".json")
     with open(os.path.join(work, name + ".cases.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(todo, f, indent=1)

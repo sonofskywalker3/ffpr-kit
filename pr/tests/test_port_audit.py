@@ -1271,6 +1271,12 @@ class Arrivals(unittest.TestCase):
             if start.after:                                                    # each goes on from the play before it
                 self.assertEqual((plays[i - 1][0], plays[i - 1][1].name), (start.after[-1], start.name))
 
+    def test_a_scene_that_lands_on_the_next_trigger(self):
+        self.s.pkg["maps"]["5"]["tiles"] = [[1, 1, 103]]                       # (where 6 takes the party: she wakes there)
+        self.assertEqual(party_ff5.goes_on(self.s, 6, ["+16"]), 3)
+        self.assertIsNone(party_ff5.goes_on(self.s, 6))                        # she never fell asleep
+        self.assertIsNone(party_ff5.goes_on(self.s, 2, ["+16"]))               # no warp
+
     def test_a_start_in_both_games_words(self):
         s = party_ff5.Start("x", (1, 2, 5), down=(1,), leader=2)
         self.assertEqual(s.options(), ["party=1,2,5", "down=1", "leader=2"])
@@ -1321,8 +1327,10 @@ class StartCases(Tmp):
         self.assertEqual(len(walker.party_differs(g, dict(four, party=[1, 2, 5, 4]), {})), 1)
         self.assertEqual(walker.party_differs(g, dict(four, down=[1]), {"down": [1]}), [])
         self.assertEqual(len(walker.party_differs(g, four, {"down": [1]})), 1)
-        full = walker.game_shape(["members 1,2,3,4", "cell 5,7", "map 7 5 7"])
+        full = walker.game_shape(["members 1,2,3,4", "cell 5,9", "map 7 5 9"])
         self.assertIn("ends at 5,6", walker.party_differs(g, {}, {}, full)[0])
+        full = walker.game_shape(["members 1,2,3,4", "cell 5,7", "map 7 5 7"])      # (a step: the walker's own key)
+        self.assertEqual(walker.party_differs(g, {}, {}, full), [])
         lost = walker.game_shape(["members 1,2,3,4", "placeless 5"])
         self.assertIn("in no place", walker.party_differs(lost, {}, {})[0])
 

@@ -108,13 +108,19 @@ namespace PrKit
 #endif
         }
 
-        // a game's own part of Arrange, before the shared one: characters a plain join doesn't bring
-        internal static Action<IReadOnlyList<int>> Arranging;
+        // a game's own way to put a party together (characters a plain join doesn't bring, places of their own); false: not
+        // this one, the plain way
+        internal static Func<IReadOnlyList<int>, bool> Arranging;
 
         // The party is these, in this order, and nobody else; all well
         internal static void Arrange(IReadOnlyList<int> want)
         {
-            Arranging?.Invoke(want);
+            if (Arranging?.Invoke(want) != true) Put(want);
+            Cure();
+        }
+
+        internal static void Put(IReadOnlyList<int> want)
+        {
             foreach (int who in Party().Select(c => c.characterStatusId).Except(want).ToList()) Leave(who);
 #if FF5_BUILD
             // the remaster keeps who walks for the party by their place, and its calls want somebody there
@@ -126,7 +132,6 @@ namespace PrKit
             for (int i = 0; i < places.Count; i++)
                 if (i < want.Count) corps.Set(i, Owned().Find(o => o.characterStatusId == want[i]).Id, Last.Defaine.User.CorpsId.Front);
                 else corps.Remove(i);
-            Cure();
         }
 
         // everybody well: no condition, HP and MP full
