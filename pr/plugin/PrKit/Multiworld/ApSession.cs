@@ -87,6 +87,15 @@ namespace PrKit.Multiworld
             clientSeed = null;
         }
 
+        // the same in a few words, for a row's value (Status is too long for one while connected)
+        public string Brief() => Client switch
+        {
+            { State: "connected" } c => "connected as " + c.Slot,
+            { State: "refused" } => "refused",
+            { State: "retrying" } => "reconnecting",
+            _ => Status(),
+        };
+
         // one line on the connection, for a screen
         public string Status()
         {
