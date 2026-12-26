@@ -243,7 +243,7 @@ namespace PrKit.Ff6
                     var party = requested[i].Select(m => new FieldParty.Member(owned.First(c => c.characterStatusId == m.Status).Id, m.Row)).ToArray();
                     FieldParty.SetMembers(slots[i], party);
                 }
-                CorpsClient.Instance().SwitchSlot(slots[active - 1]);
+                FieldParty.Walk(slots[active - 1]);
             }
             return $"active {(int)FieldParty.ActiveSlot(user) + 1}; " +
                 string.Join("; ", slots.Select((slot, i) => $"slot {i + 1} [{FieldParty.Describe(user, slot)}]"));

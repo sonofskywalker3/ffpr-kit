@@ -61,6 +61,14 @@ namespace PrKit.Ff6
                 client.SetSlot(slot, i, members[i].Id, members[i].Row);
         }
 
+        // Slot `slot` walks about, as the game's own ChangePartySlot does it: the number of the slot too, since a change to
+        // the party that walks (a battle's end, the menu) is written back into the slot of that number.
+        internal static void Walk(UserDataManager.CorpsSlot slot)
+        {
+            UserDataManager.Instance().CorpsSlotIndex = (int)slot;
+            CorpsClient.Instance().SwitchSlot(slot);
+        }
+
         // The three parties as the characters' status ids, each in its order.
         public static int[][] Parties()
         {
@@ -86,7 +94,7 @@ namespace PrKit.Ff6
                 throw new ArgumentException("A party has four places, and a character is in one of them", nameof(parties));
             foreach (var slot in Slots) SetMembers(slot, Array.Empty<Member>());
             for (int k = 0; k < Slots.Length; k++) SetMembers(Slots[k], lineups[k]);
-            CorpsClient.Instance().SwitchSlot(Slots[active]);
+            Walk(Slots[active]);
             Kit.Info($"[field party] parties {string.Join(" | ", Slots.Select(slot => Describe(user, slot)))}; party {active + 1} walks");
         }
 
