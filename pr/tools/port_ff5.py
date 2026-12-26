@@ -781,7 +781,7 @@ class Port(SnesPort):
             pre, k, post = None, None, ()     # pre/post: PR commands the chest's script runs before/after it opens
             if m.kind == "job":
                 # a mod's own reward type: the chest's script releases the job (the PR's own crystal SysCall), opens
-                # the chest, which holds nothing (content 0, no line of its own), then says its own line: "The chest
+                # the chest, which holds nothing (no line of its own), then says its own line: "The chest
                 # contained <job>!"
                 release, line = self.job_command(m.value), self.reward_name_key("job", m.value)
                 if not release or not line:
@@ -791,7 +791,7 @@ class Port(SnesPort):
                 post = [script_op("Tag", s=["ITEM_N", line]), script_op("Msg", s=[self.CHEST_LINE])]
             elif m.kind == "ability" or (m.kind == "spell" and "spell" in self.progression):
                 # an ability (or a progressive spell): the chest's script teaches it (KIT:learn; a spell KIT:get), the
-                # chain's first the party lacks when the reward is progressive, opens the chest (content 0, no line of
+                # chain's first the party lacks when the reward is progressive, opens the chest (nothing in it, no line of
                 # its own), then names what it gave: "The chest contained <the kit's pick>!"
                 got = self.reward_command(m.kind, m.value)
                 if not got:
@@ -818,10 +818,12 @@ class Port(SnesPort):
                 continue
             want = {"content_id": 1, "content_num": k[1]} if k[0] == "gil" else {"content_id": k[1], "content_num": 1}
             if k == ("content", 0):
-                want["message_key"] = ""
+                # nothing of its own: 0 gil. With no content at all the game fails as the chest opens, before it sets the
+                # chest's flag: the chest could be opened again, and nothing that counts chests saw it
+                want = {"content_id": self.GIL_CONTENT, "content_num": 0, "message_key": ""}
             parties = None if mpair is None else [self.idm.party(mpair[0]), 0 if mpair[1] == mpair[0] else self.idm.party(mpair[1])]
             for e in found[i]:
-                if e["key"] != k:
+                if e["key"] != k or k == ("content", 0):
                     edits.setdefault(e["file"], {}).setdefault(e["obj"], {}).update(want)
                 if pre is not None and m.battle is None:
                     reward_chests.append((e, pre, post))
@@ -945,9 +947,8 @@ class Port(SnesPort):
     def chest_scripts(self, e, docs, scripts, fresh, own_line=False):
         """New room scripts for PR chest entity e (docs[0] the one the chest runs): their TreasureBox opens it by its
         entity_id (a plain chest may have none, 0: it gets the room's next free one, fresh {room: next}); written
-        beside the room, listed in its package and in script.csv. own_line: the chest holds nothing (content 0) and the
-        script says what it gave, so TreasureBox opens it without its line (operand 2): with it the game looks up the
-        content's name, fails on 0 before it sets the chest's flag, and the chest could be opened again.
+        beside the room, listed in its package and in script.csv. own_line: the chest holds nothing of its own and the
+        script says what it gave, so TreasureBox opens it without the game's line (operand 2).
         Returns docs[0]'s script id and the entity_id."""
         with open(e["file"], encoding="utf-8") as fh:
             entity = PC.entity_props(json.load(fh), e["obj"], PC.is_chest).get("entity_id", 0)
