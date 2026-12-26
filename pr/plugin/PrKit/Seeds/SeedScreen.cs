@@ -190,6 +190,7 @@ namespace PrKit.Seeds
             noteUntil = Time.unscaledTime + seconds;
             Kit.Info($"{Tag} " + text);
         }
+        protected string LastSaid => note ?? "";
 
         public static bool TitleScene()
         {
