@@ -490,6 +490,14 @@ class EventPorting(unittest.TestCase):
         self.assertEqual(placed("C1 B4 01 B2 01 1A 00 00 80 E8 FE", {(5, 7)}), (5, 25, 37, False))
         self.assertEqual(placed("C0 B4 01 1A 00 00 80 E8 80 E9 FE"), (5, 25, 36, False))
         self.assertEqual(placed("80 E8 FE"), (2, 25, 36, None))
+        # it answers from the side the event looks at it, and a thing the PR has near the tile only is the event's if it does too
+        o = B.tile_object(self.program({0x10: "C1 B4 01 B2 01 1A 00 00 80 E8 FE"}), 0x10, 5, 6, 25, 36, 9, 100, "x")
+        sides = {q["name"]: q["value"] for q in o["properties"]}["accept_action_direction"]
+        self.assertEqual(sides, 1)                                                                 # its upper side
+        self.assertTrue(B.answers((25, 36), (2,), (25, 37), {"accept_action_direction": 1}))
+        self.assertFalse(B.answers((25, 36), (2,), (25, 37), {"accept_action_direction": 4}))      # a stone read from below
+        self.assertFalse(B.answers((25, 36), (2,), (26, 36), {}))                                  # beside the party
+        self.assertTrue(B.answers((25, 36), (2,), (25, 36), {"accept_action_direction": 0}))       # underfoot
         self.assertEqual(answers("C0 B4 01 1A 00 00 80 E8 80 E9 FE"), ((0, 1, 2, 3), (5, 6)))      # any direction
         self.assertEqual(answers("C1 B4 81 B2 01 1A 00 00 80 E8 FE"), (None, None))       # leaves when the button is pressed
         self.assertEqual(answers("C0 12 00 1A 00 00 80 E8 80 E9 FE"), (None, None))       # no test of the button
