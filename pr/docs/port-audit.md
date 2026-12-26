@@ -42,6 +42,19 @@ about the SNES game (it found that FF V's `gil_add` gives ten times its operand)
 
 `lint` also reports a script's fight (`Encount`) whose party has no row in `monster_party.csv`.
 
+## Wiring a mod
+
+    PROFILE = gate.Profile("my-mod", __file__, PR, SEEDS, make, open_port,
+                           audits={"lint": lint.run, "tests": checks.unittests("tests", "tests.test_mod", cwd=PR, once=True)},
+                           depends=[(folder, lambda name: name.endswith(".py"))])
+    if __name__ == "__main__":
+        sys.exit(gate.main(PROFILE))
+
+`make(spec, dest)` writes one port into `dest` (or `dest/port`) with whatever belongs beside it (`*_seed.json`, a
+log); `open_port(folder)` returns a `model.Port`, with `under=[...]` for a randomizer's static part. `ff6.make_port`
+ports a fixed FF VI mod and writes what `columns` reads. The profiles in the mod repositories are the examples:
+`cd_audit.py` (Career Day), `wc_audit.py`, `bc_audit.py`, `bnw_audit.py`, `ted_port_audit.py`.
+
 ## What an event leaves behind it
 
 An event can set every flag right and still leave the player wrong: a party member who should have gone, a vehicle that
@@ -100,19 +113,6 @@ change taken out of it makes the audit command end with 1.
 A record (`compare.record_path`) now also keeps the RAM the states are read from (`snes_ff5.WINDOWS`), raw, so a later reading of
 it needs no new recording. `snes_ff5.VERSION` is in the file's name (`<key>.v2.json`): a checkout with an older recorder goes
 on using its own files in the shared folder. Raise it when `WINDOWS` changes.
-
-## Wiring a mod
-
-    PROFILE = gate.Profile("my-mod", __file__, PR, SEEDS, make, open_port,
-                           audits={"lint": lint.run, "tests": checks.unittests("tests", "tests.test_mod", cwd=PR, once=True)},
-                           depends=[(folder, lambda name: name.endswith(".py"))])
-    if __name__ == "__main__":
-        sys.exit(gate.main(PROFILE))
-
-`make(spec, dest)` writes one port into `dest` (or `dest/port`) with whatever belongs beside it (`*_seed.json`, a
-log); `open_port(folder)` returns a `model.Port`, with `under=[...]` for a randomizer's static part. `ff6.make_port`
-ports a fixed FF VI mod and writes what `columns` reads. The profiles in the mod repositories are the examples:
-`cd_audit.py` (Career Day), `wc_audit.py`, `bc_audit.py`, `bnw_audit.py`, `ted_port_audit.py`.
 
 ## In the train
 
