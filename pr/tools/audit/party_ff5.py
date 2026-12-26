@@ -280,6 +280,7 @@ def plays(seed):
       krile    the same with Krile where Galuf was
       trio     the same with Faris asleep at Tule's inn, Bartz knocked out and Lenna walking for the party
       tower    the Fork Tower's scenes, each with the parties its gate can have made
+      walks    each scene that sends somebody away, with them walking for the party
       chain    the party scenes one after another with nothing put back between, from a New Game to each party a seed can
                have and on to the scene that brings everybody back
     """
@@ -315,6 +316,17 @@ def plays(seed):
             if (e, party) not in before if e in acts else party not in alone:
                 continue
             out.append((e, Start("tower-" + "".join(map(str, party)), party, bits=flags(before.get((e, party), way)))))
+    # who walks for the party is the player's own pick, and can be the one a scene sends away (or, with Krile, replaces):
+    # each such scene with each of them, from the fullest party it can meet
+    walks = {}
+    for e, party, way in sorted(meets, key=lambda m: -len(m[1])):
+        ops = commands(ev, e)
+        gone = {STATUS_OF.get(b & WHO) for b in ops if b & LEAVE}
+        gone |= {GALUF, KRILE} if gone & {GALUF, KRILE} else {GALUF} if KRILE in {STATUS_OF.get(b & WHO) for b in ops} else set()
+        for who in party[1:]:
+            if who in gone:
+                walks.setdefault((e, who), (e, Start(f"walks-{who}", party, leader=who, bits=flags(way))))
+    out += [walks[k] for k in sorted(walks)]
     # each party's own way there, and back to a full one: by the first scene that brings everybody back, and by each of
     # them from the party with the longest way
     def homes(tower):

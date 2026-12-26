@@ -6,6 +6,7 @@ using HarmonyLib;
 using Last.Data.User;
 using Last.Defaine.User;
 using Last.Management;
+using Last.Map;
 using Corps = Last.Interpreter.Instructions.External.Corps;
 using Character = Last.Interpreter.Instructions.External.Character;
 using Native = Last.Interpreter.Instructions.SystemCall.Current;
@@ -19,21 +20,39 @@ namespace PrKit.Ff5
     //     let her join later. A mod may do it in one command with a full party, where the remaster gives a newcomer no place.
     //   - who comes back takes the place they left (the remaster's joins fill the first empty one);
     //   - nobody is healed or cured (the remaster's joins and departures do both);
+    //   - whoever walks for the party (the player picks them) can be the one who leaves: the first one there stands in until
+    //     they are back;
     //   - joining when present and leaving when absent do nothing (the remaster throws for somebody it never met).
     public static class PartyPlaces
     {
         public const string Command = "KIT:member";
         const int Galuf = 3, Krile = 5;
 
-        // the place each one left, for the way back (this process's: after a load the first empty place does)
+        // The place each one left, for the way back; who walked for the party until they left, and who stands in for them
+        // (0: nobody). Kept beside the save: a game can be saved in between.
         static readonly Dictionary<int, int> left = new();
+        static int walked, standIn;
 
         public static void Enable(Harmony h)
         {
             if (!Game.Require(PrGame.FF5)) return;
             HarnessFixture.Arranging = Arranging;
             SysCalls.Register(h, Command, (args, _) => { Kit.Info("[kit] " + Run(args)); return 0; });
+            SaveSidecars.Add(h, "party", () => Events.SnesEventRunner.State == null ? null : Write(), Read, Fresh);
         }
+
+        static string Write() => string.Join(" ", new[] { walked, standIn }.Concat(left.SelectMany(p => new[] { p.Key, p.Value })));
+
+        static void Read(string text)
+        {
+            Fresh();
+            var n = (text ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(x => int.TryParse(x, out int v) ? v : 0).ToArray();
+            if (n.Length < 2) return;
+            (walked, standIn) = (n[0], n[1]);
+            for (int i = 2; i + 1 < n.Length; i += 2) left[n[i]] = n[i + 1];
+        }
+
+        static void Fresh() { left.Clear(); walked = standIn = 0; }
 
         static string Run(string[] args)
         {
@@ -41,9 +60,32 @@ namespace PrKit.Ff5
             // a game saved with an earlier port can have both of them there, on somebody else's place
             var places = PartyRecords.Places();
             if (places.Contains(Galuf) && places.Contains(Krile)) Native.SecededCharacter(Galuf, false);
+            places = PartyRecords.Places();
             string did = args[0][0] == '+' ? Join(who) : Leave(who);
+            did += Walk(places, PartyRecords.Places());
             return $"{Command} {args[0]}: {did}; party {string.Join(",", PartyRecords.Places())}";
         }
+
+        // The remaster keeps who walks for the party by their place, and wants somebody there when a script ends: with that
+        // place empty it throws, and its interpreter counts as busy from then on and takes no script again.
+        static string Walk(List<int> before, List<int> now)
+        {
+            if (SaveMapManager.Instance?.SaveData is not { } map) return "";
+            int at = map.PlayableCharacterCorpsId;
+            int At(List<int> places) => at >= 0 && at < places.Count ? places[at] : 0;
+            int was = At(before);
+            if (was != 0 && was != standIn) walked = was;           // the player's own pick
+            int next = now.Find(who => who != 0 && Same(who, walked));
+            if (next == 0) next = At(now);
+            if (next == 0) next = now.Find(who => who != 0);
+            if (next == 0) return "";                               // everybody left: whoever comes next
+            standIn = Same(next, walked) ? 0 : next;
+            if (next == was && next == At(now)) return "";
+            Native.ChangePlayableCharacterCommon(next);
+            return $", {next} walks";
+        }
+
+        static bool Same(int a, int b) => a == b || (a is Galuf or Krile && b is Galuf or Krile);
 
         static OwnedCharacterData Record(int who) => PartyRecords.Of(who);
 
@@ -124,7 +166,7 @@ namespace PrKit.Ff5
         // the party has never met her.
         static void Arranging(IReadOnlyList<int> want)
         {
-            left.Clear();
+            Fresh();
             if (want.Contains(Galuf) && Record(Krile) != null)
             {
                 if (PartyRecords.Places().Contains(Krile)) Native.SecededCharacter(Krile, true);

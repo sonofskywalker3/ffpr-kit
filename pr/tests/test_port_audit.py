@@ -1251,9 +1251,12 @@ class Arrivals(unittest.TestCase):
         plays, by = party_ff5.plays(self.s), {}
         for e, start in plays:
             by.setdefault(start.name.split("-")[0].rstrip("0123456789"), []).append((e, start))
-        self.assertEqual(sorted(by), ["chain", "full", "krile", "tower", "trio"])
+        self.assertEqual(sorted(by), ["chain", "full", "krile", "tower", "trio", "walks"])
         self.assertFalse({9, 12} & {e for e, _s in plays})                     # (the ending is played on its own)
         self.assertEqual({(s.party, s.down, s.leader, s.bits[0x10]) for _e, s in by["trio"]}, {((1, 2, 3), (1,), 2, 1)})
+        # who walks for the party is the one sent away, once each, from the fullest party (4: Krile in Galuf's place)
+        self.assertEqual([(e, s.leader, s.party) for e, s in by["walks"]],
+                         [(2, 4, (1, 2, 3, 4)), (4, 3, (1, 2, 3, 4)), (5, 2, (1, 2, 3, 4)), (5, 4, (1, 2, 3, 4))])
         self.assertNotIn(5, {e for e, _s in by["trio"]})                       # (its gate is shut while Faris sleeps)
         for i, (e, start) in enumerate(plays):
             if start.after:                                                    # each goes on from the play before it

@@ -297,7 +297,7 @@ def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=9
                          "steps": [cmd, f"until walk (done|error) {c['id']} {seconds * 3 + 60} check snesev walk status every 0.5"],
                          "pass": [f"walk done {c['id']} "], "fail": FAIL})
         run = {"name": f"{name}-{len(runs) + 1}", "kind": "kit", "game": "ff5", "graphics": True, "reuse": False,
-               "minutes": int(6 + len(part) * 0.35), "reqfile": "battleoptions_test.request",
+               "minutes": int(6 + len(part) * 0.5), "reqfile": "battleoptions_test.request",
                "setup": [["python", "tools/ff5_port_check.py", "setup", port_dir.replace("\\", "/"), dll.replace("\\", "/")]],
                "undo": [["python", "tools/ff5_port_check.py", "undo", port_dir.replace("\\", "/")]],
                "requests": reqs}
@@ -687,7 +687,7 @@ def host_dll(workshop, kit_plugin, out, target="battleoptions-ff5@main"):
     return dll
 
 
-def run_batch(workshop, path, machine, wait=180):
+def run_batch(workshop, path, machine, wait=480):
     """Run a batch on a test machine through the workshop's runner -> [run log paths] (from its report)."""
     logs = os.path.join(workshop, "build", "test_logs")
     before = set(os.listdir(logs)) if os.path.isdir(logs) else set()

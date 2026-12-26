@@ -205,7 +205,9 @@ What the walker can't do: it starts every case from a New Game's story state (or
 states" below), so a script that needs a later state is `absent` or ends at once (the same state a ported game is in unless one of the remaster's own scenes ran); the
 party stands on the object's own cell; a question is answered with its first choice; jobs, spells and abilities
 gained by one case stay for the next (the party, the bag and the gil are put back). A scene that leaves the field in
-its own state with nothing running is `stuck the field's state is Event`, and ends at the next case's room load.
+its own state with nothing running is `stuck the field's state is Event`, and ends at the next case's room load. `stuck the
+interpreter never let go of <script>` is a script whose end failed inside the game (FF V: nobody in the place of the one
+who walks for the party): the game takes no script after it, so the walker frees it for the next case.
 
 A run of one port: about 90 s to launch, install and start a New Game, then 4-6 s for a case that only loads a room
 (`look`, `enter`, an object that isn't there) and 6-30 s for one that plays a scene or a fight (a scripted fight is
@@ -244,6 +246,7 @@ It is a module of the game's (`Profile.party`; FF V: `tools/audit/party_ff5.py`)
 | `krile` | Krile where Galuf was | all but the party scenes she can't meet |
 | `trio` | Faris away (asleep at Tule's inn), Bartz knocked out, Lenna walking for the party | the same |
 | `tower-NNN` | a part of the party alone in the Fork Tower | the tower's |
+| `walks-N` | the fullest one the scene can meet, with character N walking for it | each scene that sends N away (or puts Krile in Galuf's place) |
 | `chainN`, `chainN-krile` | whatever the scene before left | the party scenes one after another on the way to each party and back, with nothing put back between |
 
 `party=` puts a party together the way the port's own scenes do (Krile through the change that makes Galuf's record

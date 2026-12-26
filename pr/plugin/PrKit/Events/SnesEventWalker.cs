@@ -446,6 +446,8 @@ namespace PrKit.Events
         static void Finish()
         {
             SnesEventRouter.HoldActions = false;
+            if (InterpreterCores.Held(free: true) is { } held && !stuckSaid)
+                lines.Add($"stuck the interpreter never let go of {held}: it takes no script after it");
             var after = Take();
             if (before != null) Differ(before, after, lines);
             for (int i = 0; i < fights; i++) lines.Add("battle");
