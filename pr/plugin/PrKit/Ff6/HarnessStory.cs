@@ -245,8 +245,10 @@ namespace PrKit.Ff6
                 }
                 FieldParty.Walk(slots[active - 1]);
             }
-            return $"active {(int)FieldParty.ActiveSlot(user) + 1}; " +
-                string.Join("; ", slots.Select((slot, i) => $"slot {i + 1} [{FieldParty.Describe(user, slot)}]"));
+            // ScenarioVariable 4: the party the story's scripts go back to
+            return $"active {string.Join(" and ", FieldParty.LiveSlots(user).Select(slot => (int)slot + 1))}; " +
+                string.Join("; ", slots.Select((slot, i) => $"slot {i + 1} [{FieldParty.Describe(user, slot)}]")) +
+                $"; the game writes to slot {user.CorpsSlotIndex + 1}, the story's party is {Last.Interpreter.DataStorage.Instance?.Get(Last.Interpreter.DataStorage.Category.kScenarioVariable, 4) + 1}";
         }
 
         // --- answer: a scene's menus picked from a queue (a mod's bcanswer, for any FF6 mod) ---------------------------

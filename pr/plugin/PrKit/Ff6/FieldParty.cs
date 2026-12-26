@@ -43,11 +43,14 @@ namespace PrKit.Ff6
                 .Where(member => member != null && member.CharacterId > 0)
                 .Select(member => new Member(member.CharacterId, member.Id)).ToArray() ?? Array.Empty<Member>();
 
-        internal static UserDataManager.CorpsSlot ActiveSlot(UserDataManager user)
+        internal static UserDataManager.CorpsSlot ActiveSlot(UserDataManager user) => LiveSlots(user).Single();
+
+        // The slots that hold the members who walk: one, unless a write went to the wrong slot.
+        internal static UserDataManager.CorpsSlot[] LiveSlots(UserDataManager user)
         {
             // The Narshe defense can switch the live party while CorpsSlotIndex still reports slot 1.
             var live = user.GetPartyMemberData().ToArray().Where(member => member != null).Select(member => member.Id).ToArray();
-            return Slots.Single(slot => Members(user, slot).Select(member => member.Id).SequenceEqual(live));
+            return Slots.Where(slot => Members(user, slot).Select(member => member.Id).SequenceEqual(live)).ToArray();
         }
 
         internal static void SetMembers(UserDataManager.CorpsSlot slot, IReadOnlyList<Member> members)
