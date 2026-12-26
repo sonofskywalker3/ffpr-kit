@@ -1618,16 +1618,20 @@ class Port(SnesPort):
 
     def hints(self, dialog):
         """check_rules' hint people whose lines are hints in this seed, with what they say: [{"lines", "who", "map",
-        "text"}]. dialog: the package's rows."""
+        "text", "keys"}]. dialog: the package's rows; keys: the PR's own messages that say it (port_dialogue put the
+        line there: its room keeps the PR's scripts and people)."""
         rules = self.check_rules.get("hints")
         if not rules:
             return []
+        import ff5_line_map as LM
         story, out = {**self.gd.messages("story_mes"), **self.mm.text("story_mes_en")}, []
+        sure, also = self._texts()[2], LM.load_also()
         for p in rules["people"]:
             line = dialog.get(str(p["lines"][0])) or {}
             text = " ".join((line.get("text") or story.get(line.get("key")) or "").split())
             if text.startswith(rules["opening"]):
-                out.append({**p, "text": text})
+                keys = {k for n in p["lines"] for run in (sure.get(n, ()), *also.get(n, ())) for k in run}
+                out.append({**p, "text": text, "keys": sorted(k for k in keys if " ".join((story.get(k) or "").split()) == text)})
         return out
 
     def write_track(self, pkg, rw, dl):
@@ -1756,8 +1760,8 @@ class Port(SnesPort):
         hints = []
         for h in self.hints(pkg["dialog"]):
             place = area_of(h["map"])
-            hints.append({"lines": h["lines"], "who": h["who"], "place": place["key"], "place_text": place["text"],
-                          "text": h["text"]})
+            hints.append({"lines": h["lines"], "keys": h["keys"], "who": h["who"], "place": place["key"],
+                          "place_text": place["text"], "text": h["text"]})
         track = {"about": "the Track pages' data (tools/port_ff5.py write_track; PrKit/Events/PortTrack.cs)",
                  "key_items": key_items, "checks": checks, "chests": chests, "copies": facts.copies, "shares": rules.get("shares", []),
                  "worlds": worlds, "hints": hints}

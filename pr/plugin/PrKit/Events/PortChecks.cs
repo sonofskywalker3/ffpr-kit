@@ -59,8 +59,9 @@ namespace PrKit.Events
         // checks that take a turn each from the same key items: each item held is good for Each of them
         public sealed class Share { public int[] Slots, Items; public int Each; public string First, Next; }
         // somebody who tells where a reward is: Lines, the dialogue lines that say it (the first is its number, the same in
-        // every seed); Text, what the seed has them say: ask Heard first
-        public sealed class Hint { public int[] Lines; public string Who, Text; public Place Place; public int Id => Lines[0]; }
+        // every seed); Keys, the game's own messages that do, where its scripts and people speak and not the event VM;
+        // Text, what the seed has them say: ask Heard first
+        public sealed class Hint { public int[] Lines; public string[] Keys; public string Who, Text; public Place Place; public int Id => Lines[0]; }
         // what WayTo answers: Missing names the key items, Shut the world that has to open first (or null)
         public sealed class Way { public Reach Reach; public List<string> Missing = new List<string>(); public World Shut; }
 
@@ -125,7 +126,11 @@ namespace PrKit.Events
             }
             foreach (var x in Arr(root, "hints"))
                 if (Ints(x, "lines") is { Length: > 0 } lines)
-                    p.Hints.Add(new Hint { Lines = lines, Who = Str(x, "who"), Text = Str(x, "text"), Place = new Place { Key = Str(x, "place"), Text = Str(x, "place_text") } });
+                    p.Hints.Add(new Hint
+                    {
+                        Lines = lines, Keys = Arr(x, "keys").Where(k => k.ValueKind == JsonValueKind.String).Select(k => k.GetString()).ToArray(),
+                        Who = Str(x, "who"), Text = Str(x, "text"), Place = new Place { Key = Str(x, "place"), Text = Str(x, "place_text") },
+                    });
             foreach (var x in Arr(root, "shares"))
                 p.Shares.Add(new Share { Slots = Ints(x, "slots"), Items = Ints(x, "items"), Each = Int(x, "each"), First = Str(x, "first"), Next = Str(x, "next") });
             return p;
@@ -137,8 +142,11 @@ namespace PrKit.Events
         // its reward, one taken before, or no check of this port's)
         public Check Give(int slot, int at) => !Copies.Contains(at) && Record.Taken.Add(slot) ? BySlot(slot) : null;
 
-        // the event VM showed this line: the hint just heard, or null (another line, or one heard before)
-        public Hint Hear(int line) => Hints.FirstOrDefault(h => h.Lines.Contains(line)) is { } h && Record.Heard.Add(h.Id) ? h : null;
+        // the event VM showed this line, or the game this message of its own: the hint just heard, or null (another line,
+        // or a hint heard before)
+        public Hint Hear(int line) => Hear(h => h.Lines.Contains(line));
+        public Hint Hear(string key) => Hear(h => h.Keys.Contains(key));
+        Hint Hear(Func<Hint, bool> told) => Hints.FirstOrDefault(told) is { } h && Record.Heard.Add(h.Id) ? h : null;
         public bool Heard(Hint h) => Record.Heard.Contains(h.Id);
 
         // Taken: the event VM gave it in this game (Record), or a story bit only its event writes says so (a game begun
