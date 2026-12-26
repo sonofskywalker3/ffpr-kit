@@ -152,7 +152,7 @@ static class TrackChecks
         const string json = """
             {"checks": [], "hints": [
               {"lines": [12, 40], "who": "The bartender", "place": "T", "place_text": "Tule", "text": "They say the Tower holds a KEY."},
-              {"lines": [7], "who": "A dwarf", "place": null, "place_text": "Dwarves' Kingdom", "text": "They say deserts hold NOTHING."}]}
+              {"lines": [7], "keys": ["N1_02", "S7_01"], "who": "A dwarf", "place": null, "place_text": "Dwarves' Kingdom", "text": "They say deserts hold NOTHING."}]}
             """;
         string Rows(PortChecks q) => string.Join("\n", q.HintRows().Select(r => (r.Header ? "# " : "") + r.Label + (r.Value != "" ? " = " + r.Value : "")));
         var p = PortChecks.Parse(json);
@@ -171,6 +171,10 @@ static class TrackChecks
         Eq("True False", p.Heard(p.Hints[0]) + " " + p.Heard(p.Hints[1]), "the save has the one heard before it");
         p.Record = new TrackRecord { Whole = true };
         Eq("Hints heard = 0 / 2", Rows(p), "a new game has none");
+        Eq(null, p.Hear("N1_01"), "another message of the game's own");
+        Eq("A dwarf", p.Hear("S7_01")?.Who, "heard from the game's own people and scripts, by a message of theirs");
+        Eq(null, p.Hear(7), "the same hint from the event VM");
+        Eq("Hints heard = 1 / 2\n# Dwarves' Kingdom: A dwarf\nThey say deserts hold NOTHING.", Rows(p), "that one heard");
         Eq(0, PortChecks.Parse(Json).Hints.Count, "a seed without hints");
     }
 

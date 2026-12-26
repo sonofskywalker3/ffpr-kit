@@ -19,7 +19,7 @@ namespace PrKit.Events
     //  Hints      what the people who tell where rewards are have told the player so far (a seed with hints only)
     // The data and the rules are PortChecks' (Name, Taken, WayTo, MayShowReward). This class reads the file, asks the game, and
     // keeps the game's record beside its saves: the reward slots the event VM gave and the hints it showed
-    // (SnesEventRunner.Run hands it Give and Hear).
+    // (SnesEventRunner.Run hands it Give and Hear), or that the game's own people and scripts did.
     public static class PortTrack
     {
         public const string File = "track.json";
@@ -64,12 +64,17 @@ namespace PrKit.Events
             return KeyItems.Count + Checks.Count > 0;
         }
 
-        // the record goes with each save of a port that has Track data (SnesEventHost, as it takes a port on)
-        public static void Persist(HarmonyLib.Harmony h) =>
+        // SnesEventHost, as it takes a port on: the record goes with each save of a port that has Track data, and the
+        // remaster's own words are listened to (below)
+        public static void Persist(HarmonyLib.Harmony h)
+        {
             SaveSidecars.Add(h, "track", () => Load() ? record.Serialize() : null, text => Keep(TrackRecord.Parse(text)),
                              () => Keep(new TrackRecord { Whole = true }));
+            Hooks.Patch(h, typeof(Last.Map.EventProcedure), "EventTalk", typeof(PortTrack), prefix: nameof(Talk_Prefix));
+            Hooks.Patch(h, typeof(Last.Interpreter.Instructions.Message), "Msg", typeof(PortTrack), prefix: nameof(Msg_Prefix));
+        }
 
-        static void Keep(TrackRecord r) { record = r; Data.Record = r; }
+        static void Keep(TrackRecord r) { record = r; Data.Record = r; lastKey = null; }
 
         // the event VM ran the mod's reward command for this slot (at: where in the event code)
         public static void Give(int slot, int at)
@@ -84,9 +89,39 @@ namespace PrKit.Events
         public static void Hear(int line)
         {
             Load();
-            if (Data.Hear(line) is { } h)
+            Tell(Data.Hear(line));
+        }
+
+        static void Tell(PortChecks.Hint h)
+        {
+            if (h != null)
                 try { HintHeard?.Invoke(h); }
                 catch (Exception e) { Hooks.WarnOnce("track-hint-heard", e); }
+        }
+
+        // The remaster's own words: a room the mod left alone keeps its people and scripts, and the port puts the mod's
+        // lines on their messages. EventTalk: somebody with a message and no script (their map object's message_key).
+        // Msg: a script's line, asked again each frame until it is read (lastKey: looked up once).
+        static string lastKey;
+
+        static void Hear(string key)
+        {
+            if (string.IsNullOrEmpty(key) || key == lastKey) return;
+            lastKey = key;
+            Load();
+            Tell(Data.Hear(key));
+        }
+
+        public static void Talk_Prefix(string __0)
+        {
+            try { Hear(__0); }
+            catch (Exception e) { Hooks.WarnOnce("track-talk", e); }
+        }
+
+        public static void Msg_Prefix(Last.Interpreter.Core __0)
+        {
+            try { if (__0?.op?.sValues is { Length: > 0 } words) Hear(words[0]); }
+            catch (Exception e) { Hooks.WarnOnce("track-msg", e); }
         }
 
         // --- the game as it is now ---------------------------------------------------------------------------
