@@ -249,9 +249,10 @@ It is a module of the game's (`Profile.party`; FF V: `tools/audit/party_ff5.py`)
 | `walks-N` | the fullest one the scene can meet, with character N walking for it | each scene that sends N away (or puts Krile in Galuf's place) |
 | `chainN`, `chainN-krile` | whatever the scene before left | the party scenes one after another on the way to each party and back, with nothing put back between |
 
-`party=` puts a party together the way the port's own scenes do (Krile through the change that makes Galuf's record
-hers), `down=` knocks out, `leader=` picks who walks, and `keep` starts a case from what the last one left: no story
-state, party or flags put back. A chain is never split between launches. The record gains `members 1,2,5,4` (who is
+`party=` puts a party together the way the port's own scenes do: New Game's four in their places, Krile through the
+change that makes Galuf's record hers, then whoever is away leaves and their place stays empty. `down=` knocks out, `leader=` picks who walks, and `keep` starts a case from what the last one left: no story
+state, party or flags put back. A chain is never split between launches. A party that can't be
+put back between two cases ends the case as `walk error`, not as a result. The record gains `members 1,2,5,4` (who is
 there, in order), `placeless N` (with the player, in no place of the party), `down N` and `up N`, `cell X,Y`, and the
 first `[Error` line the game logged while the case ran.
 
@@ -259,10 +260,14 @@ The SNES record of a start (`party_ff5.records`) comes from the same recorder: t
 run behind the New Game's, the scenes before it run in their order, then the scene itself. One with a fight stands in
 a chain with its party and flag commands alone. The verdict is `against_snes`'s with three more questions: is the same
 party there in the same order, are the same members knocked out, and does the party end on the same cell as it does
-from `full` (the SNES doesn't care who walks in front). Evidence is kept as `start/<state>/event:<N>`.
+from `full` (the SNES doesn't care who walks in front; one step to the side is the way in, no difference). A scene
+whose last warp leaves the party on another step trigger starts that one at once, on the SNES and in the game
+(`party_ff5.goes_on`): both events are run for the record. Evidence is kept as `start/<state>/event:<N>`.
 
 `--only DIR` takes a port folder as it is (one made before a fix, to see its fault again), kept out of the evidence;
-`--dll FILE` takes a host build made already; `--logs FILE ...` judges the run logs of the same cases again without
+`--blind` plays without a graphics device at three times the game's clock, several times as fast on a machine that other
+runs share (with graphics a second of game time takes 60 frames, and three games at once draw 10 to 45): the way to
+play these, since nothing here is judged by a picture. `--dll FILE` takes a host build made already; `--logs FILE ...` judges the run logs of the same cases again without
 playing them. All of a seed's starts: about 600 cases. Name the states to queue them one by one (`--starts full`, then
 `--starts krile`, ...): each is a batch of its own, and other runs get the machine in between.
 
