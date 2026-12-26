@@ -1089,6 +1089,15 @@ class LoadsAs(unittest.TestCase):
         self.assertEqual(walker.against_snes(Seed(), g, rec, 281, set(), (), {"gil": 10000}), [])
         self.assertEqual(len(walker.against_snes(Seed(), g, rec, 281, set())), 1)
 
+    def test_conditions_pass_over_a_case_that_asks_the_same_facing(self):
+        faced = ["facing", "==", [1]]
+
+        class Seed:
+            pkg = {"entries": {"9": {"cases": [[[[8, 0], faced], 1780], [[[9, 0], faced], 1781], [[["facing", "==", [2]], [3, 0]], 5],
+                                               [[[10, 0], faced], 1782]]}}}
+        self.assertEqual(walker.conditions(Seed(), 9, [1781]), (["+8", "-9"], 1))
+        self.assertEqual(walker.conditions(Seed(), 9, [1782]), (["+8", "+9", "-10"], 1))     # (5 asks for another facing: never taken)
+
     def test_what_a_shop_sold_is_no_reward(self):
         class Seed:
             pkg, dl = {"items": {"98": 27, "242": 176}}, {}

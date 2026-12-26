@@ -104,7 +104,7 @@ namespace PrKit
 #if FF6_BUILD
             Last.Interpreter.Instructions.SystemCall.Current.SecedeCharacter(status, false);
 #else
-            Last.Interpreter.Instructions.SystemCall.Current.SecededCharacter(status, true);
+            Last.Interpreter.Instructions.SystemCall.Current.SecededCharacter(status, false);
 #endif
         }
 
@@ -116,6 +116,10 @@ namespace PrKit
         {
             Arranging?.Invoke(want);
             foreach (int who in Party().Select(c => c.characterStatusId).Except(want).ToList()) Leave(who);
+#if FF5_BUILD
+            // the remaster keeps who walks for the party by their place, and its calls want somebody there
+            if (Last.Map.SaveMapManager.Instance?.SaveData is { } map) map.PlayableCharacterCorpsId = 0;
+#endif
             var places = PartyRecords.Places();
             foreach (int who in want.Except(places).ToList()) Join(who);
             var corps = Last.Management.CorpsClient.Instance();

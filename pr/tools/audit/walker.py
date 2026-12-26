@@ -79,6 +79,17 @@ def _goal(seed, room, target):
     return next(((o["x"], o["y"]) for o in seed.room_objects(room) if o["props"].get("entity_id") in ids), None)
 
 
+def _beside(seed, r, t):
+    """"c<x>,<y>", the PR cell of a step trigger of room row r whose object stands on the cell of another of its triggers;
+    None for any other trigger."""
+    if t[0] != "tile":
+        return None
+    own, at = C.row_cell(r, t[1], t[2], anyway=True), _goal(seed, r["name"], f"e{t[6]}")
+    if at and at != tuple(own) and any(u[6] == t[6] and tuple(C.row_cell(r, u[1], u[2], anyway=True)) == at for u in r["triggers"]):
+        return "c%d,%d" % tuple(own)
+    return None
+
+
 def _tied(seed, m, x, y, entry=None, event=None):
     """(room row, target, entry) of what answers SNES map m's trigger at (x, y) in the game, or None: "e<entity>", the
     PR object the package ties to it ("e<entity>/<entity>": objects of different story layouts, whichever is there), else "c<x>,<y>", the PR cell of a step trigger the router answers by cell (a
@@ -86,18 +97,23 @@ def _tied(seed, m, x, y, entry=None, event=None):
     A step cell of the router's comes before an object that can be missing: the router leaves the cell to the object
     only while it is there. Of several objects, the one that stands for the fewest other cells: the others may be a
     neighbour the game would take the action for.
-    event: of several triggers on the cell (two NPCs, one shown at a time), the one whose case list holds it."""
+    event: of several triggers on the cell (two NPCs, one shown at a time), the one whose case list holds it. A step
+    trigger whose object stands on another trigger's cell is stepped on then: the object answers for the cell it is on."""
     rooms = seed.pkg["maps"].get(str(m), {}).get("rooms", [])
     hits = [(r, f"e{t[6]}", t[3]) for r in rooms for t in r.get("triggers", [])
             if (t[1], t[2]) == (x, y) and (entry is None or t[3] == entry) and t[6] and t[6] > 0
             and True in seed.met(r["name"], t[6])]
+    if event is not None:
+        hits = [(r, _beside(seed, r, t) or f"e{t[6]}", t[3]) for r, e, n in hits for t in r["triggers"]
+                if (t[1], t[2], t[3], f"e{t[6]}") == (x, y, n, e)]
     steps = [(r, "c%d,%d" % C.row_cell(r, x, y, anyway=True), t[2]) for r in rooms for t in r.get("steps", [])
              if (t[0], t[1]) == (x, y) and (entry is None or t[2] == entry)]
     cells = {}
     for r in rooms:
         for t in r.get("triggers", []):
             cells.setdefault((r["name"], t[6]), set()).add((t[1], t[2]))
-    hits.sort(key=lambda h: len(cells[h[0]["name"], int(h[1][1:])]))
+    steps += [h for h in hits if h[1][0] == "c"]
+    hits = sorted((h for h in hits if h[1][0] == "e"), key=lambda h: len(cells[h[0]["name"], int(h[1][1:])]))
     always = [h for h in hits if False not in seed.met(h[0]["name"], int(h[1][1:]))]
     hits = always + steps + [h for h in hits if h not in always]
     holds = [h for h in hits if any(e == event for _c, e in (seed.pkg["entries"].get(str(h[2])) or {}).get("cases", []))]
@@ -138,8 +154,11 @@ def conditions(seed, entry, events):
     """(["+N" | "-N"], facing or None): what a trigger's case list asks before it runs one of `events` (the SNES
     recorder calls the event itself; the game goes through the list). The flags of that case as it wants them, and
     for each case before it one flag the other way, so the list falls through to it."""
+    def flag(c):
+        return isinstance(c, list) and len(c) == 2 and isinstance(c[0], int)
+
     def flags(conds):
-        return [(c[0], bool(c[1])) for c in conds or [] if isinstance(c, list) and len(c) == 2 and isinstance(c[0], int)]
+        return [(c[0], bool(c[1])) for c in conds or [] if flag(c)]
     cases = (seed.pkg["entries"].get(str(entry)) or {}).get("cases", [])
     for k, (conds, ev) in enumerate(cases):
         if ev not in events:
@@ -148,8 +167,9 @@ def conditions(seed, entry, events):
         face = next((c[2][0] for c in conds or [] if isinstance(c, list) and c[:2] == ["facing", "=="] and c[2]), None)
         for before, _ev in cases[:k]:
             fl = flags(before)
-            if len(fl) != len(before or []) or any(want.get(n, v) != v for n, v in fl):
-                continue                    # it asks for more than flags, or one of its flags is already the other way
+            other = [c for c in before or [] if not flag(c) and c not in (conds or [])]
+            if other or any(want.get(n, v) != v for n, v in fl):
+                continue                    # it asks for something else as well, or one of its flags is already the other way
             free = [(n, v) for n, v in fl if n not in want]
             if free:
                 want[free[0][0]] = not free[0][1]

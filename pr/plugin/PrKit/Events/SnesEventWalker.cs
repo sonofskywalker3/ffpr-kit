@@ -239,7 +239,8 @@ namespace PrKit.Events
                 }
             LearnAbility.Forget();
             // the party, the bag and the gil too: a scene of the remaster's can take the whole party away, and the
-            // cases after it need one (jobs, spells and abilities gained stay: nothing takes them back)
+            // cases after it need one, and the spells learned are forgotten (jobs and abilities gained stay: the
+            // characters have them)
             try
             {
                 var now = Take();
@@ -252,11 +253,12 @@ namespace PrKit.Events
                     if (want > have) { items.AddOwnedItem(k, want - have); n++; }
                     else if (have > want) { items.RemoveOwnedItem(k, have - want); n++; }
                 }
+                foreach (int k in now.Spells.Except(basePicture.Spells)) UserDataManager.Instance().OwnedMagicList.Remove(k);
                 int gil = purse > 0 ? purse : basePicture.Gil;
                 if (now.Gil < gil) items.AddGil(gil - now.Gil);
                 else if (now.Gil > gil) items.RemoveGil(now.Gil - gil);
             }
-            catch (Exception e) { Kit.Warn("[walk] the party or the bag wasn't put back: " + e.Message); }
+            catch (Exception e) { throw new InvalidOperationException("the party or the bag wasn't put back: " + e.Message.Split('\n')[0], e); }
             return n;
         }
 

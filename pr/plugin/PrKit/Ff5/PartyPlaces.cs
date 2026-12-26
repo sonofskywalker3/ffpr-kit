@@ -37,8 +37,14 @@ namespace PrKit.Ff5
         {
             if (!Game.Require(PrGame.FF5)) return;
             HarnessFixture.Arranging = Arranging;
-            SysCalls.Register(h, Command, (args, _) => { Kit.Info("[kit] " + Run(args)); return 0; });
+            SysCalls.Register(h, Command, (args, _) => { Answer(args); return 0; });
             SaveSidecars.Add(h, "party", () => Events.SnesEventRunner.State == null ? null : Write(), Read, Fresh);
+        }
+
+        static void Answer(string[] args)
+        {
+            try { Kit.Info("[kit] " + Run(args)); }
+            catch (Exception e) { Kit.Error($"[kit] {Command} {string.Join(" ", args)}: {e}"); }     // (each one: somebody is missing)
         }
 
         static string Write() => string.Join(" ", new[] { walked, standIn }.Concat(left.SelectMany(p => new[] { p.Key, p.Value })));
@@ -60,29 +66,37 @@ namespace PrKit.Ff5
             // a game saved with an earlier port can have both of them there, on somebody else's place
             var places = PartyRecords.Places();
             if (places.Contains(Galuf) && places.Contains(Krile)) Native.SecededCharacter(Galuf, false);
-            places = PartyRecords.Places();
+            int walks = Walks(PartyRecords.Places());
             string did = args[0][0] == '+' ? Join(who) : Leave(who);
-            did += Walk(places, PartyRecords.Places());
+            did += Walk(walks, PartyRecords.Places());
             return $"{Command} {args[0]}: {did}; party {string.Join(",", PartyRecords.Places())}";
         }
 
-        // The remaster keeps who walks for the party by their place, and wants somebody there when a script ends: with that
-        // place empty it throws, and its interpreter counts as busy from then on and takes no script again.
-        static string Walk(List<int> before, List<int> now)
+        // who walks for the party: the remaster keeps their place
+        static int Walks(List<int> places) =>
+            SaveMapManager.Instance?.SaveData is { } map && map.PlayableCharacterCorpsId is var at && at >= 0 && at < places.Count ? places[at] : 0;
+
+        // After a change, was: who walked before it. The remaster picks somebody itself when that one leaves, but not while the
+        // whole party is gone for a moment (one leaves, then another joins): at the script's end it then finds nobody in the
+        // place it kept and throws, and its interpreter counts as busy from then on and takes no script again.
+        static string Walk(int was, List<int> now)
         {
-            if (SaveMapManager.Instance?.SaveData is not { } map) return "";
-            int at = map.PlayableCharacterCorpsId;
-            int At(List<int> places) => at >= 0 && at < places.Count ? places[at] : 0;
-            int was = At(before);
             if (was != 0 && was != standIn) walked = was;           // the player's own pick
-            int next = now.Find(who => who != 0 && Same(who, walked));
-            if (next == 0) next = At(now);
+            int walks = Walks(now), next = now.Find(who => who != 0 && Same(who, walked));
+            if (next == 0) next = walks;
             if (next == 0) next = now.Find(who => who != 0);
             if (next == 0) return "";                               // everybody left: whoever comes next
             standIn = Same(next, walked) ? 0 : next;
-            if (next == was && next == At(now)) return "";
+            if (next == was && next == walks) return "";
             Native.ChangePlayableCharacterCommon(next);
             return $", {next} walks";
+        }
+
+        // The remaster's calls look for whoever walks for the party, and throw when nobody stands in the place it kept: it is
+        // the one at this place now, who is about to join
+        static void WalkFrom(int at)
+        {
+            if (Walks(PartyRecords.Places()) == 0 && SaveMapManager.Instance?.SaveData is { } map) map.PlayableCharacterCorpsId = at;
         }
 
         static bool Same(int a, int b) => a == b || (a is Galuf or Krile && b is Galuf or Krile);
@@ -128,24 +142,33 @@ namespace PrKit.Ff5
             var places = PartyRecords.Places();
             if (at < 0 || at >= places.Count || places[at] != 0) at = places.IndexOf(0);
             if (at < 0) return false;
-            Native.JoinCharacter(who, at, Native.GetCorpsId(who), Record(who) == null, true);
+            WalkFrom(at);
+            Native.JoinCharacter(who, at, Row(who), Record(who) == null, true);
             return true;
         }
+
+        // the row they stood in when they left (the remaster notes it; it throws for somebody never met: the front row)
+        static CorpsId Row(int who) => Record(who) == null ? CorpsId.Front : Native.GetCorpsId(who);
 
         // Krile with everything of Galuf's: the remaster's own call for it, which wants him gone and her unknown
         static string TakeOver(List<int> places)
         {
             Corps.UnlockCharacter(Galuf);
-            int at = places.IndexOf(Galuf);
-            var row = Native.GetCorpsId(Galuf);
-            if (at >= 0)
+            bool here = places.Contains(Galuf);
+            int at = here ? places.IndexOf(Galuf) : Math.Max(0, places.IndexOf(0));
+            if (here) Native.SecededCharacter(Galuf, false);
+            var row = Native.GetCorpsId(Galuf);        // (the row he stood in, noted as he left)
+            // with everybody else gone too he stands there meanwhile, in name only: somebody has to (WalkFrom)
+            bool alone = Walks(PartyRecords.Places()) == 0;
+            if (alone)
             {
-                Native.SecededCharacter(Galuf, false);
-                row = Native.GetCorpsId(Galuf);        // (the row he stood in, noted as he left)
+                WalkFrom(at);
+                Corps.AddMemberToCorps(Galuf, at, row);
             }
             Forget(Krile);
             Native.TakeOverStatusToKrile();
-            Native.JoinCharacter(Krile, at >= 0 ? at : Math.Max(0, PartyRecords.Places().IndexOf(0)), row, true, true);
+            if (alone) Corps.RemoveMemberFromCorps(Galuf);
+            Native.JoinCharacter(Krile, at, row, true, true);
             if (Record(Galuf) is not { Parameter: { } his } galuf || Record(Krile) is not { Parameter: { } hers } krile) return "Krile joins";
             krile.OwnedMonsterId = galuf.OwnedMonsterId;
             hers.CurrentHP = Math.Min(his.CurrentHP, hers.ConfirmedMaxHp());
@@ -153,7 +176,7 @@ namespace PrKit.Ff5
             if (his.CurrentConditionList != null)
                 foreach (var c in his.CurrentConditionList.ToArray())
                     if (c != null) Character.AddCondition(krile.Id, c.ConditionType);
-            return at >= 0 ? "Krile takes Galuf's place" : "Krile joins in Galuf's stead";
+            return here ? "Krile takes Galuf's place" : "Krile joins in Galuf's stead";
         }
 
         // somebody the party never met again (a record from before: her abilities would add up with his)
@@ -169,7 +192,7 @@ namespace PrKit.Ff5
             Fresh();
             if (want.Contains(Galuf) && Record(Krile) != null)
             {
-                if (PartyRecords.Places().Contains(Krile)) Native.SecededCharacter(Krile, true);
+                if (PartyRecords.Places().Contains(Krile)) Native.SecededCharacter(Krile, false);
                 Forget(Krile);
             }
             if (want.Contains(Krile) && Holder(PartyRecords.Places()) == Galuf) TakeOver(PartyRecords.Places());
