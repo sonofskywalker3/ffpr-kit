@@ -32,8 +32,10 @@ New map ids and script ids must not be the game's (map.csv, map_script.csv): the
 import collections
 import copy
 import functools
+import hashlib
 import json
 import os
+import shutil
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -132,7 +134,9 @@ def variants():
         import pr_images
         import vcache
         game = os.path.isdir(P.VANILLA) and os.path.isdir(os.path.join(GAME, pr_images.BUNDLES))
-        doc = vcache.cached("atlas_variants_v2", _find_variants) if game else {}
+        import keep
+        doc = {} if not game else keep.apart("atlas_variants", vcache.stamp(), "snes_rooms", "_find_variants") \
+            if keep.on() else vcache.cached("atlas_variants_v2", _find_variants)
         _variants = {name: {g: frozenset(ns) for g, ns in groups.items()} for name, groups in doc.items()}
     return _variants
 
@@ -262,7 +266,7 @@ class Look:
             c = raw[2 * i] | raw[2 * i + 1] << 8
             self.pal.append(None if i % 16 == 0 else bytes(((c & 31) << 3, (c >> 5 & 31) << 3, (c >> 10 & 31) << 3)))
         self.forms = (SM.tileset(rom, lk["ts1"]), SM.tileset(rom, lk["ts2"]))
-        self._chars, self._cells, self._keys = {}, {}, {}
+        self._chars, self._cells, self._keys, self._signatures = {}, {}, {}, {}
 
     def _char(self, n):
         if n not in self._chars:
@@ -305,6 +309,8 @@ class Look:
 
     def signature(self, a, b):
         """A coarse picture: the mean colour of each 4x4 block (48 numbers), for the nearest look."""
+        if (a, b) in self._signatures:
+            return self._signatures[a, b]
         c = self.cell(a, b)
         out = []
         for by in range(4):
@@ -317,7 +323,8 @@ class Look:
                         tot[1] += c[i + 1]
                         tot[2] += c[i + 2]
                 out += [v // 16 for v in tot]
-        return tuple(out)
+        self._signatures[a, b] = tuple(out)
+        return self._signatures[a, b]
 
 
 _looks = {}
@@ -326,7 +333,7 @@ _looks = {}
 def look_of(rom, m, t=None):
     """The Look of map m (shared by every map with the same graphics and palette)."""
     t = t or SM.US
-    key = (id(rom), graphics(rom, m, t.props), SM.properties(rom, m, t.props)["palette"], t.gfx_ptrs, t.palettes)
+    key = (P.image_key(rom), graphics(rom, m, t.props), SM.properties(rom, m, t.props)["palette"], t.gfx_ptrs, t.palettes)
     if key not in _looks:
         _looks[key] = Look(rom, m, t)
     return _looks[key]
@@ -357,12 +364,19 @@ def pr_cells(pr_map):
     ts = _tsets(tm)
     z = [[0] * W for _ in range(H)]
 
-    def coll_at(x, y):
-        vals = [cl[y][x] for cl in colls if y < len(cl) and x < len(cl[0])]
-        if not vals:
-            return 1
-        return 0 if 0 in vals else vals[0]
-    rows = [[(tuple(_ref(lay.get(n, z)[y][x], ts) for n in LAYERS), coll_at(x, y)) for x in range(W)] for y in range(H)]
+    def coll_row(y):
+        layers = [cl[y] for cl in colls if y < len(cl)]
+        if len(layers) == 1 and len(layers[0]) >= W:
+            return layers[0][:W]
+        out = []
+        for x in range(W):
+            vals = [row[x] for row in layers if x < len(row)]
+            out.append(1 if not vals else 0 if 0 in vals else vals[0])
+        return out
+    drawn = [lay.get(n, z) for n in LAYERS]
+    refs = {gid: _ref(gid, ts) for gid in {gid for rows in drawn for row in rows for gid in row}}
+    rows = [list(zip(zip(*([refs[gid] for gid in rows[y][:W]] for rows in drawn), strict=True), coll_row(y), strict=True))
+            for y in range(H)]
     return rows, tm
 
 
@@ -408,7 +422,13 @@ def _best_for(tiles, key, counter, group, ok):
 
 
 def _most(counter, ok=None):
-    for v, _ in counter.most_common():
+    """The value counted most (the first of those counted as often) that is `ok`."""
+    if not counter:
+        return None
+    first = max(counter, key=counter.__getitem__)       # (nearly always the answer: no need to sort them all)
+    if ok is None or ok(first):
+        return first
+    for v, _ in counter.most_common()[1:]:
         if ok is None or ok(v):
             return v
     return None
@@ -417,11 +437,15 @@ def _most(counter, ok=None):
 class Tiles:
     """Counts from vanilla cells: the PR stack by (BG1, BG2, neighbours), (BG1, BG2), BG1; the
     collision by (BG1, BG2, SNES properties), (BG1, properties), properties."""
-    TABLES = ("ctx", "shape", "pair", "single", "vis", "vis_shape", "coll_pair", "coll_tile", "coll_props")
+    # (each named in full: what is kept of these stands on the code that ran, and a name worked out, getattr(self, name),
+    # could be any code's: keep_code.py)
+    TABLES = {"ctx": lambda t: t.ctx, "shape": lambda t: t.shape, "pair": lambda t: t.pair, "single": lambda t: t.single,
+              "vis": lambda t: t.vis, "vis_shape": lambda t: t.vis_shape, "coll_pair": lambda t: t.coll_pair,
+              "coll_tile": lambda t: t.coll_tile, "coll_props": lambda t: t.coll_props}
 
     def __init__(self):
-        for n in self.TABLES:
-            setattr(self, n, collections.defaultdict(collections.Counter))
+        self.ctx, self.shape, self.pair, self.single, self.vis, self.vis_shape, self.coll_pair, self.coll_tile, \
+            self.coll_props = (collections.defaultdict(collections.Counter) for _ in self.TABLES)
         self.cells = 0
         self.groups = collections.Counter()
         self.signatures = {}      # vis key -> coarse picture (Look.signature)
@@ -455,19 +479,21 @@ class Tiles:
         return self._void
 
     def merge(self, other):
-        for n in self.TABLES:
-            mine = getattr(self, n)
-            for k, c in getattr(other, n).items():
-                mine[k].update(c)
+        for table in self.TABLES.values():
+            mine = table(self)
+            for k, c in table(other).items():
+                sums = mine[k]
+                for what, n in c.items():       # (Counter.update asks every small counter what it is)
+                    sums[what] = sums.get(what, 0) + n
         self.cells += other.cells
         self.groups.update(other.groups)
         self.signatures.update(other.signatures)
         return self
 
     def _get(self, table, key, exclude):
-        c = getattr(self, table).get(key)
+        c = self.TABLES[table](self).get(key)
         if c and exclude is not None:
-            e = getattr(exclude, table).get(key)
+            e = self.TABLES[table](exclude).get(key)
             if e:
                 c = c - e
         return c or None
@@ -502,7 +528,7 @@ _samples = {}
 
 def samples(rom, m, pr, dx, dy, t=None):
     """A vanilla pair's learning cells: Tiles over the PR room's shown cells (cached)."""
-    key = (id(rom), m, pr, dx, dy)
+    key = (P.image_key(rom), m, pr, dx, dy)
     if key in _samples:
         if _reach_log is not None and key in _reach:
             _reach_log.append(_reach[key])
@@ -585,6 +611,7 @@ class Vanilla:
         self._all = None
         self._disk = None     # the learned Tiles kept on disk (_load), and whether this process added any
         self._dirty = False
+        self._apart = None    # what _learn_apart learned (a test run's: keep.py)
 
     # The learned Tiles depend only on the vanilla ROM, the vanilla folder, the snes_maps pairs and this code, and
     # learning them took most of a minute in every process that converts a room (the mod's port: the Kaiser room;
@@ -676,6 +703,22 @@ class Vanilla:
             for ts in tss:
                 _tileset_entries.setdefault(atlas_of(ts), ts)
 
+    def _learned(self, what, learn_it):
+        """_recorded(learn_it), or in a test run an earlier one's, learned by the same code (keep.py). Only for the
+        vanilla game's own bytes: another ROM's rooms are learned here."""
+        import ff6snes as S
+        import keep
+        import vcache
+        if not keep.on() or bytes(self.us) != bytes(S.rom_bytes(P.VANILLA_ROM)):
+            return self._recorded(learn_it)
+        import pickle
+        if self._apart is None:      # (all of it at once: the pairs' samples are most of the work, and tiers share them)
+            self._apart = keep.apart("room_tiles", (hashlib.sha1(bytes(self.us)).hexdigest(), vcache.stamp()),
+                                     "snes_rooms", "_learn_apart")
+        b, reg = self._apart[what]
+        self._replay(reg)
+        return pickle.loads(b), reg
+
     def tiles(self, key):
         if key not in self._tiles:
             import pickle
@@ -691,7 +734,7 @@ class Vanilla:
                     for m in self.by_key.get(key, []):
                         learn(self.us, self.pairs[m], into=t)
                     return t
-                t, regs[key] = self._recorded(learn_it)
+                t, regs[key] = self._learned(("tier", key), learn_it)
                 self._disk["tiles"][key] = pickle.dumps(t, protocol=pickle.HIGHEST_PROTOCOL)
                 self._changed()
             self._tiles[key] = t
@@ -719,11 +762,34 @@ class Vanilla:
                     for m in self.pairs:
                         learn(self.us, self.pairs[m], into=t)
                     return t
-                t, self._disk["every_reg"] = self._recorded(learn_it)
+                t, self._disk["every_reg"] = self._learned(("every",), learn_it)
                 self._disk["every"] = pickle.dumps(t, protocol=pickle.HIGHEST_PROTOCOL)
                 self._changed()
             self._all = t
         return self._all
+
+
+def _learn_apart():
+    """{("tier", key) or ("every",): the Tiles of that tier or of every room, pickled, and the tileset entries learning
+    them registered (_recorded)}."""
+    import gc
+    import pickle
+    gc.disable()        # (this process ends with it: looking for cycles among millions of small counts is a third of the time)
+    v = Vanilla()
+    out, same = {}, {}      # (many tiers hold the same rooms: a look's own, and the looser ones no other room joins)
+    for what, maps in [(("every",), list(v.pairs))] + [(("tier", key), maps) for key, maps in v.by_key.items()]:
+        if tuple(maps) in same:
+            out[what] = same[tuple(maps)]
+            continue
+
+        def learn_it(maps=maps):
+            t = Tiles()
+            for m in maps:
+                learn(v.us, v.pairs[m], into=t)
+            return t
+        t, reg = v._recorded(learn_it)
+        out[what] = same[tuple(maps)] = pickle.dumps(t, protocol=pickle.HIGHEST_PROTOCOL), reg
+    return out
 
 
 _vanilla = None
@@ -754,9 +820,12 @@ class Model:
         self.formation = formation
         self.look = look               # the room's own Look: cells matched by their SNES picture
         self._alike, self._near, self._within, self._opened, self._overs, self._mines = {}, {}, {}, {}, {}, {}
+        self._oks, self._twins_oks = {}, {}
 
     def ok(self, stack):
-        return self.textures is None or all(not r or self.mine(r) for r in stack)
+        if stack not in self._oks:
+            self._oks[stack] = self.textures is None or all(not r or self.mine(r) for r in stack)
+        return self._oks[stack]
 
     def mine(self, ref):
         """The tile of this group's atlases that a learned name stands for, or None."""
@@ -798,7 +867,9 @@ class Model:
         return twins[ref]
 
     def twins_ok(self, stack):
-        return all(not r or self.twin(r) for r in stack)
+        if stack not in self._twins_oks:
+            self._twins_oks[stack] = all(not r or self.twin(r) for r in stack)
+        return self._twins_oks[stack]
 
     def shows(self, a, b, ok=None):
         """ok() (or that `ok`) for a cell: where the SNES shows more than the dark, a stack that is only the void's tile
@@ -815,6 +886,7 @@ class Model:
         if atlases not in self._within:
             m = copy.copy(self)
             m.textures, m._alike, m._near, m._within, m._overs, m._mines = atlases, {}, {}, {}, {}, {}
+            m._oks, m._twins_oks = {}, {}
             m.__dict__.pop("_pics", None)
             self._within[atlases] = m
         return self._within[atlases]
@@ -1147,6 +1219,16 @@ def _reached(coll, dx, dy):
     return {(int(x), int(y)) for y, x in zip(*np.nonzero(near))}
 
 
+# Cyan's dream of Doma Castle has the castle's art, and an area, a step count and a sepia look of its own: a mod's room
+# drawn like the castle goes to the castle's group, not the dream's
+COPY_GROUPS = {"map_30850", "map_30851"}
+
+
+def groups_by_cells(counts):
+    """The map groups of a count ({group: cells}), the one with the most cells first; another place's copy (COPY_GROUPS) last."""
+    return sorted(counts, key=lambda gr: (gr in COPY_GROUPS, -counts[gr]))
+
+
 def model(rom, m, props=SM.PROPS, group=None, exclude_map=None, min_cells=200, rows=None, t=None, rows2=None):
     """The converter for map m of `rom` (a mod's map, read at its own properties table `props`):
     the vanilla tiers that share its look; the map group (or `group`) is the one whose atlases
@@ -1168,10 +1250,10 @@ def model(rom, m, props=SM.PROPS, group=None, exclude_map=None, min_cells=200, r
                 counts.subtract(exclude[key].groups)
             counts = +counts
             if sum(counts.values()) >= min_cells:
-                group = counts.most_common(1)[0][0]
+                group = groups_by_cells(counts)[0]
                 break
         else:
-            group = next((t.groups.most_common(1)[0][0] for _, t in tier_tiles if t.groups), None)
+            group = next((groups_by_cells(t.groups)[0] for _, t in tier_tiles if t.groups), None)
     lk = look(g)
     try:
         formation = SM.tileset(rom, lk["ts1"])
@@ -1187,7 +1269,7 @@ def model(rom, m, props=SM.PROPS, group=None, exclude_map=None, min_cells=200, r
     if rows is not None and tier_tiles:
         cands = []
         for _, tt in tier_tiles:
-            cands += [gr for gr, _ in tt.groups.most_common() if gr not in cands]
+            cands += [gr for gr in groups_by_cells(tt.groups) if gr not in cands]
         best = max(cands, key=lambda gr: (mdl.coverage(rows, gr), -cands.index(gr)), default=None)
         if best and best != mdl.group:
             mdl = Model(tier_tiles, v.every(), best, exclude, formation, lk_obj)
@@ -1430,15 +1512,24 @@ def _objects(objects, first_id=1):
     return out
 
 
+@functools.lru_cache(maxsize=None)
+def _any_map_script(*under):
+    import glob
+    return min(glob.glob(os.path.join(*under, "*", "sc_map_*.json")), default=None)
+
+
+def map_script_file(src, like):
+    """The map script a copy of room `like` (its folder: src) takes its format from: the room's own, else any."""
+    path = os.path.join(src, f"sc_map_{like[4:].lower()}.json")
+    if os.path.exists(path):
+        return path
+    return _any_map_script(os.path.dirname(src)) or _any_map_script(P.VANILLA, "map_*", *RES.split("/"), "*")
+
+
 def _map_script(src, like, name):
     """An empty map script (`like`'s format): the map script runs when the map loads; `like`'s sets
     its story flags and entity layers, a new map's caller adds its own."""
-    import glob
-    path = os.path.join(src, f"sc_map_{like[4:].lower()}.json")
-    if not os.path.exists(path):    # a map without a map script: any map script is the format
-        path = (glob.glob(os.path.join(os.path.dirname(src), "*", "sc_map_*.json")) or
-                glob.glob(os.path.join(P.VANILLA, "map_*", *RES.split("/"), "*", "*", "sc_map_*.json")))[0]
-    with open(path, encoding="utf-8") as f:
+    with open(map_script_file(src, like), encoding="utf-8") as f:
         sc = json.load(f)
     keep = [x for x in sc["Mnemonics"] if x["mnemonic"] in ("Nop", "Exit")]
     sc["Mnemonics"] = [keep[0], keep[-1]] if len(keep) >= 2 else keep
@@ -1449,13 +1540,26 @@ def _map_script(src, like, name):
     return sc
 
 
-def _register(out, group, name, map_id, script_id, like, sc, map_row):
-    """A new map's package.json entry, keys and master rows."""
+ROOM_EXTRAS = ("hidden_passage",)   # a package entry's files a copy of its map takes along: the roofs one walks under
+STEP = "109"    # map.csv subtract_steps: what a step takes off the counter in most rooms with battles
+
+
+def counts_steps(row):
+    """A room with monsters whose host has none keeps the host's subtract_steps 0: no step brings a battle nearer, so it
+    never has one (18 rooms a mod added, 2026-12-26)."""
+    if int(row.get("monster_set_id") or 0) > 0 and int(row.get("subtract_steps") or 0) <= 0:
+        row["subtract_steps"] = STEP
+    return row
+
+
+def _register(out, group, name, map_id, script_id, like, sc, map_row, extras=(), rows=None):
+    """A new map's package.json entry, keys and master rows. extras: ROOM_EXTRAS files already written beside its
+    tilemap. rows: a dict that takes the {table: [row]} instead of the csv files under out/master/."""
     sc_name = f"sc_map_{name[4:].lower()}"
     folder_name = name.rsplit("_", 1)[0]
     dest = os.path.join(out, group, *RES.split("/"), folder_name, name)
     with open(os.path.join(dest, sc_name + ".json"), "w", encoding="utf-8") as f:
-        json.dump(sc, f, ensure_ascii=False)
+        f.write(json.dumps(sc, ensure_ascii=False))
     pkg_out = os.path.join(out, group, *RES.split("/"), folder_name, "package.json")
     pkg_src = pkg_out if os.path.exists(pkg_out) else os.path.join(P.VANILLA, group, *RES.split("/"), folder_name,
                                                                     "package.json")
@@ -1464,20 +1568,28 @@ def _register(out, group, name, map_id, script_id, like, sc, map_row):
     pkg["map"] = [e for e in pkg["map"] if e["name"] != name] + [{
         "name": name, "tilemap": f"{name}/tilemap", "collision": f"{name}/collision",
         "entity_default": f"{name}/entity_default", "entity": [],
-        "script": [{"name": sc_name, "asset": f"{name}/{sc_name}"}], "route_instruction": []}]
+        "script": [{"name": sc_name, "asset": f"{name}/{sc_name}"}], "route_instruction": [],
+        **{x: f"{name}/{x}" for x in extras}}]
     with open(pkg_out, "w", encoding="utf-8") as f:
-        json.dump(pkg, f, ensure_ascii=False)
+        f.write(json.dumps(pkg, ensure_ascii=False))
     folder = f"{RES}/{folder_name}"
     assets = [(f"{name}/tilemap", f"{folder}/{name}/tilemap"), (f"{name}/collision", f"{folder}/{name}/collision"),
               (f"{name}/entity_default", f"{folder}/{name}/entity_default"),
               (f"{name}/{sc_name}", f"{folder}/{name}/{sc_name}"), ("package", f"{folder}/package")]
+    assets += [(f"{name}/{x}", f"{folder}/{name}/{x}") for x in extras]
     add_keys(out, group, "new_maps", assets)
     maps = P.Table("map")
     row = dict(maps[int(next(r["id"] for r in maps if r["map_name"] == like))])
     row.update({"id": str(map_id), "map_name": name, "script_id": str(script_id)})
     row.update({k: str(v) for k, v in (map_row or {}).items()})
+    counts_steps(row)
+    script = {"id": str(script_id), "script_name": sc_name}
+    if rows is not None:
+        rows.setdefault("map", []).append(row)
+        rows.setdefault("map_script", []).append(script)
+        return assets
     add_rows(out, "map", [row])
-    add_rows(out, "map_script", [{"id": str(script_id), "script_name": sc_name}])
+    add_rows(out, "map_script", [script])
     return assets
 
 
@@ -1550,7 +1662,7 @@ def write_map(out, group, name, map_id, script_id, like, room, objects, tilesets
     os.makedirs(dest, exist_ok=True)
     for fname, doc in (("tilemap.json", tm), ("collision.json", coll), ("entity_default.json", ent)):
         with open(os.path.join(dest, fname), "w", encoding="utf-8") as f:
-            json.dump(doc, f, ensure_ascii=False)
+            f.write(json.dumps(doc, ensure_ascii=False))
     return _register(out, group, name, map_id, script_id, like, _map_script(src, like, name), map_row)
 
 
@@ -1570,11 +1682,14 @@ def keep_object(o):
     return True
 
 
-def clone_map(out, src_pr, name, map_id, script_id, objects, map_row=None, patch=None, keep=keep_object, map_range=None):
+def clone_map(out, src_pr, name, map_id, script_id, objects, map_row=None, patch=None, keep=keep_object, map_range=None,
+              rows=None):
     """A copy of the vanilla PR map `src_pr` as a new map `name` in the same group: its tiles and
     collision as the PR drew them (`patch`: {(x, y): (refs stack, collision)} cells to redraw), the
-    objects `keep` accepts, plus `objects` (tile units, as write_map) on their requested or default entity layer.
+    objects `keep` accepts (it may return a changed object to put there), plus `objects` (tile units, as
+    write_map) on their requested or default entity layer.
     `map_range` replaces the retained camera and collision bounds with (x, y, width, height) in tile units.
+    `rows`: a dict that takes the new map.csv / map_script.csv rows ({table: [row]}) instead of files.
     Returns the assets written."""
     group = group_of(src_pr)
     src = os.path.dirname(SM.pr_tilemaps()[src_pr])
@@ -1598,7 +1713,8 @@ def clone_map(out, src_pr, name, map_id, script_id, objects, map_row=None, patch
     def redo_ent(ls):
         for lay in ls:
             if lay.get("type") == "objectgroup":
-                lay["objects"] = [o for o in lay.get("objects") or [] if keep(o)]
+                kept = [(o, keep(o)) for o in lay.get("objects") or []]
+                lay["objects"] = [new if isinstance(new, dict) else o for o, new in kept if new]
                 for obj in lay["objects"]:
                     if map_range is not None and obj.get("name") == "MapRange":
                         x, y, width, height = map_range
@@ -1616,7 +1732,10 @@ def clone_map(out, src_pr, name, map_id, script_id, objects, map_row=None, patch
     for fname, doc in (("tilemap.json", tm), ("collision.json", coll), ("entity_default.json", ent)):
         with open(os.path.join(dest, fname), "w", encoding="utf-8") as f:
             json.dump(doc, f, ensure_ascii=False)
-    return _register(out, group, name, map_id, script_id, src_pr, _map_script(src, src_pr, name), map_row)
+    extras = [x for x in ROOM_EXTRAS if os.path.exists(os.path.join(src, x + ".json"))]
+    for x in extras:
+        shutil.copyfile(os.path.join(src, x + ".json"), os.path.join(dest, x + ".json"))
+    return _register(out, group, name, map_id, script_id, src_pr, _map_script(src, src_pr, name), map_row, extras, rows)
 
 
 def _put_patch(tm, coll, patch, group=None, level="GroundObject"):
@@ -1677,7 +1796,7 @@ def patch_map(out, pr, patch, keys_name="mod_maps"):
     os.makedirs(dest, exist_ok=True)
     for fname, doc in docs.items():
         with open(os.path.join(dest, fname), "w", encoding="utf-8") as f:
-            json.dump(doc, f, ensure_ascii=False)
+            f.write(json.dumps(doc, ensure_ascii=False))
     folder = rel.rsplit("/", 1)[0]
     assets = [(f"{pr}/tilemap", f"{folder}/{pr}/tilemap"), (f"{pr}/collision", f"{folder}/{pr}/collision")]
     add_keys(out, group, keys_name, assets)
@@ -1758,15 +1877,22 @@ def group_atlas(group, name, game=GAME):
 _group_atlases = {}
 
 
+@functools.lru_cache(None)
+def _packages():
+    """[(map group, its package.json's text)], the vanilla game's."""
+    import glob
+    out = []
+    for p in glob.glob(os.path.join(P.VANILLA, "map_*", *RES.split("/"), "*", "package.json")):
+        with open(p, encoding="utf-8") as f:
+            out.append((os.path.relpath(p, P.VANILLA).replace("\\", "/").split("/")[0], f.read()))
+    return out
+
+
 def atlas(name, game=GAME):
     """An atlas texture (w, h, rgba) from the game's map bundles (read only)."""
     if name not in _atlas:
-        import glob
         import pr_images
-        groups = [os.path.relpath(p, P.VANILLA).replace("\\", "/").split("/")[0]
-                  for p in glob.glob(os.path.join(P.VANILLA, "map_*", *RES.split("/"), "*", "package.json"))
-                  if f'"{name}"' in open(p, encoding="utf-8").read()]
-        for g in groups:
+        for g in [group for group, text in _packages() if f'"{name}"' in text]:
             try:
                 tex = pr_images.textures(pr_images.bundle_for(game, g))
             except FileNotFoundError:
@@ -1864,6 +1990,24 @@ def stack_gids(tilesets, stack):
     return tuple(out)
 
 
+@functools.lru_cache(16)
+def _showing(bg1, bg2, two, drawn1, drawn2):
+    """The SNES cells by (BG1, BG2) and by BG1 as a map loads, where what the PR drew (`two`: drawn1, drawn2) agrees."""
+    def line(layer, sy, n):
+        """Row sy of a layer, n long: None where it has no tile."""
+        row = layer[sy][:min(n, len(layer[0]))] if layer and sy < len(layer) else ()
+        return row + (None,) * (n - len(row))
+    pairs, ones = collections.defaultdict(list), collections.defaultdict(list)
+    for sy, row in enumerate(bg1):
+        n = len(row)
+        for sx, (t1, t2, d1, d2) in enumerate(zip(row, line(bg2, sy, n), line(drawn1, sy, n), line(drawn2, sy, n))):
+            if not two or (d1 == t1 and d2 == t2):
+                pairs[(t1, t2)].append((sx, sy))
+            if not two or d1 == t1:
+                ones[t1].append((sx, sy))
+    return pairs, ones
+
+
 def tile_plan(cells, offset, bg1, bg2, props, x, y, w, h, tiles, drawn=None, model=None, tilesets=None, writes=None,
               exits=()):
     """An SNES tile change (event commands 73/74: x, y | layer << 6, w, h, w*h tiles) drawn on a PR map, as cells
@@ -1902,19 +2046,10 @@ def tile_plan(cells, offset, bg1, bg2, props, x, y, w, h, tiles, drawn=None, mod
     writes = writes or {}
     out, passab, mdl = [], False, None
 
-    @functools.lru_cache(None)
     def shows():
-        """The SNES cells by (BG1, BG2) and by BG1 as the map loads, where `drawn` agrees."""
-        pairs, ones = collections.defaultdict(list), collections.defaultdict(list)
+        rows = lambda layer: tuple(map(tuple, layer)) if layer else None
         two = drawn if drawn is not None and drawn[0] is not None else None
-        for sy, row in enumerate(bg1):
-            for sx, t1 in enumerate(row):
-                pair = (t1, at(bg2, sx, sy))
-                if two is None or (at(two[0], sx, sy), at(two[1], sx, sy)) == pair:
-                    pairs[pair].append((sx, sy))
-                if two is None or at(two[0], sx, sy) == t1:
-                    ones[t1].append((sx, sy))
-        return pairs, ones
+        return _showing(rows(bg1), rows(bg2), two is not None, *(map(rows, two[:2]) if two else (None, None)))
 
     @functools.lru_cache(None)
     def unseen():
@@ -2073,20 +2208,27 @@ def snes_colors(rom, m, bg1=None, bg2=None, t=None, box=None):
     else:
         x0, y0, x1, y1 = 0, 0, len(rows0[0]), len(rows0)
     img = np.zeros(((y1 - y0) * 16, (x1 - x0) * 16), dtype=np.uint8)
+
+    def tile(f, front):
+        """A tile's 16x16 colors with that priority, and where it has any (None: nowhere)."""
+        out, on = np.zeros((16, 16), dtype=np.uint8), np.zeros((16, 16), dtype=bool)
+        for q in range(4):
+            w = f[q] | f[q + 4] << 8
+            if w >> 13 & 1 != front:
+                continue
+            px = char(w & 0x3FF)
+            if w & 0x4000:
+                px = px[:, ::-1]
+            if w & 0x8000:
+                px = px[::-1]
+            at = np.s_[8 * (q // 2):8 * (q // 2) + 8, 8 * (q % 2):8 * (q % 2) + 8]
+            out[at], on[at] = (w >> 10 & 7) * 16 + px, px > 0
+        return (out, on) if on.any() else None
     for front, (rows, form) in ((front, layer) for front in (0, 1) for layer in layers):
+        drawn = functools.lru_cache(None)(lambda n: tile(form[n], front))
         for y in range(y0, min(y1, len(rows))):
             for x in range(x0, min(x1, len(rows[0]))):
-                f = form[rows[y][x]]
-                for q in range(4):
-                    w = f[q] | f[q + 4] << 8
-                    if w >> 13 & 1 != front:
-                        continue
-                    px = char(w & 0x3FF)
-                    if w & 0x4000:
-                        px = px[:, ::-1]
-                    if w & 0x8000:
-                        px = px[::-1]
-                    oy, ox = (y - y0) * 16 + 8 * (q // 2), (x - x0) * 16 + 8 * (q % 2)
-                    dst = img[oy:oy + 8, ox:ox + 8]
-                    dst[px > 0] = (w >> 10 & 7) * 16 + px[px > 0]
+                if drawn(rows[y][x]):
+                    px, on = drawn(rows[y][x])
+                    np.copyto(img[(y - y0) * 16:(y - y0) * 16 + 16, (x - x0) * 16:(x - x0) * 16 + 16], px, where=on)
     return img

@@ -43,18 +43,37 @@ static class Program
         Test("SNES ATB: which acts wait", AtbChants);
         Test("SNES ATB: a mod's Speed Balance, Quickfill, time held for actions", AtbOwn);
         Test("SNES status clock on a fake clock: steps, Regen, Poison, Haste", StatusClockTimes);
+        Test("SNES status clock: a Stop set early, or again as it runs out, still ends", StatusClockStops);
         Test("SNES status clock: a mod's add filter and step kind (BC's junctions)", StatusClockHooks);
+        Test("Track: an untaken check shows its neutral name, never its reward", TrackChecks.Hidden);
+        Test("Track: taken by the record, by a story bit, or not known", TrackChecks.Taken);
+        Test("Track: in reach, blocked by what, or no rule", TrackChecks.Reachable);
+        Test("Track: the way to a check in words, and the In Reach page", TrackChecks.WaysInWords);
+        Test("Track: the record's text, and a save without one", TrackChecks.RecordText);
+        Test("Track: a hint is shown once it is heard, and kept with the save", TrackChecks.Hints);
+        Test("Track: the reward command and the line shown tell the record", TrackChecks.RewardCommand);
+        Test("Track: chests by their treasure flags, and every address", TrackChecks.Chests);
         Test("event package: a room's cut objects and moved parts", EventPackageRooms);
+        Test("where Teleport returns to on a world map, and its place in the save", WorldReturnSpot);
         Test("event VM: the bits the game clears itself at a step and a map load", EventVmOwnClears);
         Test("event VM: an offer, a table by who is fit, amounts, words, a trigger's own writes", EventVmCommands);
+        Test("event VM: tells which events begin", EventVmBegan);
         Test("event package: what the party must ride for a step trigger", EventPackageRiding);
         Test("event package: a battle group's second formation", EventPackageRareBattle);
         Test("event package: the SNES map a door leads to, by its cell and the story", EventPackageLeadsTo);
+        Test("seed runs: the clock, its record and how it ends", RunChecks.Clock);
+        Test("seed runs: LiveSplit against a stand-in server", RunChecks.LiveSplit);
+        Test("seed runs: the tracker's web server and overlay", RunChecks.Tracker);
+        Test("seed runs: a run file, and which seed it fits", RunChecks.RaceFiles);
+        Test("seed runs: broken, huge and hostile run files", RunChecks.BrokenRaceFiles);
+        Test("seed runs: ahead or behind a friend's run", RunChecks.RaceGaps);
         Test("self-tests: found by name, selected", SelfTestsChecks.Discovery);
         Test("self-tests: run on a fake clock (waits, timeouts, errors, fixtures)", SelfTestsChecks.Running);
         Test("battle calcs: base, multipliers, override and clamp in order", BattleCalcPhases);
         Test("spell effects: a mod's list, and one it can't mean", SpellEffectChecks.Reading);
         Test("spell effects: hits, targets, statuses and amounts by the rules", SpellEffectChecks.Math);
+        Test("damage increments: the attacker's bonuses summed", SpellEffectChecks.Increments);
+        Test("SNES dice: the faces of one number, a pair and three alike", SpellEffectChecks.Dice);
         Test("SNES morph selectors: revealed slots and valid pairs", SnesMorphSelectors);
         Test("SNES AI: target a member just revealed by the same script", SnesRevealTargets);
         Test("SNES AI: a formation change, animation commands, a free cell", SnesFormationChange);
@@ -63,13 +82,70 @@ static class Program
         Test("SNES AI extra lives: a counter script run ahead at 0 HP", ExtraLives);
         Test("a port's reward rules: multiplied, capped, absent", PortRewardRules);
         Test("seed options: a typed value's spelling", FlagSpelling);
+        Test("multiworld: addresses, items by index", MultiworldChecks.Protocol);
+        Test("multiworld: the client against a room's server", MultiworldChecks.Client);
+        Test("multiworld: what a slot holds, read for a generator", MultiworldChecks.SlotReader);
+        Test("multiworld: joining a room by its server and slot", MultiworldChecks.Join);
+        Test("multiworld: a port's places (taken, closed, given by the plugin) and a save's record", MultiworldChecks.Room_Places);
+        Test("multiworld: a session (offline checks, busy game, older save, goal)", MultiworldChecks.Session);
+        Test("multiworld: the web host's room page", MultiworldChecks.WebRoom);
         Test("battle ledger: the ring keeps the newest rows", LedgerChecks.Ring);
         Test("battle ledger: CSV cells, columns and notes", LedgerChecks.Csv);
         Test("bug report: zip names, the file plan, a log's tail", LedgerChecks.BundlePlan);
         Test("bug report: the zip written and read back", LedgerChecks.BundleZip);
         Test("battle ledger and bug report: config keys, no game needed to bind", LedgerChecks.Config);
+        Test("item tables: a port's list, read", ItemTablesRead);
+        Test("item tables: the relic readers' arithmetic", RelicArithmetic);
+        Test("battle Item list: a twin's count follows its item's", ItemTwins);
+        Test("colors: a randomizer's palette rule", ColorChecks.Swaps);
+        Test("colors: one change after another, a weapon's", ColorChecks.Chains);
         Console.WriteLine($"\n{passes} passed, {failures} failed");
         return failures;
+    }
+
+    // tools/item_tables.py writes the list, PrKit/Ff6/ItemTables.cs reads it
+    static void ItemTablesRead()
+    {
+        const string json = "[{\"effect\":\"dash\",\"type\":\"A.B\",\"member\":\"M\",\"kind\":\"id\",\"key\":null,"
+            + "\"game\":[{\"item_id\":5,\"content_id\":201,\"name\":\"Sprint Shoes\"}],\"mod\":[]},"
+            + "{\"effect\":\"breaks\",\"type\":\"A.C\",\"member\":\"L\",\"kind\":\"dict\",\"key\":7,\"game\":[],"
+            + "\"mod\":[{\"item_id\":0,\"content_id\":93,\"name\":\"Dirk\"}]}]";
+        var list = ItemTables.Read(System.Text.Json.JsonDocument.Parse(json).RootElement);
+        Expect(2, list.Count, "tables");
+        if (list[0].Effect != "dash" || list[0].TypeName != "A.B" || list[0].Member != "M" || list[0].Key != null
+            || list[0].Kind != ItemTableKind.Id) throw new Exception("the first table");
+        Expect(5, list[0].Expected[0].ItemId, "the game's item"); Expect(201, list[0].Expected[0].ContentId, "its content");
+        Expect(0, list[0].Replacement.Length, "no item with the effect");
+        if (list[1].Kind != ItemTableKind.Dict || list[1].Key != 7) throw new Exception("the second table");
+        Expect(0, list[1].Replacement[0].ItemId, "an item the list can't name"); Expect(93, list[1].Replacement[0].ContentId, "its content");
+        Expect(0, ItemTables.Read(default).Count, "no list");
+    }
+
+    static void ItemTwins()
+    {
+        Expect(3, BattleItemCasts.InStep(3, 3, 3), "nothing used");
+        Expect(2, BattleItemCasts.InStep(2, 3, 3), "one queued on the twin");
+        Expect(2, BattleItemCasts.InStep(3, 2, 3), "one of the item thrown");
+        Expect(1, BattleItemCasts.InStep(2, 2, 3), "one of each");
+        Expect(0, BattleItemCasts.InStep(0, 0, 1), "the last one, both ways");
+    }
+
+    static void RelicArithmetic()
+    {
+        Expect(3, RelicMath.HalfCost(5), "half of 5 MP"); Expect(4, RelicMath.HalfCost(8), "half of 8 MP");
+        Expect(0, RelicMath.UmaroSet(false, false), "no relic"); Expect(1, RelicMath.UmaroSet(false, true), "the ring");
+        Expect(2, RelicMath.UmaroSet(true, false), "the orb"); Expect(3, RelicMath.UmaroSet(true, true), "both");
+        // a chance of n in 100, doubled or halved through the roll it is compared with
+        for (int n = 0; n <= 50; n++)
+        {
+            Expect(2 * n, Enumerable.Range(0, 100).Count(r => RelicMath.ScaleRoll(r, 1) < n), $"{n} doubled");
+            Expect(n, Enumerable.Range(0, 100).Count(r => RelicMath.ScaleRoll(r, -1) < 2 * n), $"{2 * n} halved");
+        }
+        Expect(1, RelicMath.RollScale(false, true), "due only"); Expect(-1, RelicMath.RollScale(true, false), "given only");
+        Expect(0, RelicMath.RollScale(true, true), "both agree"); Expect(100, RelicMath.ScaleRoll(100, 1), "not that roll");
+        Expect(64, RelicMath.HalvedHits(0), "half of 128 in 128"); Expect(74, RelicMath.HalvedHits(20), "54 left of 108");
+        Expect(28, RelicMath.DearCritical(0), "the least MP"); Expect(35, RelicMath.DearCritical(255), "the most");
+        Expect(128, RelicMath.HalvedHits(128), "never hit"); Expect(59, RelicMath.HalvedHits(-10), "a clumsy one");
     }
 
     static void PortRewardRules()
@@ -474,6 +550,23 @@ static class Program
         Eq("", To(1, null, 0, 72), "no way known");
     }
 
+    static void WorldReturnSpot()
+    {
+        using var pd = System.Text.Json.JsonDocument.Parse(
+            @"{""code"":"""",""entries"":{},""maps"":{},""world_arrivals"":{""0"":[[100,51,1,7],[104,50,1,8]],""1"":[[9,9,12,3]]}}");
+        var p = PrKit.Events.SnesEventPackage.Parse(pd.RootElement);
+        Eq((1, 7), p.WorldArrival(0, 100, 50), "the point below the door");
+        Eq((1, 8), p.WorldArrival(0, 104, 50), "the nearest point");
+        Eq(null, p.WorldArrival(1, 100, 50), "none in reach");
+        Eq(null, p.WorldArrival(2, 9, 9), "a world without points");
+
+        var a = new PrKit.Events.SnesEventState { Left = (1, 9, 8) };
+        var b = new PrKit.Events.SnesEventState();
+        if (!b.Deserialize(a.Serialize()) || b.Left != (1, 9, 8)) throw new Exception("the world spot was not kept in a save");
+        a.Left = null;
+        if (!b.Deserialize(a.Serialize()) || b.Left != null) throw new Exception("a save without a world spot kept the old one");
+    }
+
     static void EventVmOwnClears()
     {
         const string rows = @"""queue"":{""first"":-1,""last"":-1,""party_first"":32,""camera"":-1,""npc_first"":0},
@@ -516,6 +609,27 @@ static class Program
         }
         public int CaseWord(PrKit.Events.SnesEventVm vm, PrKit.Events.SnesEventInstr ins) => 0;
         public int? Quantity(PrKit.Events.SnesEventVm vm, string name) => Values.TryGetValue(name, out int v) ? v : null;
+    }
+
+    // event 1 (at 0) calls event 2 (at 4); a trigger's case at 100 runs event 1
+    static void EventVmBegan()
+    {
+        using var dd = System.Text.Json.JsonDocument.Parse("""
+            {"game": "t", "bit_count": 256, "word_count": 1, "ops": {
+              "CD": {"name": "call", "prim": "call", "size": 3, "args": [["event", "e"]]},
+              "FF": {"name": "end", "prim": "return", "size": 1, "args": []}}}
+            """);
+        using var pd = System.Text.Json.JsonDocument.Parse(
+            "{\"code\": \"" + Convert.ToBase64String(Convert.FromHexString("CD0200FFFF")) + "\", \"events\": [0, 0, 4], " +
+            "\"entries\": {\"100\": {\"cases\": [[[], 1]]}}}");
+        var d = PrKit.Events.SnesEventDialect.Parse(dd.RootElement);
+        var vm = new PrKit.Events.SnesEventVm(d, PrKit.Events.SnesEventPackage.Parse(pd.RootElement),
+                                              new PrKit.Events.SnesEventState(d.BitCount, d.WordCount), new TableHost());
+        var began = new List<int>();
+        vm.Began = began.Add;
+        vm.Start(100);
+        for (int i = 0; i < 20 && vm.Running; i++) vm.Tick();
+        Eq("1 2", string.Join(" ", began), "the trigger's event, then the one it calls");
     }
 
     static void EventVmCommands()
@@ -1047,6 +1161,30 @@ static class Program
 
     const PrKit.Ff6.SnesStatus Po = PrKit.Ff6.SnesStatus.Poison, Re = PrKit.Ff6.SnesStatus.Regen, Sa = PrKit.Ff6.SnesStatus.Sap,
                                Ha = PrKit.Ff6.SnesStatus.Haste, Sl = PrKit.Ff6.SnesStatus.Slow, St = PrKit.Ff6.SnesStatus.Stop;
+
+    // visits until Stop runs out (0: not within `most`)
+    static int VisitsToStopEnd(PrKit.Ff6.SnesStatusClock clock, int most = 200)
+    {
+        var rng = new Random(1);
+        for (int i = 1; i <= most; i++)
+        {
+            clock.Expired = PrKit.Ff6.SnesStatus.None;
+            clock.Visit(PrKit.Ff6.SnesStatus.Stop, rng);
+            if ((clock.Expired & PrKit.Ff6.SnesStatus.Stop) != 0) return i;
+        }
+        return 0;
+    }
+
+    static void StatusClockStops()
+    {
+        int whole = 4 * PrKit.Ff6.SnesStatusClock.StopSteps;    // 4 visits a step
+        Eq(0, VisitsToStopEnd(new PrKit.Ff6.SnesStatusClock(0)), "statuses unknown: a Stop on the first visit was there from the start");
+        Eq(0, VisitsToStopEnd(new PrKit.Ff6.SnesStatusClock(0, PrKit.Ff6.SnesStatus.Stop)), "stopped from the start: no timer");
+        var clock = new PrKit.Ff6.SnesStatusClock(0, PrKit.Ff6.SnesStatus.None);
+        Eq(whole, VisitsToStopEnd(clock), "a Stop between the battle's start and the first visit ends");
+        // the game takes it off, and an act sets it again before the next visit
+        Eq(whole, VisitsToStopEnd(clock), "a Stop set again as the last one ran out ends too");
+    }
 
     static void StatusClockTimes()
     {

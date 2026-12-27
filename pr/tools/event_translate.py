@@ -27,8 +27,8 @@ Translation (`Translator`): one PR script from an SNES entry point, in pr_script
   * maps (6A/6B): snes_maps.to_pr (SNES map + tile -> PR map + tile) -> ChangeMap with a PR
     arrival point, or SysCall stubs when the place has no PR map yet (a mod's maps file, later);
   * objects (00-34 queues, 41/42 show/hide): puppets (SetPuppet/ExecPuppet) whose actions are
-    Move/LookAt/SetPos/Wait/Show/Hide; a queue without the wait bit is an asynchronous Call
-    (Call [t, 1]) and the next obj_wait a FinishPuppet;
+    Move/LookAt/SetPos/Wait/Show/Hide; a queue without the wait bit runs beside the scene
+    (moves_together) and the next obj_wait is a FinishPuppet;
   * waits, fades, shakes, flashes, songs, sounds;
   * NPC show bits (untied) -> Show/Hide of the NPC's PR entity; tile changes (73/74) -> CueAnim on a
     TileAnimRegion, nothing (the PR map shows it), or the mod's `tiles_command`; a warp to the event's
@@ -153,7 +153,7 @@ def vanilla_shop_groups():
 
 def routines(rom, pattern):
     """Event offsets of the ROM's copies of the routine that starts with the bytes `pattern`, in its event banks."""
-    key = (id(rom), pattern)
+    key = (P.image_key(rom), pattern)
     if key not in _routines:
         data = getattr(rom, "data", b"")
         _routines[key] = {m.start() - 0x0A0000 for m in re.finditer(re.escape(pattern), data)
@@ -198,11 +198,7 @@ ARRIVAL_NEAR = 8          # tiles: how far a paired scene's arrival point may be
 SCENE_ROOMS = "Map_4"     # the PR's rooms that only scenes use (Map_40012, Map_40034...): no door leads there
 PLACE = len("Map_2005")   # the part of a PR room's name its town or dungeon shares (Map_20050, Map_20051_1...)
 WORLD = {0: "Map_10010", 1: "Map_10020"}   # the World of Balance / Ruin
-# the PR's instructions whose iValues hold jump targets (mnemonic indices), by operand position:
-# every vanilla use of these lands on a labelled Nop (checked over all 2846 vanilla scripts)
-JUMP_OPERANDS = {"Jump": (0,), "Call": (0,), "Branch": (2,), "SetPuppet": (2,), "BranchByCharacter": (3,),
-                 "BranchByPlayerDirection": (0, 1, 2, 3), "BranchByLeader": (1,), "BranchByOriginalAudioType": (0,),
-                 "BranchByNumOfMember": (2,), "BranchByEntityActive": (2,)}
+JUMP_OPERANDS = S.JUMP_OPERANDS
 RANDOM_LOCAL = "$random_local"
 NL = chr(10)
 
@@ -304,11 +300,18 @@ def index_dialog_hook(path):
 
 def dialog_keys():
     """{SNES dialogue: [PR story keys]} (dialog_map's pairs, in key order)."""
-    m = _json(DIALOG_MAP)
-    out = collections.defaultdict(list)
-    for k, v in sorted(m.items()):
-        out[v[0]].append(k)
-    return out
+    st = os.stat(DIALOG_MAP)
+    key = DIALOG_MAP, st.st_mtime_ns, st.st_size
+    if key not in _dialog_keys:
+        out = collections.defaultdict(list)
+        for k, v in sorted(_json(DIALOG_MAP).items()):
+            out[v[0]].append(k)
+        _dialog_keys.clear()
+        _dialog_keys[key] = out
+    return collections.defaultdict(list, _dialog_keys[key])
+
+
+_dialog_keys = {}     # the file as it was last read
 
 
 def group(name):
@@ -672,6 +675,128 @@ def end_sounds(ops, loop=False, quiet=False, noise=False, low=False):
         if low and leaves:
             out.append(sound_volume(255, 0, "the effects as loud as they were"))
         out.append(o)
+    return out
+
+
+# ops a scene can run while its people still walk; before any other the walks are waited for
+BESIDE_MOVES = {"Nop", "Wait", "Msg", "MsgClose", "MsgFinishWait", "ExecMsg", "Tag", "SetGilTag", "Select", "Jump", "Return",
+                "PlaySE", "StopSE", "PlayEnvSe", "StopEnvSe", "PlayBGM", "StopBGM", "PauseBGM", "ReplayBgm", "SetVolume",
+                "WaitBgmTiming", "SyncBGM", "SyncSE", "Flash", "ColorFade", "FadeIn", "FadeOut", "Shake", "BackdropColor",
+                "SetFlag", "ResetFlag", "Calc", "VariableAssign", "SetRandomValue", "GetItem", "RemoveItem", "RemoveGil"}
+PUPPET_TRACKS = 32          # Last.Interpreter.Integrator.kPuppetCoreNum
+
+
+def beside_moves(o):
+    n = o["mnemonic"]
+    if n == "SysCall":
+        return o["operands"]["sValues"][0].startswith("SNES:") or \
+            o["operands"]["sValues"][0].startswith("KIT:") and not o["operands"]["sValues"][0].startswith("KIT:party")
+    return n in BESIDE_MOVES or n.startswith("Branch")
+
+
+def same_actor(a, b):
+    """Whether two PR entity ids can be one person: the same id, or a party slot (-1001..) and a character (-1..)."""
+    return a == b or a < 0 and b < 0 and (a <= PARTY_SLOT) != (b <= PARTY_SLOT)
+
+
+def moves_together(segs):
+    """`segs` ([(label, ops)] with jumps as "@label") with the walks the SNES doesn't wait for running beside the scene.
+    The PR's switch for that is ExecPuppet's first operand (Call's second one does nothing): all its own such blocks have
+    both. A walk has a track, and SetPuppet on one still in use fails, so every person of the script gets a track of their
+    own, and a FinishPuppet goes before the next order to somebody who may still walk (the SNES waits for them too) and
+    before whatever a scene can't do beside a walk: a battle, a map, its end."""
+    ops = [o for _, block in segs for o in block]
+    at = {}
+    for n, o in enumerate(ops):
+        if o["mnemonic"] == "Nop" and o["label"]:
+            at.setdefault(o["label"], n)
+    def goes(o):                # the ops it can jump to
+        return [at[v[1:]] for v in o["operands"]["iValues"] if isinstance(v, str) and v[1:] in at]
+    def block(n):               # (its SetPuppets, its ExecPuppet) of the puppet block at op n, or None
+        people = []
+        for o in ops[n:]:
+            if o["mnemonic"] == "SetPuppet":
+                people.append(o)
+            elif o["mnemonic"] == "ExecPuppet":
+                return people, o
+            elif o["mnemonic"] != "Nop":
+                return None
+    calls, alone = {}, {}       # call op -> its puppet block; block -> whether nobody waits for it
+    for n, o in enumerate(ops):
+        found = block(goes(o)[0]) if o["mnemonic"] == "Call" and goes(o) else None
+        if found:
+            calls[n] = found
+            loose = (o["operands"]["iValues"] + [0, 0])[1] == 1
+            alone[id(found[1])] = alone.get(id(found[1]), True) and loose
+    if not any(alone.values()):
+        return segs
+    track = {}
+    for people, run in calls.values():
+        taken = set()
+        for o in people:
+            t = track.setdefault(o["operands"]["iValues"][1], len(track) % PUPPET_TRACKS)
+            while t in taken:
+                t = (t + 1) % PUPPET_TRACKS
+            taken.add(t)
+            o["operands"]["iValues"][0] = t
+        run["operands"]["iValues"][:1] = [int(alone[id(run)])]
+
+    def inside(n):              # the Returns of the subroutine at op n
+        seen, todo, out = set(), [n], []
+        while todo:
+            k = todo.pop()
+            if k in seen or k >= len(ops):
+                continue
+            seen.add(k)
+            m = ops[k]["mnemonic"]
+            if m == "Return":
+                out.append(k)
+            elif m != "Exit":
+                todo += ([] if m in ("Call", "SetPuppet") else goes(ops[k])) + ([] if m == "Jump" else [k + 1])
+        return out
+    back = collections.defaultdict(set)
+    for n, o in enumerate(ops):
+        if o["mnemonic"] == "Call" and n not in calls and goes(o):
+            for r in inside(goes(o)[0]):
+                back[r].add(n + 1)
+    # who may still walk when an op runs: every way there taken together, until nothing changes
+    walking, waits = [None] * (len(ops) + 1), set()
+    todo = [sum(len(part) for _, part in segs[:k]) for k, (_, part) in enumerate(segs) if part]
+    for n in todo:
+        walking[n] = frozenset()
+    while todo:
+        n = todo.pop()
+        if n >= len(ops):
+            continue
+        o, now = ops[n], walking[n]
+        m = o["mnemonic"]
+        people = [tuple(p["operands"]["iValues"][:2]) for p in calls[n][0]] if n in calls else []
+        if now and (any(t == u or same_actor(e, f) for t, e in people for u, f in now) if n in calls else
+                    m not in ("Call", "SetPuppet", "ExecPuppet", "FinishPuppet") and not beside_moves(o)):
+            waits.add(n)
+        if n in waits or m == "FinishPuppet":
+            now = frozenset()
+        if n in calls:
+            now, onward = now | frozenset(people) if alone[id(calls[n][1])] else frozenset(), [n + 1]
+        elif m == "Return":
+            onward = sorted(back[n])
+        elif m == "Call":
+            onward = goes(o) or [n + 1]
+        else:
+            onward = ([] if m == "SetPuppet" else goes(o)) + ([] if m in ("Jump", "Exit") else [n + 1])
+        for k in onward:
+            if walking[k] is None or not now <= walking[k]:
+                walking[k] = now | (walking[k] or frozenset())
+                todo.append(k)
+    out, n = [], 0
+    for label, part in segs:
+        new = []
+        for o in part:
+            if n in waits:
+                new.append(op("FinishPuppet", comment="who still walks arrives first"))
+            new.append(o)
+            n += 1
+        out.append((label, new))
     return out
 
 
@@ -1182,6 +1307,7 @@ class Translator:
                 "low": any(_low_sounds(o) for o in every)}
         if any(undo.values()):
             segs = [(label, end_sounds(block, **undo)) for label, block in segs]
+        segs = moves_together(segs)
         for label, block in segs:
             sc["Segments"].append({"Label": label, "EntryPoint": len(ops), "Count": len(block)})
             ops.extend(block)
@@ -2084,7 +2210,8 @@ class Translator:
         return [op("SysCall", s=[LEAVE + PR_NAMES[c]], comment=f"SNES bit {bit:03X} cleared")]
 
     def puppet_ops(self, entities, bodies, wait=True):
-        """A puppet block (SetPuppet per entity, ExecPuppet, Return) as a segment; -> the Call."""
+        """A puppet block (SetPuppet per entity, ExecPuppet, Return) as a segment; -> the Call (without `wait`, marked for
+        moves_together)."""
         self.puppet_n += 1
         name = f"Puppet_{self.puppet_n:04d}"
         block = [lab(name, kind=2)]
@@ -2211,8 +2338,12 @@ class Translator:
             name = self.still(obj, st.pose) if st.slide is True and isinstance(st.pose, int) else None
             return [name] if name else []
 
+        looks = self.looks(obj)
+
         def glide(tile, seconds, height=0, anim=None):
-            body.append(op("Lerp", i=[*tile, 0], r=[round(seconds, 3), height], s=anim or [], kind=2))
+            # (a Lerp with an animation the sprite lacks throws, and its track never ends: a spark has only Default)
+            shown = [a for a in anim or [] if a in looks or any(a == x["name"] for x in self.extra_anims)]
+            body.append(op("Lerp", i=[*tile, 0], r=[round(seconds, 3), height], s=shown, kind=2))
 
         def hop(kind):
             """A jump on the spot."""
@@ -2699,9 +2830,9 @@ _npc_cache = {}
 
 def snes_npcs(rom):
     """{(SNES map, NPC index): its record's details (x, y, sprite, bit)} (entry_points' NPCs, per ROM)."""
-    if id(rom) not in _npc_cache:
-        _npc_cache[id(rom)] = {(e[2], e[3]["npc"]): e[3] for e in E.entry_points(rom) if e[1] in ("npc", "npc_object")}
-    return _npc_cache[id(rom)]
+    if P.image_key(rom) not in _npc_cache:
+        _npc_cache[P.image_key(rom)] = {(e[2], e[3]["npc"]): e[3] for e in E.entry_points(rom) if e[1] in ("npc", "npc_object")}
+    return _npc_cache[P.image_key(rom)]
 
 
 _parents = {}
@@ -2714,7 +2845,7 @@ def parent_spot(rom, m, prog=None):
     (an entrance of a tile or two). Read at the ROM's own map tables. A map no exit leads into (a place reached only
     by a scene) is looked up again with the warps of the walked event code (`prog`) as ways in: a world-map event
     tile's scene gives its tile, another map's scene that map."""
-    if id(rom) not in _parents:
+    if P.image_key(rom) not in _parents:
         import snes_maps as SM
         t = rom_map_tables(rom) or SM.US
         world, into = collections.defaultdict(set), collections.defaultdict(set)
@@ -2730,13 +2861,13 @@ def parent_spot(rom, m, prog=None):
                     world[e["dest"]].update((v, x, y) for x, y in e["tiles"])
                 else:
                     into[e["dest"]].add(v)
-        _parents[id(rom)] = world, into, None
-    world, into, by_event = _parents[id(rom)]
+        _parents[P.image_key(rom)] = world, into, None
+    world, into, by_event = _parents[P.image_key(rom)]
     spots = _parent_search(m, world, into)
     if spots is None and prog is not None:
         if by_event is None:
             by_event = _event_ways_in(prog)
-            _parents[id(rom)] = world, into, by_event
+            _parents[P.image_key(rom)] = world, into, by_event
         ev_world, ev_into = by_event
         both = lambda a, b: {k: a.get(k, set()) | b.get(k, set()) for k in a.keys() | b.keys()}
         spots = _parent_search(m, both(world, ev_world), both(into, ev_into))
@@ -2901,18 +3032,18 @@ def rom_map_tables(rom):
     gets what tools/mod_maps.locate finds from its field code; read at vanilla's places its layouts are garbage."""
     if rom.name in ("us", "jp"):
         return None
-    if id(rom) not in _rom_map_tables:
+    if P.image_key(rom) not in _rom_map_tables:
         import mod_maps as MM
         import snes_rooms as R
         t, _ = MM.locate(rom.data, R.vanilla().us)
-        _rom_map_tables[id(rom)] = t if MM.moved(t) else None
-    return _rom_map_tables[id(rom)]
+        _rom_map_tables[P.image_key(rom)] = t if MM.moved(t) else None
+    return _rom_map_tables[P.image_key(rom)]
 
 
 def rom_layouts(rom, m):
     """(BG1, BG2, tile props) of SNES map m as the map loads, read at the ROM's own map tables (rom_map_tables).
     A layout that doesn't decode is None (no plan: the tile change stays a stub)."""
-    key = (id(rom), m)
+    key = (P.image_key(rom), m)
     if key not in _vanilla_layouts:
         import snes_maps as SM
         t = rom_map_tables(rom)
@@ -2981,7 +3112,7 @@ def vanilla_tile_plan(rom, prog, m, pr_map, x, y, w, h, tiles):
     mine = {(k[1], k[2], k[3]): v for k, v in rom_tile_writes(rom, prog).items() if k[0] == m}
 
     def model():
-        key = (id(rom), m, pr_map)
+        key = (P.image_key(rom), m, pr_map)
         if key not in _tile_models:
             _tile_models[key] = (R.model(rom.data, m, group=R.group_of(pr_map), rows=bg1, rows2=bg2) if t is None else
                                  R.model(rom.data, m, props=t.props, group=R.group_of(pr_map), rows=bg1, rows2=bg2, t=t))
@@ -2996,7 +3127,7 @@ _looks = {}
 def sprite_assets(rom):
     """{SNES NPC sprite: (PR asset ids it became, most often first)}: learned from the NPCs found on
     their own spot in their PR room (a tile or two off at most), over every map of the ROM."""
-    if id(rom) not in _looks:
+    if P.image_key(rom) not in _looks:
         import snes_maps
         votes = collections.defaultdict(collections.Counter)
         for (m, n), det in snes_npcs(rom).items():
@@ -3007,9 +3138,9 @@ def sprite_assets(rom):
                 for name, x, y, eid, asset in objs:
                     if eid and asset and name not in NOT_NPCS and abs(x - r[1]) + abs(y - r[2]) <= 1:
                         votes[det["sprite"]][asset] += 1
-        _looks[id(rom)] = {sp: tuple(a for a, c in v.most_common() if c >= max(2, v.most_common(1)[0][1] // 4))
+        _looks[P.image_key(rom)] = {sp: tuple(a for a, c in v.most_common() if c >= max(2, v.most_common(1)[0][1] // 4))
                            for sp, v in votes.items()}
-    return _looks[id(rom)]
+    return _looks[P.image_key(rom)]
 
 
 NOT_NPCS = {"PointIn", "GotoMap", "OpenTrigger", "TileAnimRegion", "MoveArea", "MapRange", "EffectEntity_fire"}

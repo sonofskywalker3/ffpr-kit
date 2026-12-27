@@ -101,7 +101,7 @@ def port(mod, van, out=None, keys_name="mod_maps", log=print):
         os.makedirs(os.path.join(out, group, rel), exist_ok=True)
         for name, doc in docs.items():
             with open(os.path.join(out, group, rel, name + ".json"), "w", encoding="utf-8") as f:
-                json.dump(doc, f, ensure_ascii=False)
+                f.write(json.dumps(doc, ensure_ascii=False))
         folder = rel.rsplit("/", 1)[0]
         snes_rooms.add_keys(out, group, keys_name, [(f"{pr}/{name}", f"{folder}/{pr}/{name}") for name in FILES])
     return done

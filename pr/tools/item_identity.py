@@ -15,6 +15,14 @@ picks, for every slot of the mod:
   * its template: the vanilla item whose look the row gets (the identity; for a new item the
     vanilla item of the same kind and icon with the closest power, the row's own when it fits).
 
+A mod that keeps FF6's list but turns a few slots into something their row can't hold asks for
+`item_identity = "changed"` instead (`changed_slots`): a consumable that became a weapon gets a new
+row, every other slot keeps its own.
+
+A Tool or scroll a mod lets the battle's Item list cast a spell with needs both: its own `item` row
+(the Tools and Throw commands read it) and an armor row, which alone can say what using it casts.
+`usable_twin` adds that second row; the plugin's Ff6/BattleItemCasts offers it in the Item list.
+
 port.py applies it when a profile asks (`item_identity = True`): idmap.ITEM_OVERRIDES for slots
 whose row isn't the default one, a vanilla baseline per row (each row diffed against the vanilla
 item it held, so the porters' slot-by-slot diffs write every difference), and the look columns
@@ -37,7 +45,8 @@ import prdata as P  # noqa: E402
 # SNES item kind (ff6snes.ITEM_TYPES) -> PR table; armor rows' equip slot (parts_group_id)
 TABLE = {"weapon": "weapon", "armor": "armor", "shield": "armor", "helmet": "armor", "relic": "armor",
          "tool": "item", "item": "item"}
-PARTS = {"shield": "2", "helmet": "3", "armor": "4", "relic": "5"}
+ARMOR_CONTENT = "3"    # content.csv type_id of an armor row
+PARTS = {"shield": "2", "armor": "3", "helmet": "4", "relic": "5"}
 
 # what makes a row look like its item (never what it does: the porters write that from the mod's data)
 LOOK = {
@@ -188,6 +197,56 @@ def identify(mod_items, van=None, log=print):
     return slots
 
 
+WEAPON_ANIMATIONS = 0x2CE408, 8, 90   # per weapon: right and left hand picture, palette, effect, its palette, ..., sound
+
+
+def changed_slots(rom, animation=None, van=None, log=print):
+    """[Slot] for a mod that keeps FF6's item list but for a few slots: every slot on its own row, except one whose
+    item became equipment of another PR table (a consumable made a weapon) or whose weapon became armor: a new row,
+    with the look of the vanilla item of its kind most like it (a weapon by its battle pictures, `animation`:
+    slot -> the mod's 8 bytes; then icon, then power)."""
+    van = van or Vanilla()
+    raw_names, vdata = rom.table(*S.ITEM_NAMES), S.rom_bytes(P.VANILLA_ROM)
+    base, size, count = WEAPON_ANIMATIONS
+    pictures = {v: vdata[base + size * v:base + size * (v + 1)] for v in range(count)}
+
+    def like(it):
+        same = [v.id for v in van.items if v.type == it.type and M.default_item(v.id)]
+        want = bytes(animation(it.id)) if animation and it.type == "weapon" else None
+
+        def far(v):
+            p = pictures.get(v)
+            return (want is not None and (p is None or p[0] != want[0]), van.icons[v] != raw_names[it.id][0],
+                    want is not None and (p is None or p[6] != want[6]), abs(van.items[v].power - it.power), v)
+        return min(same, key=far)
+
+    out, new_ids, notes = [], {}, []
+
+    def new_row(table):
+        new_ids[table] = new_ids.get(table, max(P.Table(table).rows)) + 1
+        return new_ids[table]
+    for vi, mi in zip(van.items, S.items(rom)):
+        s, own = vi.id, M.default_item(vi.id)
+        if not own:
+            continue
+        table = TABLE.get(mi.type)
+        if mi.type in PARTS or mi.type == "weapon":
+            if table != own[0]:
+                out.append(Slot(s, mi.type, table, new_row(table), None, like(mi), None, "new row", [mi.name.strip()]))
+            elif mi.type != vi.type:
+                out.append(Slot(s, mi.type, *own, None, like(mi), s, "own row", [mi.name.strip()]))
+            else:
+                out.append(Slot(s, vi.type, *own, s, s, s, "pr"))
+        else:
+            out.append(Slot(s, vi.type, *own, s, s, s, "pr"))
+        if out[-1].how != "pr":
+            x = out[-1]
+            notes.append(f"{s} {van.pr_names[s]} -> {x.table} {x.pr_id} ({x.names[0]}, {x.kind}, like {van.pr_names[x.template]})")
+    if notes:
+        log("item identity: slots on a row of their own: " + "; ".join(notes))
+    return out
+
+
 def overrides(slots):
     """{slot: (table, PR id)} for slots whose row isn't idmap's default."""
     return {s.slot: (s.table, s.pr_id) for s in slots if (s.table, s.pr_id) != M.default_item(s.slot)}
@@ -202,12 +261,16 @@ CHEST_PTRS, CHEST_DATA, CHEST_MAPS = 0x2D82F4, 0x2D8634, 416   # 5 bytes: x, y, 
 CHEST_ITEM = 0x40
 
 
-def baseline_image(van, slots):
+def baseline_image(van, slots, mod=None, lost_stock=None):
     """The vanilla ROM in the mod's item numbering, for the porters' slot-by-slot diffs: slot s holds the
     vanilla item whose PR row s now has (its record and name; a new row: its template's), with the mod's
     kind (a helmet on a body armor's row is diffed as a helmet), and every vanilla reference to an item
     (shops, chests, steals and drops, starting equipment, metamorph) names the slot that now has that
-    item's row (an item whose row no slot took: empty)."""
+    item's row. A vanilla item no byte can name any more (its row in no slot, or in a slot past 255) becomes a
+    stand-in that is not what the mod has there (`mod`: its bytes), so the diff takes the mod's own value: as
+    "empty" it equalled a slot the mod had emptied, and the PR kept the vanilla item (2026-12-26: a character's
+    starting hat, whose row is a relic now: she joined without a head slot and every hit on her threw). In a shop it
+    is left out, as the shops are matched to the PR's by stock; `lost_stock` (a set) gets the shop's number."""
     img = bytearray(van.data)
     rec, nam = S.ITEMS, S.ITEM_NAMES
     vraw, vnames = van.table(*rec), van.table(*nam)
@@ -235,22 +298,29 @@ def baseline_image(van, slots):
             img[rec[0] + rec[1] * s.slot:rec[0] + rec[1] * (s.slot + 1)] = r
             img[nam[0] + nam[1] * s.slot:nam[0] + nam[1] * (s.slot + 1)] = vnames[src]
 
-    def ren(b):   # (a vanilla item now in a slot past 255: no byte can name it, as in the mod's own tables: empty)
-        return b if b == 0xFF else host.get(b, 0xFF) if host.get(b, 0xFF) < 256 else 0xFF
+    def ren(a):
+        b = img[a]
+        if b == 0xFF or host.get(b, 256) < 256:
+            return host.get(b, b)
+        return 0xFF if mod is None else 0xFD if mod[a] == 0xFE else 0xFE
     for sh in range(SHOP_COUNT):
         for k in range(1, 9):
             a = SHOPS + 9 * sh + k
-            img[a] = ren(img[a])
+            if img[a] != 0xFF and host.get(img[a], 256) > 255:
+                img[a] = 0xFF
+                if lost_stock is not None:
+                    lost_stock.add(sh)
+            img[a] = ren(a)
     for base, size, rows, fields in ((MONSTER_ITEMS[0], 4, 384, range(4)), (CHAR_INIT[0], 22, 64, range(15, 21)),
                                      (MORPH_SETS[0], 4, 26, range(4))):
         for i in range(rows):
             for k in fields:
-                img[base + size * i + k] = ren(img[base + size * i + k])
+                img[base + size * i + k] = ren(base + size * i + k)
     ptr = [int.from_bytes(img[CHEST_PTRS + 2 * m:CHEST_PTRS + 2 * m + 2], "little") for m in range(CHEST_MAPS + 1)]
     for c in range(ptr[0] // 5, ptr[-1] // 5):
         a = CHEST_DATA + 5 * c
         if img[a + 3] & CHEST_ITEM:
-            img[a + 4] = ren(img[a + 4])
+            img[a + 4] = ren(a + 4)
     out = bytes(img)
     if count > 256:
         S.EXTENDED[id(out)] = {"items": rec, "item_names": nam, "_image": out}
@@ -288,6 +358,21 @@ def make_rows(tables, slots, messages, log=print):
     return changed
 
 
+TWIN_KEEPS = ("id", "sort_id", "type_id", "parts_group_id", "invalid_reflection", "process_prog")
+
+
+def usable_twin(armor, content, item_content, ability, destroy_rate):
+    """An armor row (and its content row) that stands for the item `item_content` in the battle's Item list: using
+    it casts `ability` and uses it up `destroy_rate` times in 100. The content row carries the item's own name and
+    description. Nobody owns or wears it. Returns its content id."""
+    pid, cid = max(armor.rows) + 1, max(content.rows) + 1
+    body = next(r for _, r in sorted(armor.rows.items()) if r["parts_group_id"] == PARTS["armor"] and r["process_prog"] == "None")
+    armor.rows[pid] = {k: v if k in TWIN_KEEPS else "0" for k, v in body.items()}
+    armor.rows[pid].update(id=str(pid), trigger_ability_id=str(ability), destroy_rate=str(destroy_rate))
+    content.rows[cid] = dict(content[item_content], id=str(cid), type_id=ARMOR_CONTENT, type_value=str(pid))
+    return cid
+
+
 def apply_looks(tables, slots, log=print):
     """Copy each template's look columns onto its slot's row (an armor row also gets the equip slot
     of the mod's kind). Returns {table: changed ids}."""
@@ -315,17 +400,27 @@ def prepare(profile, van, mod, tables, messages, log=print):
     M.ITEM_OVERRIDES.clear()
     for t in ("weapon", "armor", "item", "content"):
         P.ADDED_ROWS.pop(t, None)
-    if not getattr(profile, "item_identity", False):
+    mode = getattr(profile, "item_identity", False)
+    if not mode:
         return van, {}, []
-    slots = identify(profile_items(profile, mod), Vanilla(), log)
+    if mode == "changed":
+        pictures = getattr(profile, "weapon_animation", None)
+        slots = changed_slots(mod, (lambda s: pictures(mod, s)) if pictures else None, log=log)
+        if all(s.how == "pr" for s in slots):
+            return van, {}, []
+    else:
+        slots = identify(profile_items(profile, mod), Vanilla(), log)
     M.ITEM_OVERRIDES.update(overrides(slots))
     changed = collections.defaultdict(set)
     for part in (make_rows(tables, slots, messages, log), apply_looks(tables, slots, log)):
         for k, v in part.items():
             changed[k] |= v
     key = os.path.abspath(P.VANILLA_ROM) + "#item-identity"
-    S.MEMORY[key] = baseline_image(van, slots)
-    return S.Rom(key), dict(changed), slots
+    lost = set()
+    S.MEMORY[key] = baseline_image(van, slots, mod.data, lost)
+    base = S.Rom(key)
+    base.lost_stock = lost
+    return base, dict(changed), slots
 
 
 def profile_items(profile, mod):

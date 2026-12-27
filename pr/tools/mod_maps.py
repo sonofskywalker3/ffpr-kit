@@ -48,6 +48,11 @@ import snes_maps as SM  # noqa: E402
 
 VANILLA_MAPS = 416
 GOTO_GID, POINT_GID, CHEST_GID = 996, 997, 1023   # the PR's GotoMap / PointIn / chest objects
+CHEST_PROPS = {        # a chest object's properties but for what it holds (content_id, content_num, message_key) and its flag
+    "accept_action_direction": 15, "action_id": 6, "asset_id": 0, "collision": True, "content_id": 0, "content_num": 0,
+    "direction": 15, "entity_id": 0, "flag_id": 0, "interactive_icon_type": 5, "interactive_icon_v_offset": 0,
+    "link_object_id": 0, "message_key": "", "object_id": 0, "object_type": 7, "pick_up": False, "script_id": 0,
+    "se_id": 909, "talk_target_transportation_ids": ""}
 DIRECTION = {0: 1, 1: 2, 2: 4, 3: 8}   # SNES facing (up, right, down, left) -> PR direction bits
 PARENT, WORLD_MAPS = 0x1FF, (0, 1, 2)
 SHOW_NAME = 0x04                # an exit's flag (map word bit 11): the SNES shows the map name on arrival
@@ -921,12 +926,8 @@ class Builder:
             self.next_flag += 1
             if flag > self.chest_flags[1]:
                 raise SystemExit(f"more chests than treasure flags {tuple(self.chest_flags)}: widen the range")
-        obj = {"name": self.chest_object_name, "x": px, "y": py, "gid": CHEST_GID, "properties": {
-            "accept_action_direction": 15, "action_id": 6, "asset_id": 0, "collision": True,
-            "content_id": cid or 0, "content_num": num, "direction": 15, "entity_id": 0, "flag_id": flag,
-            "interactive_icon_type": 5, "interactive_icon_v_offset": 0, "link_object_id": 0,
-            "message_key": msg, "object_id": 0, "object_type": 7, "pick_up": False, "script_id": 0, "se_id": 909,
-            "talk_target_transportation_ids": ""}}
+        obj = {"name": self.chest_object_name, "x": px, "y": py, "gid": CHEST_GID,
+               "properties": dict(CHEST_PROPS, content_id=cid or 0, content_num=num, flag_id=flag, message_key=msg)}
         return obj, flag
 
     def item_slots(self):
@@ -1142,9 +1143,11 @@ class Builder:
         self._write(out_maps, into, shots)
 
     def map_row(self, m, r):
-        """A new room's map.csv fields."""
+        """A new room's map.csv fields. Its host room's Warp permission (moving_availability) says nothing about it: the
+        SNES map's does (its properties' byte 1, bit 1)."""
         rec = self.recs[m]
-        row = {"monster_set_id": rec.get("monster_set_id", 0), "map_title": rec.get("title") or "None"}
+        row = {"monster_set_id": rec.get("monster_set_id", 0), "map_title": rec.get("title") or "None",
+               "moving_availability": int(bool(bytes.fromhex(rec["properties"])[1] & 2))}
         if rec.get("bgm_id") is not None:
             row["bgm_id"] = rec["bgm_id"]
         return row
@@ -1285,7 +1288,7 @@ class Builder:
             R.put_objects(ent, layer, objects)
         os.makedirs(dest, exist_ok=True)
         with open(here, "w", encoding="utf-8") as f:
-            json.dump(ent, f, ensure_ascii=False)
+            f.write(json.dumps(ent, ensure_ascii=False))
         folder = rel.split("/")
         R.add_keys(out, group, self.keys_name, [(f"{pr}/entity_default", f"{'/'.join(folder[:-1])}/{pr}/entity_default")])
 
