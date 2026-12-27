@@ -906,18 +906,24 @@ namespace PrKit.Events
                         break;
                     }
                 case "warp":
-                    State.Entered(SnesMap, Dialect.MapSetKeeps);
-                    SnesMap = ins.Arg("map");
-                    State.OnMap.Clear();
+                    Moved(ins.Arg("map"));
                     if (partyHidden)
                         Host.Run(this, new SnesEventInstr { Prim = "actor", Object = Dialect.PartyFirst, Wait = true,
                                                             Actions = new[] { new SnesEventAction { Name = "hide", Args = Array.Empty<int>() } } });
-                    State.Entered(SnesMap, Dialect.MapSetKeeps);
                     Cleared(Dialect.LoadClears);
                     // a warp that fades in by itself lights a black screen; one without it leaves the screen as it was
                     if (dark && ins.Arg("fades") != 0) { Fade(true); dark = false; }
                     break;
             }
+        }
+
+        // the party is on another SNES map: what the state keeps per map set follows it
+        public void Moved(int map)
+        {
+            State.Entered(SnesMap, Dialect.MapSetKeeps);
+            SnesMap = map;
+            State.OnMap.Clear();
+            State.Entered(SnesMap, Dialect.MapSetKeeps);
         }
     }
 }

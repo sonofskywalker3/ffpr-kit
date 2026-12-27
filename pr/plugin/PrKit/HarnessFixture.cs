@@ -73,10 +73,10 @@ namespace PrKit
             var l = c?.LearningAbilitys;
             if (l != null) for (int i = 0; i < l.Count; i++) list.Add(l[i]);
 #if FF4_BUILD
-            // (no jobs here: that list stays empty, and a spell is known at skill 100)
+            // (no jobs here: that list stays empty. A spell is known when it is owned: its skill has no steps, the most is 0)
             if (c?.OwnedAbilityList != null)
                 foreach (var a in c.OwnedAbilityList)
-                    if (a?.Ability != null && a.SkillLevel >= 100 && !list.Contains(a.Ability.Id)) list.Add(a.Ability.Id);
+                    if (a?.Ability != null && !list.Contains(a.Ability.Id)) list.Add(a.Ability.Id);
 #endif
             return list;
         }

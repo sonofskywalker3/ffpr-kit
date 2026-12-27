@@ -21,7 +21,7 @@ import ff4_events as E  # noqa: E402
 import ff4_layout as FL  # noqa: E402
 import ff4snes as F4  # noqa: E402
 
-MAPS = 383
+MAPS = E.MAP_COUNT
 LAYERS = ("BottomLayer", "BottomWater", "GroundLayer", "UpperLayer", "CeilLayer")     # back to front, as the game stacks them
 PROPS, TILEPROPS = 0x159C84, 0x148E00
 
