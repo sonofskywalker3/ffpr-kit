@@ -241,7 +241,7 @@ class Placed(unittest.TestCase):
                 self.assertEqual(plan.swaps, swaps)
 
     def test_after_a_fight_of_the_mods_own_the_prs_scene_goes_on(self):
-        """T-Edition's Forever Ultros in the Guardian's place: the code after its fight is vanilla's, in a copy."""
+        """A mod's own boss in the Guardian's place: the code after its fight is vanilla's, in a copy."""
         fight = lambda off, pack: ins(off, "battle", 0x4D, cls="battle", pack=pack)  # noqa: E731
         base = program(fight(0x100, 9), bit(0x102, 0x10), end(0x104))
         base.rom, prs = None, script(flag(5), name="sc_e_after")
