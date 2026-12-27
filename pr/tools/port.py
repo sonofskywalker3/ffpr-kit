@@ -94,8 +94,10 @@ def port_starting_gear(cv, cb, row, changed):
     # 199 head, 200 relics), not 0
     for k, (iv, ib) in enumerate(zip(cv.equip, cb.equip)):
         if iv != ib:
-            slot = PR_EQUIP_SLOT[k]
-            setv(row, f"content_id{slot}", M.item_content(ib) if ib != 0xff else PR_EMPTY_SLOT[slot], changed)
+            # (something that isn't gear, as the Potions some mods' guests hold there: nothing. The game leaves a
+            # character without the slot, and its own lookups throw)
+            slot, gear = PR_EQUIP_SLOT[k], ib != 0xff and (M.item(ib) or ("",))[0] in ("weapon", "armor")
+            setv(row, f"content_id{slot}", M.item_content(ib) if gear else PR_EMPTY_SLOT[slot], changed)
 
 
 def pr_commands(snes, vanilla_pr, unknown):
@@ -119,6 +121,26 @@ def pr_commands(snes, vanilla_pr, unknown):
     return (out + [0] * 6)[:6]
 
 
+def natural_commands(mod, tables, naturals):
+    """Magic in the command list of whoever learns it by level. The SNES gives everybody the command and hides it from
+    who knows no spell; the remaster's rows have it for Terra and Celes only, and anyone else gets it with an esper. So a
+    character a mod teaches natural magic had spells and nothing to cast them with. -> the changed rows."""
+    cs, commands, changed = tables["character_status"], {c.id: c.commands for c in S.characters(mod)}, set()
+    for who in sorted(naturals):
+        row = cs.rows.get(M.character(who))
+        if row is None or 2 not in commands.get(who, ()):
+            continue
+        cmds = [int(row[f"command_id{k}"]) for k in range(1, 7)]
+        used = [c for c in cmds if c]
+        if 7 in used or len(used) == 6:
+            continue
+        used.insert(used.index(3) if 3 in used else len(used), 7)       # before Items
+        for k, cid in enumerate((used + [0] * 6)[:6], 1):
+            setv(row, f"command_id{k}", cid, changed)
+        log(f"  character {who} learns magic by level: Magic in the command list {used}")
+    return changed
+
+
 def port_characters(van, mod, tables, messages=None):
     cs = tables["character_status"]
     changed = set()
@@ -128,7 +150,10 @@ def port_characters(van, mod, tables, messages=None):
     # variation (it zeroes the level factors); the PR's start them at 1-3
     start_level = mod.data[0x9FC6] if seed_rules.now().start_level and 1 <= mod.data[0x9FC6] <= 99 else None
     exp_at = {int(r["lv"]): int(r["total_exp"]) for r in P.Table("exp_table") if r["group_id"] == "1"}
-    for cv, cb in zip(S.characters(van)[:16], S.characters(mod)[:16]):
+    # profile.guest_stats: the guests' own numbers and gear too (SNES 16-27, PR rows 17-28: vanilla's rows hold the
+    # SNES's values, but for the second Ghost's)
+    guests = getattr(PROFILE, "guest_stats", False)
+    for cv, cb in zip(S.characters(van)[:28 if guests else 16], S.characters(mod)):
         row = cs[M.character(cb.id)]
         if start_level and cb.id < 14 and int(row["lv"]) != start_level:
             setv(row, "lv", start_level, changed)
@@ -146,6 +171,8 @@ def port_characters(van, mod, tables, messages=None):
         setv(row, "hp", cb.hp + sum(hp_b[:lv - 1]), changed)
         setv(row, "mp", cb.mp + sum(mp_b[:lv - 1]), changed)
         port_starting_gear(cv, cb, row, changed)
+        if cb.id >= 16:
+            continue   # their commands: guest_commands below
         if cv.commands != cb.commands:
             unknown = Counter()
             vpr = [int(row[f"command_id{k}"]) for k in range(1, 7)]
@@ -785,7 +812,7 @@ def port_shops(van, mod, tables):
     template = next(iter(pr))
     for s, g in pairs:
         new = items(mod, s)
-        if new == items(van, s):
+        if new == items(van, s) and s not in getattr(van, "lost_stock", ()):   # (item_identity.baseline_image)
             continue
         ids = sorted(groups[g])
         for n, cid in enumerate(new):
@@ -1336,7 +1363,9 @@ def _main(profile):
 
     sp = PS.SpellPorter(van, mod, tables, messages, log, profile)
     sp.port()
-    PS.LearningPorter(van, mod, sp, log).port()
+    learning = PS.LearningPorter(van, mod, sp, log)
+    learning.port()
+    changed["character_status"] |= natural_commands(mod, tables, learning.naturals)
     port_item_text(van, mod, messages)
     if getattr(PROFILE, "character_names", False):   # opt-in: the mod's character names (port_names.py)
         import port_names
