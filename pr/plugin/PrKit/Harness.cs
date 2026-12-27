@@ -905,6 +905,7 @@ namespace PrKit
         // change is in flight (no battle, a field map, the sub-scene not ChangeMap / FieldReady / Init, for 0.1 s; see
         // FieldBusy: a running event doesn't wait); after 20 s it warps anyway and says what was still going on.
         static float warpAsked, warpSettled;
+        static int warpSettledFrame;
 
         static string Warp(string[] a, int tick)
         {
@@ -925,8 +926,10 @@ namespace PrKit
             }
             else
             {
-                if (warpSettled < 0) warpSettled = now;
-                if (now - warpSettled < 0.1f) return null;
+                if (warpSettled < 0) (warpSettled, warpSettledFrame) = (now, Time.frameCount);
+                // some frames too: right after a battle the field shows before it has taken its people and script back,
+                // and a map change then throws in the game's own code
+                if (now - warpSettled < 0.1f || Time.frameCount - warpSettledFrame < 10) return null;
             }
             if (WarpNow(map, point, skipFade) is { } failed) return "error: " + failed;
             float waited = now - warpAsked;
@@ -1990,17 +1993,61 @@ namespace PrKit
             var msg = Hooks.TypeByName("Last.Interpreter.Instructions.Message");
             var m = msg == null ? null : AccessTools.Method(msg, "Msg");
             if (m == null) { Kit.Info("[harness] no Message.Msg: skipmsg does nothing"); return; }
-            try { h.Patch(m, prefix: new HarmonyMethod(typeof(Harness), nameof(Msg_Prefix))); }
+            try
+            {
+                h.Patch(m, prefix: new HarmonyMethod(typeof(Harness), nameof(Msg_Prefix)),
+                    postfix: new HarmonyMethod(typeof(Harness), nameof(Msg_Postfix)));
+                // a script that goes on under its own message waits for that one in an instruction of its own
+                foreach (var name in new[] { "MsgFinishWait", "MsgWaitInput" })
+                    if (AccessTools.Method(msg, name) is { } wait)
+                        h.Patch(wait, prefix: new HarmonyMethod(typeof(Harness), nameof(MsgWait_Prefix)));
+            }
             catch (Exception e) { Kit.Warn($"[harness] Message.Msg not hooked: {e.Message}"); }
         }
 
         public static bool Msg_Prefix(Last.Interpreter.Core __0, ref int __result)
         {
-            if (!SkipMessages) return true;
+            if (!SkipMessages)
+            {
+                messageUp = true;
+                return true;
+            }
             if (logScriptMessages && __0?.op?.sValues is { Length: > 0 } values)
                 Kit.Info("[script message] " + values[0]);
+            if (messageUp)
+            {
+                ConfirmMessage();
+                return true;
+            }
             __result = 0;
             return false;
+        }
+
+        // A box that was up when skipping came on: only the last message of a run closes it, and closing it is what lets
+        // the field's people move again (a walk after a dropped box never ended: Zozo's bridge, Sabin at Gerad's). So
+        // that run plays to its end, each page confirmed as soon as it waits for the button.
+        static bool messageUp;
+
+        static void ConfirmMessage()
+        {
+            try
+            {
+                var box = Last.Management.MessageWindowClient.Instance();
+                if (box != null && (box.IsNewPageInputWaiting() || box.IsEndWaiting())) box.ExecutionInputAction();
+            }
+            catch (Exception e) { Kit.Warn("[harness] skipmsg: " + e.Message); }
+        }
+
+        public static bool MsgWait_Prefix(ref int __result)
+        {
+            if (!SkipMessages) return true;
+            __result = Last.Interpreter.Core.Next;
+            return false;
+        }
+
+        public static void Msg_Postfix(Last.Interpreter.Core __0, int __result)
+        {
+            if (messageUp && __result == Last.Interpreter.Core.Next && __0?.GetNextMnemonic() != "Msg") messageUp = false;
         }
 
         // --- battle log: every action as it's built, HP after each ------------------------------------

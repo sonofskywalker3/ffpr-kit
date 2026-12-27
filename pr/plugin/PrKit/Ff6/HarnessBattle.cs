@@ -192,6 +192,13 @@ namespace PrKit.Ff6
             return $"partyheal: {n} healed";
         }
 
+        static bool HasCondition(BattleUnitData u, ConditionType t)
+        {
+            var conds = u?.BattleUnitDataInfo?.GetConfirmedConditionType();
+            if (conds != null) foreach (var c in conds) if (c == t) return true;
+            return false;
+        }
+
         static bool ParseCondition(string s, out ConditionType t)
         {
             if (int.TryParse(s, out int n)) { t = (ConditionType)n; return true; }
@@ -248,7 +255,8 @@ namespace PrKit.Ff6
             var cc = BattlePlugManager.Instance()?.BattleConditionController;
             if (cc == null) return "error: no condition controller";
             if (a[1][0] == '+') cc.InterruptAddCondition(u, t);
-            else cc.InterruptRemoveCondition(u, t);
+            // the engine's removal looks the condition up and throws when the unit doesn't have it
+            else if (HasCondition(u, t)) cc.InterruptRemoveCondition(u, t);
             return Describe(a[0], u);
         }
 
