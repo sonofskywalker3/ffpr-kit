@@ -202,6 +202,14 @@ namespace PrKit.Events
             return (UnityEngine.Mathf.FloorToInt(c.x + 0.5f) + ox, UnityEngine.Mathf.FloorToInt(c.y + 0.5f) + oy);
         }
 
+        // the party put on a tilemap cell of the field it is on
+        internal static void Place(Last.Map.FieldController fc, int x, int y)
+        {
+            var o = Origin(fc);
+            var w = fc.ConvertCellPositionToWorldPosition(new UnityEngine.Vector3(x - o.X, y - o.Y, 0));
+            fc.player.transform.position = new UnityEngine.Vector3(w.x, w.y, fc.player.transform.position.z);
+        }
+
         // where the field's actors stand, as the map's tilemap cells (the map files' and SetPos's): "p@x,y" the player,
         // "e<entity id>@x,y" each entity. The game's cells count from the map range's corner.
         public static string Positions()

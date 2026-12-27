@@ -171,6 +171,16 @@ class Fights(unittest.TestCase):
         steps = fights.batch("f", "port", "dll", [c["event:200"]], {}, [], "C:/shots")["runs"][0]["requests"][1]["steps"]
         self.assertEqual(steps[steps.index("snesev answer 1") + 1].split()[:3], ["snesev", "walk", "start"])
 
+    def test_a_fight_under_a_standing_party_starts_with_the_event_before_it(self):
+        flags = {300: [(7, 1), (9, 0)]}
+        effects = lambda ev, e: SimpleNamespace(battles=Ev.BATTLES[e], rewards=[], warps=[], party=[], vehicles=[], bits=flags.get(e, []), pr_ops=[], lines=[])
+        conditions = lambda *a: [dict(c, target=f"e{c['events'][0]}", set=["+7", "-8"] if c["events"] == [200] else ["+9", "+5"]) for c in played(*a)]
+        with mock.patch.object(Ev, "effects", effects), mock.patch.object(fights.walker, "cases", conditions):
+            c = self.cases(after={200: (300, "0 0")})["event:200"]
+        self.assertEqual((c["target"], c["events"], c["set"]), ("e300", [200], ["-7", "-8", "+9", "+5"]))
+        steps = fights.batch("f", "port", "dll", [c], {}, [], "C:/shots")["runs"][0]["requests"][1]["steps"]
+        self.assertTrue(steps[steps.index("snesev answer 0 0") + 1].endswith("set=-7,-8,+9,+5 fight=own then"))
+
     def test_the_floor_before_an_npc_is_stepped_on_not_talked_to(self):
         tile, npc = ["tile", 8, 7, 1, -1, -1, 5], ["npc", 8, 6, 2, -1, -1, 5]
         c = {"target": "e5", "at": [8, 7], "map": 1, "snes_map": 9}

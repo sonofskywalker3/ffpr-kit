@@ -609,6 +609,7 @@ namespace PrKit.Events
             int party = pp.Choose(Rng);
             int stage = 0, frame = 0;
             bool lost = false;
+            Spot from = default;
             SnesEventWait w = null;
             w = new SnesEventWait(() =>
             {
@@ -618,6 +619,8 @@ namespace PrKit.Events
                     case 0:
                         Pump();
                         if (!Idle || MapScripts.Busy) return false;
+                        from = Spot.Now();
+                        if (PositionMarks) vm.Trace.Add("pos", "battle " + SnesEventRunner.Positions());
                         var r = Harness.StartBattle(party);
                         if (r.StartsWith("error")) { battleError = r; Log?.Invoke($"battle {party}: {r}"); return frame > 600; }
                         Log?.Invoke($"battle: pack {pack} -> PR party {party}: {r}");
@@ -643,12 +646,43 @@ namespace PrKit.Events
                         return false;
                     default:
                         // back on the field, its own fade-in over and its scripts settled
+                        if (from.Back(Log) && PositionMarks) vm.Trace.Add("pos", "back " + SnesEventRunner.Positions());
                         if (FieldMaps.Controller == null || FieldMaps.Resuming || MapScripts.Busy) return frame > 1800;
+                        if (PositionMarks) vm.Trace.Add("pos", "after " + SnesEventRunner.Positions());
                         w.Value = lost ? 1 : 0;
                         return true;
                 }
             });
             return w;
+        }
+
+        // Where the party stood as an event's battle began. The game builds the field anew after a battle and puts the party
+        // where its last step by hand had ended, so what the event walked it before the fight was lost.
+        struct Spot
+        {
+            int map;
+            (int X, int Y) cell;
+            Vector2 facing;
+            bool known;
+
+            public static Spot Now()
+            {
+                var pl = FieldMaps.Controller?.player;
+                if (pl == null || SnesEventRunner.PlayerCell() is not { } at) return default;
+                return new Spot { known = true, map = UserDataManager.Instance().CurrentMapId, cell = at, facing = pl.GetNormalizedDirectionVector() };
+            }
+
+            // the party put back there, as soon as the field is there again. -> true: it stood elsewhere
+            public bool Back(Action<string> log)
+            {
+                var fc = FieldMaps.Controller;
+                if (!known || fc?.player == null || UserDataManager.Instance().CurrentMapId != map) return false;
+                if (SnesEventRunner.PlayerCell() is not { } at || at == cell) return false;
+                SnesEventRunner.Place(fc, cell.X, cell.Y);
+                fc.player.LookAt(facing);
+                log?.Invoke($"after the battle the party stood on ({at.X},{at.Y}): put back on ({cell.X},{cell.Y})");
+                return true;
+            }
         }
 
         public string Status() => battleError;

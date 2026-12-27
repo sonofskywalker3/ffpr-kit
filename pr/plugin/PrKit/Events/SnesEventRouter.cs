@@ -43,6 +43,7 @@ namespace PrKit.Events
         // the walker's switch (SnesEventWalker): its case has started what it is about, and whatever else the party it put
         // there and its key presses touch is no part of the case: dropped, and so is what the cell would run after it
         internal static bool HoldActions;
+        internal static bool HoldNext = true;       // (false: what the cell runs after the case's event is part of the case too)
         // talk events an event changed in this room visit: (SNES map, SNES object) -> event address (actor_event)
         static readonly Dictionary<(int, int), int> events = new Dictionary<(int, int), int>();
 
@@ -105,7 +106,7 @@ namespace PrKit.Events
             var cell = SnesEventRunner.PlayerCell();
             if (Here() is not { } here || cell == null) return null;
             bool landed = landing is { } l && l.SnesMap == here.SnesMap && l.Cell == cell;
-            if (!landed && (!SnesEventRunner.Dialect.CellAfterEvent || HoldActions || MapScripts.Busy)) return null;
+            if (!landed && (!SnesEventRunner.Dialect.CellAfterEvent || HoldActions && HoldNext || MapScripts.Busy)) return null;
             var (x, y) = landed ? (landing.Value.X, landing.Value.Y) : here.Pr.SnesCell(cell.Value.X, cell.Value.Y);
             int entry = here.Pr.Steps.TryGetValue((x, y), out int step) ? step
                 : here.Pr.Triggers.Find(t => t.Kind == "tile" && t.X == x && t.Y == y)?.Event ?? 0;
