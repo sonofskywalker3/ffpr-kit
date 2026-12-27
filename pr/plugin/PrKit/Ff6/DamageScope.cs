@@ -8,12 +8,12 @@ namespace PrKit.Ff6
     // What happens inside the PR's damage executions (CalcExecuteFF6.PhysicalExecution / MagicExecution) that a
     // mod's damage policy can't see from the finished value:
     //   * the variance roll: both roll CommonUtility.GetRandPlus(0x1f) + 224 (decompile: MagicExecution l.2530,
-    //     "...224"), x/256. A mod with its own variance (Brave New World's on characters, c2.asm Variance C2/A770,
+    //     "...224"), x/256. A mod with its own variance (one on characters, its c2.asm Variance at C2/A770,
     //     which replaces the 224-255 roll) multiplied the PR's random roll by its own, so the spread was wider than
     //     the SNES's. With FixedRoll on for a hit, the roll is FixedRollValue and the policy divides by
     //     FixedFactor (LastRollFixed tells it the roll of this hit was fixed).
     //   * the value before the 9999 clamp (Mathf.Clamp(v, -9999, 9999), the executions' last step): the SNES caps
-    //     only after every modifier (C2/0C90 CMP #$2710), so a policy's factor below 1 on a capped hit (BNW's
+    //     only after every modifier (C2/0C90 CMP #$2710), so a policy's factor below 1 on a capped hit (a mod's
     //     x0.833 Berserk crit, Defend on magic, Imp) must scale the uncapped value. LastUncapped is that value for
     //     the last execution on this thread (0 when it never reached the clamp).
     // Both only while an execution runs, on its own thread; nothing changes until a mod turns FixedRoll on.
