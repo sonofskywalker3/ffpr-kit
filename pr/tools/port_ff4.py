@@ -19,13 +19,11 @@ Output: pr/mods/<Name>/ (a Magicite folder: master/, message/, keys) and
 build/port_checks/<Name>_ff4_port.json (report + dialogue index). Nothing of the ROM is copied
 except the mod's own data and text.
 """
-import hashlib
 import json
 import os
 import re
 import sys
 from collections import Counter
-from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ff4_idmap as M4  # noqa: E402
@@ -34,26 +32,44 @@ import snes_pr_map as SM  # noqa: E402
 from prkit import data  # noqa: E402
 from snes_port import PR_ROOT, SnesPort, clean, readable, with_icon  # noqa: E402,F401
 
-# SNES stat bits in the level-up and equipment records (rip: Will Wisdom Vitality Agility Strength)
-STAT_BITS = {"spirit": 0x08, "intelligence": 0x10, "vitality": 0x20, "agility": 0x40, "strength": 0x80}
-STAT_MOD = {0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: -1}
-SPELL_TEMPLATES = Path(PR_ROOT, "data", "ff4_spell_templates.json")
 
 
 class Port(SnesPort):
-    def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, read_font=True, combat=None):
+    """font: {code: text} of the letters the mod drew into its menu font, when they are known; else (read_font) names that
+    use redrawn tiles are read from the pixels."""
+
+    def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, read_font=True, combat=None, font=None):
         super().__init__(name, "ff4", gd, idmap or M4.load(), out, combat)
         self.van = F4.Game(vanilla_data if vanilla_data is not None else open(F4.vanilla_rom_path(), "rb").read())
-        self.mod = F4.Game(mod_data, self.van.rip)
-        fingerprint = hashlib.sha256(self.mod.img.data).hexdigest()
-        templates = json.loads(SPELL_TEMPLATES.read_text(encoding="utf-8")).get(fingerprint, {})
-        self.spell_templates = {int(slot): entry for slot, entry in templates.items()}
-        self.added_items = {}
-        self.added_parties = set()       # SNES item -> the SNES item its new PR row was copied from
-        if read_font:
+        self.mod = F4.Game(mod_data, font=font)
+        self.added_items = {}            # SNES item -> the SNES item its new PR row was copied from
+        self.added_parties = set()
+        self._layout_report()
+        if read_font and not font:
             self._font_names()
 
     # --- helpers --------------------------------------------------------------------------------
+    def _layout_report(self):
+        """Where the mod's code keeps its tables, in the log and the report: what moved, what to look at, and the tables
+        whose place the code doesn't prove (their stages stop with a LayoutError)."""
+        lay = self.mod.layout
+        ids = {k: f"{r.start}-{r.stop - 1}" for k, r in [*lay.parts.items(), ("consumables", lay.consumables), ("bows", lay.bows),
+                                                         ("arrows", lay.arrows)] if len(r)}
+        self.report["layout"] = {"moved": {k: f"{a:06X} -> {b:06X}" for k, (a, b) in lay.moved.items()},
+                                 "notes": lay.notes, "blocked": lay.blocked, "items": ids}
+        for k, v in self.report["layout"]["moved"].items():
+            self.log(f"layout: {k} moved {v}")
+        for x in lay.notes:
+            self.log(f"layout: {x}")
+        for k, why in lay.blocked.items():
+            self.log(f"layout: {k} NOT READ: {why}")
+        doubts = self.report["layout"]["doubts"] = self.mod.doubts()
+        for x in doubts[:20]:
+            self.log(f"layout: DOUBTFUL: {x}")
+        if len(doubts) > 20:
+            self.log(f"layout: DOUBTFUL: {len(doubts) - 20} more (in the report)")
+        self.same_items = (lay.parts, lay.consumables) == (self.van.layout.parts, self.van.layout.consumables)
+
     def _font_names(self):
         """Names drawn with the mod's own font tiles (letters packed into one tile) are read from
         the pixels, with the PRs' own English names as the spelling model."""
@@ -71,8 +87,16 @@ class Port(SnesPort):
             self.mod.names_reader = reader
             self.log(f"font: {len(reader.changed)} font tiles the mod redrew; names using them are read from the pixels")
 
+    def stage(self, name):
+        """A stage whose table the mod's code doesn't prove is left out, loudly: the port has the PR's own data there."""
+        try:
+            super().stage(name)
+        except F4.LayoutError as e:
+            self.report.setdefault("not_ported", {})[name] = str(e)
+            self.log(f"NOT PORTED: {name}: {e}")
+
     def content_of_item(self, snes_id):
-        if snes_id in (0, 96, 255):
+        if snes_id in self.mod.layout.nothing:
             return 0
         return self.idm.item_content(snes_id)
 
@@ -149,6 +173,9 @@ class Port(SnesPort):
         alike or else the nearest mapped item of the same kind (armor: the same part); consumables
         whose use the mod changed (a slot given another item) take that template's behaviour
         columns and icon. port_items then writes the mod's values compared with the template."""
+        if not self.same_items:
+            raise F4.LayoutError("the mod's item ids mean other things than vanilla's (weapons, armor or consumables start "
+                                 "elsewhere): the port needs to be told what each item is")
         van, mod = self.van.items(), self.mod.items()
         content = self.mm.table("content")
         msg = self.mm.text("system_en")
@@ -156,9 +183,9 @@ class Port(SnesPort):
         n = re = 0
         for v, m in zip(van, mod):
             i = v.id
-            if i in (0, 96, 255) or m == v or not clean(m.name) or clean(m.name).lower() == "dummy":
+            if i in self.mod.layout.nothing or m == v or not clean(m.name) or clean(m.name).lower() == "dummy":
                 continue
-            kind = "weapon" if i < 96 else "armor" if i < 176 else "item"
+            kind = m.kind
             if mapped.get(i):
                 if kind != "item" or not m.use or {k: m.use.get(k) for k in self.USE_WEIGHTS} == {
                         k: v.use.get(k) for k in self.USE_WEIGHTS}:
@@ -177,7 +204,7 @@ class Port(SnesPort):
                 re += 1
                 continue
             same = [j for j in mapped if mapped[j][0] == kind
-                    and (kind != "armor" or F4.armor_part(j) == F4.armor_part(i))]
+                    and (kind != "armor" or van[j].part == m.part)]
             if not same:
                 self.skip(f"item {i} {m.name}: no {kind} to copy")
                 continue
@@ -217,7 +244,7 @@ class Port(SnesPort):
                     if idm.item(i)[0] == kind]
 
         es_get = lambda key: (lambda it: it.element_status.get(key, 0))  # noqa: E731
-        stat = lambda k: (lambda it: STAT_MOD[it.equip["statMod"]] if it.equip and it.equip["stats"] & STAT_BITS[k] else 0)  # noqa: E731
+        stat = lambda k: (lambda it: it.stats.get(k, 0))  # noqa: E731
         # a weapon's element bits -> its one PR attribute id (bits learned from vanilla's weapons)
         wbase = self.gd.table("weapon")
         elem_ids = SM.BitIds().learn([(es_get("element")(v), int(wbase[idm.item(v.id)[1]]["attribute_id"]))
@@ -228,13 +255,13 @@ class Port(SnesPort):
                         ("hit", lambda it: it.equip["attackPct"], "accuracy_rate", "identity"),
                         ("price", lambda it: it.price, "buy", "identity"),
                         ("element", lambda it: elem_ids.id_for(es_get("element")(it)), "attribute_id", None)]
-             + [(f"stat.{k}", stat(k), k, "identity") for k in STAT_BITS]),
+             + [(f"stat.{k}", stat(k), k, "identity") for k in F4.STAT_BITS]),
             ("armor", [("defense", lambda it: it.equip["attack"], "defense", "identity"),
                        ("evade", lambda it: it.equip["attackPct"], "evasion_rate", "identity"),
                        ("mdef", lambda it: it.equip["magicDefense"], "ability_defense", "identity"),
                        ("mevade", lambda it: it.equip["magicDefensePct"], "ability_evasion_rate", "identity"),
                        ("price", lambda it: it.price, "buy", "identity")]
-             + [(f"stat.{k}", stat(k), k, "identity") for k in STAT_BITS]),
+             + [(f"stat.{k}", stat(k), k, "identity") for k in F4.STAT_BITS]),
             ("item", [("price", lambda it: it.price, "buy", "identity"),
                       ("power", lambda it: it.use.get("power") if it.use else None, "standard_value", "identity"),
                       ("hit", lambda it: it.use.get("hit") if it.use else None, "accuracy_rate", "identity")])):
@@ -277,41 +304,6 @@ class Port(SnesPort):
 
     def port_spells(self):
         self.port_spell_rows(lambda v: v.id < 192, "...")
-        if not self.spell_templates:
-            return
-        spells = self.mod.spells()
-        abilities = self.mm.table("ability")
-        original = self.gd.table("ability")
-        content = self.mm.table("content")
-        text = self.mm.text("system_en")
-        vanilla_text = self.gd.messages("system")
-        for slot, template in self.spell_templates.items():
-            spell = spells[slot]
-            ability = self.ability_of_spell(slot)
-            source = template["ability"]
-            source_content = content[self.idm.content(("ability", source))]
-            content_id = self.idm.content(("ability", ability))
-            targeting = original[template["targeting"]]
-            # Retain the ability and content IDs learned in existing saves.
-            fields = ("system_id", "attribute_id", "attribute_group_id", "battle_function_group_id",
-                      "battle_effect_asset_id", "invalid_boss", "process_prog")
-            for field in fields:
-                abilities.set(ability, field, original[source][field])
-            for field in ("renge_id", "menu_renge_id", "battle_renge_id"):
-                abilities.set(ability, field, targeting[field])
-            for _, prop, field, _ in self.SPELL_FIELDS:
-                abilities.set(ability, field, spell.props[prop])
-            abilities.set(ability, "invalid_reflection", int(spell.props["noReflect"]))
-            abilities.set(ability, "ability_wait", spell.props["castingTime"])
-
-            # A repurposed spell must not rename other ability rows that share its old text keys.
-            name_key = f"MSG_PORT_FF4_SPELL_NAME_{ability}"
-            description_key = f"MSG_PORT_FF4_SPELL_INF_{ability}"
-            content.set(content_id, "mes_id_name", name_key)
-            content.set(content_id, "mes_id_description", description_key)
-            text[name_key] = with_icon(vanilla_text[source_content["mes_id_name"]], clean(spell.name))
-            text[description_key] = vanilla_text[source_content["mes_id_description"]]
-        self.log(f"spells with replacement effects: {len(self.spell_templates)}")
 
     def port_monsters(self):
         van, mod = self.van.monsters(), self.mod.monsters()
@@ -510,43 +502,43 @@ class Port(SnesPort):
         self.log(f"learning: {n} spell lists")
 
     def port_levels(self):
+        """Each actor's level table (what it takes to the next level, the gains) onto the growth group of its PR character:
+        a SNES row `level` (from it to the next) is the PR's row level + 1. The gains from level 70 on are picks from 8
+        random ones the PR keeps in its code: what changed there is reported."""
         van, mod = self.van.levels(), self.mod.levels()
         gc = self.mm.table("growth_curve")
         ex = self.mm.table("exp_table")
         gbase, ebase = self.gd.table("growth_curve"), self.gd.table("exp_table")
         gidx = {(int(r["group_id"]), int(r["lv"])): int(r["id"]) for r in gbase}
         eidx = {(int(r["group_id"]), int(r["lv"])): int(r["id"]) for r in ebase}
+        total = lambda g, lv: int(ebase[eidx[g, lv]]["total_exp"]) if (g, lv) in eidx else None  # noqa: E731
+        levels = range(1, F4.LAST_ROW + 2)
         # fits from vanilla: SNES per-level HP/MP gain and stat gains, and EXP -> total EXP
         hp_pairs, mp_pairs, exp_pairs = [], [], []
-        for k, tb in enumerate(van):
-            g = self.idm.level_tables.get(k)
-            if g is None:
-                continue
-            total = None
-            for j, e in enumerate(tb["entries"]):
-                lv = tb["start"] + j + 1
-                gid = gidx.get((g, lv))
-                if gid:
+        for actor, tb in van.items():
+            g = self.idm.level_tables.get(actor)
+            for lv in levels if g else ():
+                e, gid = tb["rows"].get(lv), gidx.get((g, lv + 1))
+                if e and gid and lv >= tb["start"]:
                     hp_pairs.append((e["hp"], int(gbase[gid]["hp_value1"])))
                     mp_pairs.append((e["mp"], int(gbase[gid]["mp_value1"])))
-                # the SNES entry for level lv holds the EXP from lv - 1 to lv; the PR keeps totals
-                e1, e0 = eidx.get((g, lv)), eidx.get((g, lv - 1))
-                if e1 and e0 and j:
-                    exp_pairs.append((e["exp"], int(ebase[e1]["total_exp"]) - int(ebase[e0]["total_exp"])))
+                    if total(g, lv) is not None and total(g, lv + 1) is not None:
+                        exp_pairs.append((e["exp"], total(g, lv + 1) - total(g, lv)))
         fhp, fmp = self.fit("growth.hp", hp_pairs), self.fit("growth.mp", mp_pairs)
         fexp = self.fit("exp_table step<-entry exp", exp_pairs)
-        n = 0
-        for k, (v, m) in enumerate(zip(van, mod)):
-            if v == m:
+        n, done = 0, set()
+        for actor, m in mod.items():
+            v, g = van.get(actor), self.idm.level_tables.get(actor)
+            if v is None or v["rows"] == m["rows"] or g in done:
                 continue
-            g = self.idm.level_tables.get(k)
-            if g is None:
-                self.skip(f"level table {k}: no PR growth group")
+            if g is None or not m["rows"]:
+                self.skip(f"level table of actor {actor}: {m.get('problem', 'no PR growth group')}")
                 continue
+            done.add(g)
             shift = 0            # how far this table's totals moved below the current level
-            for j, (ve, me) in enumerate(zip(v["entries"], m["entries"])):
-                lv = m["start"] + j + 1
-                gid = gidx.get((g, lv))
+            for lv in range(m["start"], 99):
+                ve, me = v["rows"][min(lv, F4.LAST_ROW + 1)], m["rows"][min(lv, F4.LAST_ROW + 1)]
+                gid = gidx.get((g, lv + 1))
                 if gid and ve != me:
                     row = gbase[gid]
                     for key, col, f in (("hp", "hp_value1", fhp), ("mp", "mp_value1", fmp)):
@@ -555,20 +547,23 @@ class Port(SnesPort):
                             spread = int(row[col.replace("1", "2")]) - int(row[col])
                             gc.set(gid, col, new)
                             gc.set(gid, col.replace("1", "2"), new + max(0, spread))
-                    if (me["stats"], me["statMod"]) != (ve["stats"], ve["statMod"]):
-                        for s, bit in STAT_BITS.items():
-                            gc.set(gid, s, STAT_MOD[me["statMod"]] if me["stats"] & bit else 0)
-                e1, e0 = eidx.get((g, lv)), eidx.get((g, lv - 1))
-                if e1 and e0 and j:
-                    step = int(ebase[e1]["total_exp"]) - int(ebase[e0]["total_exp"])
+                    if me["gains"] != ve["gains"]:
+                        if isinstance(me["gains"], list):
+                            if lv == F4.LAST_ROW + 1:
+                                self.skip(f"level table of actor {actor}: the random gains from level 70 on")
+                        else:
+                            for s in F4.STAT_BITS:
+                                gc.set(gid, s, me["gains"].get(s, 0))
+                if total(g, lv) is not None and total(g, lv + 1) is not None:
+                    step = total(g, lv + 1) - total(g, lv)
                     if me["exp"] != ve["exp"]:
                         new = self.conv(fexp, me["exp"], step, ve["exp"], None)
                         if new is None:
-                            self.skip(f"level table {k} level {lv}: EXP {me['exp']} has no PR conversion")
+                            self.skip(f"level table of actor {actor} level {lv}: EXP {me['exp']} has no PR conversion")
                         else:
                             shift += new - step
                     if shift:
-                        ex.set(e1, "total_exp", int(ebase[e1]["total_exp"]) + shift)
+                        ex.set(eidx[g, lv + 1], "total_exp", total(g, lv + 1) + shift)
             n += 1
         self.report["tables"]["levels"] = n
         self.log(f"levels: {n} tables (growth_curve {len(gc.changed)} rows, exp_table {len(ex.changed)} rows)")
@@ -605,7 +600,7 @@ class Port(SnesPort):
                 put(c["mes_id_description"], clean(m.description))
         for v, m in zip(self.van.spells(), self.mod.spells()):
             ab = self.ability_of_spell(v.id)
-            if ab is None or m.id in self.spell_templates or m.name == v.name:
+            if ab is None or m.name == v.name:
                 continue
             c = by_row.get(("4", ab))
             if c:
