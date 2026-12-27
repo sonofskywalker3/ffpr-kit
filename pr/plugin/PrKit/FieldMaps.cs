@@ -62,6 +62,21 @@ namespace PrKit
 
         public static Last.Map.FieldController Controller => Current?.fieldController;
 
+        // The field comes back from a battle or a menu: it puts the party's sprites back and, with no script of its own
+        // under way, fades itself in. A script started now fades at the same time, the field's fade takes the picture
+        // over, and the script's FadeOut or Flash waits for an alpha that never comes.
+        public static bool Resuming => Current?.playerStateMachine?.Current is FieldMap.PlayerState.Resume or FieldMap.PlayerState.ResumeMenu;
+
+        // the title screen is up (a read of the current sub-scene, not a search of every object in it)
+        public static bool AtTitle
+        {
+            get
+            {
+                try { return Last.Management.SceneManager.Instance?.GetCurrentSubSceneManager()?.TryCast<SubSceneManagerTitle>() != null; }
+                catch (Exception) { return false; }
+            }
+        }
+
         static SubSceneManagerMainGame MainGameManager =>
             Last.Management.SceneManager.Instance?.GetCurrentSubSceneManager()?.TryCast<SubSceneManagerMainGame>();
 

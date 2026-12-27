@@ -21,7 +21,7 @@ and text.
 import dataclasses
 import glob
 import hashlib
-from collections import Counter
+from collections import Counter, defaultdict
 import json
 import os
 import re
@@ -33,6 +33,7 @@ import ff5_idmap as M5  # noqa: E402
 import ff5snes as F5  # noqa: E402
 import pr_chests as PC  # noqa: E402
 import pr_script  # noqa: E402
+import snes_pr_map as SM  # noqa: E402
 from prkit import gdcache  # noqa: E402
 from snes_basedata import fact  # noqa: E402
 from snes_port import PR_ROOT, SnesPort, a_an, clean, pr_plain, readable, with_icon  # noqa: E402
@@ -43,6 +44,33 @@ LEARN = "KIT:learn"       # the kit's SysCall that teaches abilities by content 
 BITS = "KIT:snesev_bits"  # the kit's SysCall that sets event VM bits (PrKit/Events/SnesEventRunner.cs)
 GET = "KIT:get"           # the kit's SysCall that gives a chain's first content the party lacks (PrKit/GiveFirst.cs)
 PICKED = "PRKIT_LEARN_PICKED"   # the message key KIT:learn and KIT:get write the given content's name to
+
+# A monster's bytes of flags, a bit at a time, as the PR's groups have them (vanilla's 364 monsters agree; a bit that
+# is empty here has no member of its own there).
+# elements (attribute_group: attribute, type 1 weak, 3 no effect, 4 absorbed, the word the PR shows): the SNES's order
+ELEMENTS = {b: (str(a), f"MSG_SYSTEM_{m:03d}") for b, (a, m) in enumerate(
+    ((1, 40), (2, 39), (3, 38), (6, 37), (7, 36), (4, 35), (8, 34), (5, 33)))}
+ELEMENT_BITS = {**{b: {(a, "1", word)} for b, (a, word) in ELEMENTS.items()},
+                **{b + 8: {(a, "3", "None")} for b, (a, _w) in ELEMENTS.items()},
+                **{b + 16: {(a, "4", "None")} for b, (a, _w) in ELEMENTS.items()}}
+# statuses a monster is safe from (condition_group), the SNES's three bytes: Darkness, Zombie, Poison, Float, Mini, Toad,
+# Petrify, KO; Blink twice, Silence, Berserk, Confuse, Paralyze, Sleep, Old; Regen, -, Slow, -, Stop, -, Reflect twice
+IMMUNE_BITS = {b: {(str(c), "1", "0") for c in cs} for b, cs in enumerate(
+    ((9,), (38,), (10,), (19,), (13,), (14,), (11,), (5,),
+     (21,), (21,), (6, 99, 100, 112), (20,), (12,), (8, 101), (7,), (37,),
+     (22,), (), (27,), (), (28, 104, 105), (), (26, 106), (26, 106)))}
+# statuses it starts with, of the SNES's third byte: Regen, Haste, Shell, Protect, Reflect (Slow, Stop: no monster has)
+START_BITS = {b: {(str(c), "1", "0")} for b, c in ((0, 22), (3, 23), (5, 24), (6, 25), (7, 68))}
+# a monster stuck in a wall (the Phoenix Tower's four): on the SNES its battle's way in, in the PR its own row: how it
+# comes in, and a status that draws the half of it that sticks out
+WALL_INTRO, WALL_IN, BOSS_IN = 0x15, "9", "6"      # battle_prop's first byte; monster.in_type_id
+WALL_STATUS = {(str(c), "1", "0") for c in (115, 116, 117, 118)}
+KIND_BITS = {b: {(str(k),)} if k else set() for b, k in enumerate((6, 0, 2, 3, 5, 0, 4, 1))}   # creature_type (0x20: heavy)
+# what a monster is, in the PR's columns: a row alike in all of them is the PR's copy of it, for a later stage of its
+# fight (not evasion: Necrophobe's later forms never dodge)
+MONSTER_SAME = ("lv", "hp", "mp", "exp", "gill", "attack_count", "attack", "defense", "ability_defense", "agility", "magic",
+                "resistance_attribute", "resistance_condition", "species",
+                "drop_content_id1", "drop_content_id2", "steal_content_id1", "steal_content_id2")
 
 with open(os.path.join(PR_ROOT, "data", "ff5_names.json"), encoding="utf-8") as _f:
     NAMES = json.load(_f)     # RPGe words in the PR's terms (legible weapon names)
@@ -73,6 +101,11 @@ KILLERS = (0x72, 0x73)   # creature bows and spears: param1 = creature-type bits
 def creatures(bits):
     """[(name word, description phrase, PR species or 0)] for a creature-type byte."""
     return [tuple(NAMES["creatures"][b]) for b in sorted(NAMES["creatures"], key=int) if bits & int(b)]
+
+
+def unpadded(name):
+    """A name without the zeros that can fill up its field's end (a mod's own monsters: "Force" and five of them)."""
+    return re.sub(r"(\\x00)+$", "", name or "")
 
 
 def expand_words(name):
@@ -371,12 +404,22 @@ class Port(SnesPort):
         specs = [("level", P("level"), "lv", "identity"), ("hp", P("hp"), "hp", "identity"),
                  ("mp", P("mp"), "mp", "identity"), ("exp", P("exp"), "exp", "identity"),
                  ("gil", P("gil"), "gill", "identity"), ("attack", P("attack"), "attack", "identity"),
+                 ("attack multiplier", P("attack_mult"), "attack_count", "identity"),
                  ("speed", P("speed"), "agility", "identity"), ("defense", P("defense"), "defense", "identity"),
                  ("evade", P("evade"), "evasion_rate", "identity"), ("magic", P("magic"), "magic", "identity"),
                  ("mdef", P("mdefense"), "ability_defense", "identity"),
                  ("mevade", P("mevade"), "magic_evasion_rate", "identity")]
         pid = lambda m: self.idm.monster(m.id)  # noqa: E731
         self.port_rows("monster", "monster", van, mod, pid, specs)
+        self.port_masks("monster", "monster", van, mod, pid, [
+            ("elements", lambda m: m.props["element_weak"] | m.props["element_immune"] << 8 | m.props["element_absorb"] << 16,
+             "resistance_attribute", "attribute_group", ELEMENT_BITS),
+            ("immune", lambda m: m.props["status_immune1"] | m.props["status_immune2"] << 8 | m.props["status_immune3"] << 16,
+             "resistance_condition", "condition_group", IMMUNE_BITS),
+            ("starts with", lambda m: m.props["status3"], "initial_condition", "condition_group", START_BITS),
+            ("kind", lambda m: m.props["creature_type"], "species", "species_group", KIND_BITS)])
+        self.port_pictures(van, mod, pid)
+        self.free_from_walls()
         t = self.mm.table("monster")
         # steals and drops: rare steal, common steal, common drop, rare drop -> steal 2, steal 1, drop 1, drop 2
         slots = (("steal_content_id2", None), ("steal_content_id1", None),
@@ -396,8 +439,67 @@ class Port(SnesPort):
                 if val:
                     t.set(p, val, 1 if c else 0)
         self.report["text"]["monster names"] = self._names(
-            [(v, m, t[pid(v)]["mes_id_name"]) for v, m in zip(van, mod) if pid(v) in t.rows], "monster")
+            self.own_name_keys(t, [(v, m, pid(v)) for v, m in zip(van, mod) if pid(v) in t.rows]), "monster")
+        copies = self.carry_to_copies("monster", {pid(v) for v in van}, MONSTER_SAME, but=("script_id",))
+        self.report["tables"]["monster copies"] = {str(c): o for c, o in copies.items()}
         self.log(f"monster: {len(t.changed)} rows")
+
+    def port_pictures(self, van, mod, pid):
+        """A monster the mod draws with another one's picture (a boss put in an old one's slot) takes that one's PR
+        picture. Its own SNES colors have no place in the PR."""
+        t, base = self.mm.table("monster"), self.gd.table("monster")
+        done = self.report.setdefault("monster pictures", {})
+        for v, m in zip(van, mod):
+            if m.gfx[:2] == v.gfx[:2] or pid(v) not in t.rows:
+                continue
+            like = self.idm.drawn_as(m.gfx)
+            if like is None:
+                self.skip(f"monster {v.id}: a picture no vanilla monster has")
+                continue
+            t.set(pid(v), "monster_asset_id", base[like]["monster_asset_id"])
+            done[str(pid(v))] = like
+
+    def free_from_walls(self):
+        """A monster of a wall that the mod puts in a battle without one (a boss in an old one's slot) comes in as a
+        boss does and stands there whole."""
+        t = self.mm.table("monster")
+        walls = {x for f in self.van.formations() if f.props["intro"] == WALL_INTRO for x in f.monsters if x is not None}
+        free = {x for f in self.mod.formations() if f.props["intro"] != WALL_INTRO for x in f.monsters if x is not None}
+        statuses = SM.GroupTable(self.mm.table("condition_group")).know({0: WALL_STATUS})
+        out = [p for p in map(self.idm.monster, sorted(walls & free)) if p in t.rows and t[p]["in_type_id"] == WALL_IN]
+        for p in out:
+            t.set(p, "in_type_id", BOSS_IN)
+            t.set(p, "initial_condition", statuses.change(1, 0, int(t[p]["initial_condition"])))
+        self.report["monsters out of their walls"] = out
+
+    def own_name_keys(self, t, rows):
+        """[(vanilla monster, the mod's, its PR name's text key)]. PR monsters share a name line (the four Gilgameshes,
+        a boss and an unused copy of it): one the mod names on its own gets a line of its own, or every monster of
+        that line would carry its name. The line stays with those the mod left alone, else with the first name."""
+        msg, vmsg, n = self.mm.text("system_en"), self.gd.messages("system"), 0
+        named = {p: self.snes_name(m) if self.snes_name(m) != self.snes_name(v) else "" for v, m, p in rows}
+        lines = defaultdict(list)
+        for p in sorted(t.rows):
+            lines[t[p]["mes_id_name"]].append(p)
+        for key, ps in lines.items():
+            names = list(dict.fromkeys(named.get(p, "") for p in ps))
+            keeps = "" if "" in names else names[0]
+            for name in names:
+                if name == keeps or key not in vmsg:
+                    continue
+                own = f"MSG_MON_NAME_PRKIT_{min(p for p in ps if named.get(p) == name)}"
+                msg[own], n = expand_words(name), n + 1
+                for p in ps:
+                    if named.get(p) == name:
+                        t.set(p, "mes_id_name", own)
+        self.report["text"]["monster names on a line of their own"] = n
+        return [(v, m, t[p]["mes_id_name"]) for v, m, p in rows]
+
+    @staticmethod
+    def snes_name(m):
+        """A SNES monster's name, "" when it can't be read."""
+        name = unpadded(m.name)
+        return clean(name) if readable(name) else ""
 
     def port_formations(self):
         """SNES battles -> their PR monster_party rows (the id map's party). A PR row holds the monsters a battle starts
@@ -407,13 +509,33 @@ class Port(SnesPort):
         party = self.idm.party
         pid_of = lambda f: party(f.id) if party(f.id) in t.rows else None  # noqa: E731
         self.hidden_forms(van, mod)
+        # a boss that changes form pays once (combat.json, kit PrKit/Ff5/FormRewards)
+        self.combat_settings = {**(self.combat_settings or {}), "next_forms": {str(k): v for k, v in BF.NEXT_FORMS.items()}}
         # flee ($80 = can't run), AP, music: each through the conversion vanilla's pairs show
         self.port_rows("monster_party props", "monster_party", van, mod, pid_of,
                        [("can't run", lambda f: int(bool(f.props["flee"] & 0x80)), "not_escape", None),
                         ("ap", lambda f: f.props["ap"], "get_ap", "identity"),
                         ("music", lambda f: f.props["music"], "battle_bgm_asset_id", None)])
         n = self.port_parties([(f"formation {v.id}", party(v.id), m.shown) for v, m in zip(van, mod) if v.shown != m.shown])
+        for v, m in zip(van, mod):
+            if len(m.shown) > len(v.shown) and pid_of(v):
+                self.place_monsters(pid_of(v), m)
         self.log(f"monster_party: {n} formations")
+
+    def place_monsters(self, pid, formation):
+        """A battle the mod gives more monsters than the PR's party has places for: they stand as in the vanilla battle
+        whose monsters stand most like them on the SNES."""
+        t, base = self.mm.table("monster_party"), self.gd.table("monster_party")
+        ids = [self.idm.monster(x) for x in formation.shown]
+        like = self.idm.stand_like(self.mod.standing(formation))
+        if like is None or None in ids:
+            return
+        party, slots = like
+        for k in range(1, 10):
+            t.set(pid, f"monster{k}", ids[slots.index(k)] if k in slots else 0)
+            for part in ("x_position", "y_position", "group"):
+                t.set(pid, f"monster{k}_{part}", base[party][f"monster{k}_{part}"])
+        self.report.setdefault("battles placed like another", {})[str(pid)] = party
 
     BATTLE_SCRIPT_DIR = "Assets/GameAssets/Serial/Res/Battle/BattleScript"
 
@@ -602,7 +724,7 @@ class Port(SnesPort):
             vn, mn = clean(v.name), clean(m.name)
             if mn == vn or not mn or key not in vmsg:
                 continue
-            if not readable(m.name):
+            if not readable(unpadded(m.name)):
                 self.skip(f"{label} {v.id} name: {m.name!r} has codes no table gives")
                 continue
             msg[key] = with_icon(vmsg[key], (legible[0] if legible and legible[0] else None) or expand_words(mn))
@@ -757,6 +879,8 @@ class Port(SnesPort):
         found = self.chest_entities = PC.copies(st, ents)
         scripts = {int(k): r["script_name"] for k, r in self.gd.table("script").rows.items()}
         edits, encounts, new_boxes, reward_chests, n = {}, {}, [], [], 0
+        # the scripts of the monster-in-a-box chests this port gives other battles: (SNES map, asset group, path) of each
+        self.boxes = []
         # The PR gives two of its chests one flag (125: Map_30241_3 and Map_30261_1), so opening one opens both. A mod's
         # chests hold their own rewards: the later SNES chest gets a flag no PR chest has.
         self.chest_flags, holder = {}, {}
@@ -828,19 +952,24 @@ class Port(SnesPort):
                 if pre is not None and m.battle is None:
                     reward_chests.append((e, pre, post))
                 elif pre is not None:
-                    new_boxes.append((e, parties, pre, post))
+                    new_boxes.append((e, m.map, parties, pre, post))
                 elif m.battle is None and e["script"]:
                     # a box the mod made a plain chest: no battle script (its after-battle script goes unused)
                     edits.setdefault(e["file"], {}).setdefault(e["obj"], {})["script_id"] = 0
                 elif m.battle is not None and not e["script"]:
-                    new_boxes.append((e, parties, None, ()))
+                    new_boxes.append((e, m.map, parties, None, ()))
                 elif mpair != vpair and e["script"] in scripts:
                     path = os.path.join(os.path.dirname(e["file"]), scripts[e["script"]] + ".json")
                     encounts[path] = parties
+                    self.boxes.append((m.map, *self._group_path(path)))
             n += 1
+        for e in PC.dummies(self.gd.root):      # no chest on the SNES either: nobody can open it
+            edits.setdefault(e["file"], {}).setdefault(e["obj"], {})["accept_action_direction"] = 0
         fresh = {}      # a room's next unused entity_id
-        for e, parties, pre, post in new_boxes:
+        for e, place, parties, pre, post in new_boxes:
             sid, entity = self.new_box(e, parties, scripts, fresh, pre, post)
+            group, rel = self._group_path(e["file"])
+            self.boxes.append((place, group, f"{os.path.dirname(rel)}/{scripts[sid]}.json"))
             edits.setdefault(e["file"], {}).setdefault(e["obj"], {}).update(script_id=sid, entity_id=entity)
         for e, pre, post in reward_chests:
             sid, entity = self.new_reward_chest(e, pre, scripts, fresh, post)
@@ -858,9 +987,7 @@ class Port(SnesPort):
         for f, parties in encounts.items():
             with open(f, encoding="utf-8") as fh:
                 doc = json.load(fh)
-            for mn in doc["Mnemonics"]:
-                if mn["mnemonic"].startswith("Encount"):
-                    mn["operands"]["iValues"][:2] = parties
+            self.box_battle(doc, parties)
             self.mm.asset(*self._group_path(f), doc)
         self.report["tables"]["chests"] = {"matched": len(found), "of": len(van), "changed": n, "map files": len(edits),
                                            "box battles": len(encounts), "new boxes": len(new_boxes),
@@ -1559,6 +1686,7 @@ class Port(SnesPort):
             self.log("events: the mod changes no event (nothing for the VM)")
             return
         pkg["dialect"] = "event_dialect.json"
+        self.battle_places(pkg, rom, EV.Rom(van))
         self.port_bit_commands(pkg, rom)
         self.time_up_scenes(pkg)
         if getattr(self, "shop_redeems", None):
@@ -1774,6 +1902,124 @@ class Port(SnesPort):
                                 "ruled": sum(1 for c in checks if c["needs"] is not None), "hints": len(hints)}
         self.log(f"track: {len(key_items)} key items ({locks} locks), {len(checks)} checks ({placed} placed, "
                  f"{told} with a story bit of their own, {self.report['track']['ruled']} with a rule), {len(hints)} hints")
+
+    # the open field's background: the SNES's first (also every town's, where no map names another), and the PR's (its
+    # foot_information's for grass). The game's one story fight before it is also fought in a forest, and has that one
+    FIELD_LOOK = (0, "1")
+
+    def battle_places(self, pkg, rom, vrom):
+        """An event battle is fought before its place's background (the one its command names, or the map's), whoever a mod
+        sends there; a PR party brings its own. So it gets the background of the party the PR has for the same battle at
+        the same place, else the one most of its battles there have. A party also met elsewhere (at random, or before
+        another background) keeps its row, and the battle gets a copy. Only the party a battle starts with counts: the
+        game loads no other background when a later one takes over. A battle fought in two places has one row: vanilla's
+        place, else the one more battles share. A monster in a box is fought before its map's (box_places)."""
+        import ff5_events as EV
+        column = "battle_background_asset_id"
+        t, base = self.mm.table("monster_party"), self.gd.table("monster_party").rows
+        groups, fights, vfights = EV.battle_groups(vrom.data), EV.event_battles(rom), EV.event_battles(vrom)
+        shown = lambda k: (base.get(self.idm.party(groups[k][0])) or {}).get(column)  # noqa: E731
+        there = defaultdict(Counter)                  # a SNES background -> the PR's in vanilla's fights before it
+        for k, looks in sorted(vfights.items()):
+            for look in looks if shown(k) else ():
+                there[look][shown(k)] += 1
+        there[self.FIELD_LOOK[0]] = Counter({self.FIELD_LOOK[1]: 1})
+        for look, own in self.own_box_looks(vrom, base, column).items():
+            if look not in there:                     # no event is fought there: the PR's own boxes in such places
+                there[look] = own
+        random = {int(v) for r in self.mm.table("monster_set").rows.values() for c, v in r.items() if re.fullmatch(r"monster_set\d+", c)}
+        rows, moved = {}, {}
+
+        def before(party, want):
+            """The party's row before the background want: itself, or a copy when it is also met before another."""
+            if (party, want) not in rows:
+                if t[party][column] == want:
+                    rows[party, want] = party
+                elif party in random or any(p == party for p, _want in rows):
+                    rows[party, want] = t.add({column: want}, copy_of=party)
+                else:
+                    t.set(party, column, want)
+                    rows[party, want] = party
+            return rows[party, want]
+
+        for k, looks in sorted(fights.items()):
+            look = min(looks, key=lambda x: (x not in vfights.get(k, ()), -sum(there.get(x, Counter()).values()), x))
+            if str(k) not in pkg["packs"]:
+                continue
+            if look not in there:
+                for side in (pkg["packs"][str(k)], pkg["packs"][str(k)].get("rare") or {}):
+                    if side.get("party") in t.rows:      # it keeps its row's, and so does the row
+                        rows[side["party"], t[side["party"]][column]] = side["party"]
+                continue
+            want = shown(k) if look in vfights.get(k, ()) and shown(k) else there[look].most_common(1)[0][0]
+            pack = pkg["packs"][str(k)]
+            for side in (pack, pack.get("rare")):
+                party = (side or {}).get("party")
+                if party not in t.rows:
+                    continue
+                side["party"] = before(party, want)
+                if t[side["party"]][column] != (base.get(party) or {}).get(column):
+                    moved[str(k)] = side["party"]
+        boxes = self.box_places(rom, there, t, before)
+        if moved or boxes:
+            self.mm.write()              # (this stage runs after the tables' write)
+            if moved:
+                self.report["battle_places"] = moved
+            if boxes:
+                self.report["box_places"] = boxes
+            self.log(f"battle places: {len(moved)} event battles and {len(boxes)} boxes before their place's background, "
+                     f"{sum(a != b for (a, _want), b in rows.items())} in a row of their own")
+
+    @staticmethod
+    def map_look(rom, m):
+        """The battle background of a SNES map (its properties' byte 24)."""
+        import ff5_events as EV
+        return rom.data[EV.hirom(EV.MAP_PROPS) + EV.MAP_PROPS_SIZE * m + 24]
+
+    def own_box_looks(self, vrom, base, column):
+        """{a SNES background: the PR's (Counter)} of the PR's own monster-in-a-box chests: their scripts name parties of
+        their own, not the row of the battle's number."""
+        out = defaultdict(Counter)
+        scripts = {int(k): r["script_name"] for k, r in self.gd.table("script").rows.items()}
+        found = getattr(self, "chest_entities", None) or {}
+        for c in self.van.chests():
+            for e in found.get(c.index, ()) if c.battle is not None else ():
+                path = os.path.join(os.path.dirname(e["file"]), f"{scripts.get(e['script'])}.json")
+                if os.path.exists(path):
+                    with open(path, encoding="utf-8") as fh:
+                        for party in self.box_battle(json.load(fh))[:1]:
+                            out[self.map_look(vrom, c.map)][base[party][column]] += 1
+        return out
+
+    def box_places(self, rom, there, t, before):
+        """The boxes port_chests gave other battles, each before its map's background: {script: its parties}. The row of
+        a battle's number has no place of its own (the PR's boxes don't use it: often a grass field)."""
+        out = {}
+        for place, group, path in getattr(self, "boxes", ()):
+            look = self.map_look(rom, place)
+            if look not in there:
+                self.log(f"box places: {path}: no fight of the PR's before the SNES background {look}")
+                continue
+            want = there[look].most_common(1)[0][0]
+            doc = json.loads(self.mm.assets[group, path][1])
+            parties = self.box_battle(doc)
+            now = [before(p, want) if p in t.rows else p for p in parties]
+            if any(p in t.rows for p in parties):
+                out[os.path.basename(path)[:-5]] = now
+            if now != parties:
+                self.box_battle(doc, now)
+                self.mm.asset(group, path, doc)
+        return out
+
+    @staticmethod
+    def box_battle(doc, parties=None):
+        """The parties [usual, rarer or 0] a box's script fights; parties: put these there instead."""
+        for mn in doc["Mnemonics"]:
+            if mn["mnemonic"].startswith("Encount"):
+                if parties is not None:
+                    mn["operands"]["iValues"][:2] = parties
+                return mn["operands"]["iValues"][:2]
+        return []
 
     BIT_CASE_BASE = 0x300000     # the package's bit-case entries (bit_cases)
 

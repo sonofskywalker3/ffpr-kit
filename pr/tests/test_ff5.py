@@ -61,6 +61,157 @@ class DialogueMapTest(unittest.TestCase):
         self.assertEqual(doc["lines"]["412"], [["meteor", 1.0]])
 
 
+class MonsterNames(unittest.TestCase):
+    """PR monsters that share a name line: one the mod names on its own takes a line of its own."""
+
+    class Table(dict):
+        rows = property(lambda self: self)
+
+        def set(self, row, col, value):
+            self[row][col] = value
+
+    def names(self, mod, van=None, keys=("A", "A", "B")):
+        from types import SimpleNamespace as NS
+        import port_ff5
+        van = van or ["Liquid Flame", "", "Odin"]
+        text = {"A": "Liquid Flame", "B": "Odin"}
+        port = port_ff5.Port.__new__(port_ff5.Port)
+        port.mm, port.gd = NS(text=lambda _f: text), NS(messages=lambda _f: {"A": "Liquid Flame", "B": "Odin"})
+        port.report, port.skip = {"text": {}}, lambda _t: None
+        t = self.Table({i + 1: {"mes_id_name": k} for i, k in enumerate(keys)})
+        rows = [(NS(id=i, name=v), NS(id=i, name=m), i + 1) for i, (v, m) in enumerate(zip(van, mod))]
+        port._names(port.own_name_keys(t, rows), "monster")
+        return [text[t[i]["mes_id_name"]] for i in sorted(t)]
+
+    def test_the_boss_keeps_its_name_when_its_copy_is_named(self):
+        self.assertEqual(self.names(["Liquid Flame", "SomberMage", "Odin"]), ["Liquid Flame", "SomberMage", "Odin"])
+
+    def test_a_name_filled_up_with_zeros(self):
+        self.assertEqual(self.names(["Liquid Flame", "Force" + "\\x00" * 5, "Odin"]), ["Liquid Flame", "Force", "Odin"])
+
+    def test_copies_with_a_name_each_and_one_shared(self):
+        self.assertEqual(self.names(["One", "Two", "Three"]), ["One", "Two", "Three"])
+        self.assertEqual(self.names(["One", "One", "Odin"]), ["One", "One", "Odin"])
+
+    def test_nothing_renamed_nothing_moved(self):
+        self.assertEqual(self.names(["Liquid Flame", "", "Odin"]), ["Liquid Flame", "Liquid Flame", "Odin"])
+
+
+class MonsterCopies(unittest.TestCase):
+    """The PR's own copies of a monster, for the later stages of its fight, carry what the mod changed on it."""
+
+    def carry(self, base, mod, mapped, but=()):
+        from types import SimpleNamespace as NS
+        import snes_port
+        old = MonsterNames.Table({i: dict(r) for i, r in base.items()})
+        new = MonsterNames.Table({i: {**r, **mod.get(i, {})} for i, r in base.items()})
+        port = snes_port.SnesPort.__new__(snes_port.SnesPort)
+        port.mm, port.gd = NS(table=lambda _t: new), NS(table=lambda _t: old)
+        return port.carry_to_copies("monster", mapped, ("hp", "exp"), but), new
+
+    def test_a_later_form_gets_the_bosses_new_life(self):
+        base = {1: {"id": "1", "hp": "100", "exp": "0", "evasion": "10", "script": "1"},
+                2: {"id": "2", "hp": "100", "exp": "0", "evasion": "0", "script": "2"},
+                3: {"id": "3", "hp": "90", "exp": "0", "evasion": "0", "script": "2"}}
+        copies, new = self.carry(base, {1: {"hp": "500", "exp": "7", "evasion": "20", "script": "9"}}, {1}, ("script",))
+        self.assertEqual(copies, {2: 1})
+        self.assertEqual(new[2], {"id": "2", "hp": "500", "exp": "7", "evasion": "0", "script": "2"})
+        self.assertEqual(new[3], base[3])
+
+    def test_a_monster_of_the_mod_is_no_copy(self):
+        base = {i: {"id": str(i), "hp": "100", "exp": "0"} for i in (1, 2)}
+        copies, new = self.carry(base, {1: {"hp": "500"}}, {1, 2})
+        self.assertEqual((copies, new[2]["hp"]), ({}, "100"))
+
+    def test_necrophobes_forms_are_copies(self):
+        """An unused SNES monster took the id of one of them once."""
+        with open(os.path.join(HERE, "..", "data", "ff5_idmap.json"), encoding="utf-8") as f:
+            ids = json.load(f)["monsters"]
+        self.assertEqual(ids["345"], 369)
+        self.assertFalse({477, 488, 489} & set(ids.values()))
+
+
+class MonsterPictures(unittest.TestCase):
+    def test_a_boss_drawn_as_another_monster(self):
+        from types import SimpleNamespace as NS
+        import ff5_idmap
+        import port_ff5
+        rows = {1: {"monster_asset_id": "222"}, 2: {"monster_asset_id": "254"}, 3: {"monster_asset_id": "9"}}
+        base, new = MonsterNames.Table(rows), MonsterNames.Table({i: dict(r) for i, r in rows.items()})
+        port, skipped = port_ff5.Port.__new__(port_ff5.Port), []
+        port.mm, port.gd = NS(table=lambda _t: new), NS(table=lambda _t: base)
+        port.report, port.skip = {}, skipped.append
+        port.idm = ff5_idmap.IdMap({"items": {}, "spells": {}, "content": {}, "monsters": {"0": 1, "1": 2, "2": 3},
+                                    "pictures": {"3127014951": 0, "4157819e26": 1, "051b000000": 2}})
+        van = [NS(id=i, gfx=g) for i, g in ((0, b"\x31\x27\1\x49\x51"), (1, b"\x41\x57\x81\x9e\x26"), (2, b"\x05\x1b\0\0\0"))]
+        mod = [van[0], NS(id=1, gfx=b"\x31\x27\1\x68\x51"), NS(id=2, gfx=b"\x77\x77\0\0\0")]
+        port.port_pictures(van, mod, lambda m: m.id + 1)
+        self.assertEqual([new[i]["monster_asset_id"] for i in (1, 2, 3)], ["222", "222", "9"])
+        self.assertEqual((port.report["monster pictures"], len(skipped)), ({"2": 1}, 1))
+
+
+class OutOfTheWall(unittest.TestCase):
+    def test_a_boss_in_a_wall_monsters_slot_stands_there_whole(self):
+        from types import SimpleNamespace as NS
+        import ff5_idmap
+        import port_ff5
+        rows = {p: {"in_type_id": "9", "initial_condition": g} for p, g in ((1, "1"), (2, "2"), (3, "1"))}
+        rows[4] = {"in_type_id": "2", "initial_condition": "0"}
+        groups = MonsterNames.Table({i: {"id": str(i), "group_id": g, "condition_id": c, "type_id": "1", "invocation_rate": "0"}
+                                     for i, (g, c) in enumerate((("1", "117"), ("2", "116"), ("2", "23")), 1)})
+        groups.columns, groups.add = list(groups[1]), lambda r: groups.__setitem__(max(groups) + 1, {k: str(v) for k, v in r.items()})
+        tables = {"monster": MonsterNames.Table(rows), "condition_group": groups}
+        port = port_ff5.Port.__new__(port_ff5.Port)
+        port.mm, port.report = NS(table=tables.get), {}
+        port.idm = ff5_idmap.IdMap({"items": {}, "spells": {}, "content": {}, "monsters": {"0": 1, "1": 2, "2": 3, "3": 4}})
+        battle = lambda intro, *monsters: NS(props={"intro": intro}, monsters=[*monsters, None])  # noqa: E731
+        port.van = NS(formations=lambda: [battle(0x15, 0), battle(0x15, 1), battle(0x15, 2), battle(0, 3)])
+        port.mod = NS(formations=lambda: [battle(0, 0, 1), battle(0x15, 1), battle(0x15, 2), battle(0, 3)])
+        port.free_from_walls()
+        t = tables["monster"]
+        self.assertEqual([t[p]["in_type_id"] for p in (1, 2, 3, 4)], ["6", "6", "9", "2"])
+        haste = str(t[2]["initial_condition"])
+        self.assertEqual([str(t[p]["initial_condition"]) for p in (1, 3)], ["0", "1"])
+        self.assertEqual([r["condition_id"] for r in groups.values() if r["group_id"] == haste], ["23"])
+
+
+class Placed(unittest.TestCase):
+    def test_three_where_the_party_had_room_for_one(self):
+        from types import SimpleNamespace as NS
+        import ff5_idmap
+        import port_ff5
+        row = lambda **kw: {f"monster{k}{p}": kw.get(f"m{k}{p}", "0") for k in range(1, 10)  # noqa: E731
+                            for p in ("", "_x_position", "_y_position", "_group")}
+        base = MonsterNames.Table({8: row(m2="5", m2_x_position="15", m4="6", m9="7", m9_y_position="10"), 9: row(m5="1"),
+                                   10: row(m1="5", m2="6", m3="7")})
+        new = MonsterNames.Table({p: dict(r) for p, r in base.items()})
+        port = port_ff5.Port.__new__(port_ff5.Port)
+        port.mm, port.gd, port.report = NS(table=lambda _t: new), NS(table=lambda _t: base), {}
+        port.idm = ff5_idmap.IdMap({"items": {}, "spells": {}, "content": {}, "monsters": {"0": 1, "1": 2, "2": 3},
+                                    "places": {"8": "2:12,9 4:6,0 9:5,12", "10": "1:1,1 2:1,2 3:1,3", "11": "2:12,9 4:6,0"}})
+        port.mod = NS(standing=lambda _f: [(7, 0), (2, 11), (12, 11)])
+        port.place_monsters(9, NS(shown=[0, 1, 2]))
+        self.assertEqual({k: v for k, v in new[9].items() if v not in ("0", 0)},
+                         {"monster4": 1, "monster9": 2, "monster2": 3, "monster2_x_position": "15", "monster9_y_position": "10"})
+        self.assertEqual(port.report["battles placed like another"], {"9": 8})
+
+
+class KnownBits(unittest.TestCase):
+    """A monster's flags as the PR's groups, by members the game's own facts give."""
+
+    def test_a_mask_changed_by_the_mod(self):
+        import port_ff5
+        import snes_pr_map as SM
+        t = MonsterNames.Table({1: {"id": "1", "group_id": "1", "attribute_id": "3", "type_id": "1", "mes_id": "MSG_SYSTEM_038"}})
+        t.columns, t.add = list(t[1]), lambda r: t.__setitem__(max(t) + 1, {k: str(v) for k, v in r.items()})
+        g = SM.GroupTable(t).know(port_ff5.ELEMENT_BITS, [(0b100, 1), (0, 0)])
+        self.assertEqual(g.agree, 1.0)
+        self.assertEqual(g.change(0b100, 0, 1), 0)
+        made = g.change(0b100, 0b1 << 16, 1)       # weak to lightning -> absorbs fire
+        self.assertEqual(g.groups[made], {("1", "4", "None")})
+        self.assertEqual(g.change(0b100, 0b1 << 16, 1), made)
+
+
 @unittest.skipUnless(HAVE_DISASM, "needs build/ff5-disasm")
 class RipListTest(unittest.TestCase):
     def setUp(self):
@@ -363,6 +514,8 @@ class EventDialectTest(unittest.TestCase):
         cs, notes = EV.cases(bytes([0xFA, 0x16, 0x00, 0x5F, 0xFF, 1, 0]))          # $0516: another character byte
         self.assertEqual(cs[0][0], [(EV.UNMET, True)])
         self.assertEqual(notes["ram"], 1)
+        cs, notes = EV.cases(bytes([0xF6, 0xF7, 2, 0xFE, 3, 0xFF, 1, 0]))          # the button, facing down: met, and counted
+        self.assertEqual((cs[0][0], notes["button"]), ([["facing", "==", [2]], (3, True)], 1))
 
 
 @unittest.skipUnless(HAVE_ROM, "needs the RPGe ROM")
@@ -894,7 +1047,7 @@ class OwnedMapsTest(unittest.TestCase):
         stack = [unittest.mock.patch.object(EV.NS, "doc", lambda: self.WEIGHTS),
                  unittest.mock.patch.object(EV.NS, "names", lambda: self.NAMES)]
         # (the game's own part, and the front end's where the shared rules read it there)
-        stack += [unittest.mock.patch.object(o, k, v) for k, v in more.items() for o in (EV, EV.FE) if hasattr(o, k)]
+        stack += [unittest.mock.patch.object(o, k, v) for k, v in more.items() for o in (EV, EV.FE, EV.NS) if hasattr(o, k)]
         for p in stack:
             p.start()
             self.addCleanup(p.stop)
@@ -946,15 +1099,20 @@ class OwnedMapsTest(unittest.TestCase):
 
     def test_people_the_mod_took_off_a_map_are_gone(self):
         from types import SimpleNamespace
-        people = lambda *rows: lambda name: [("f", t, x, y, {"entity_id": e}) for t, e, x, y in rows]      # noqa: E731
+        people = lambda *rows: lambda name: [("f", t, x, y, {"entity_id": e, "script_id": e}) for t, e, x, y in rows]      # noqa: E731
         # 1 stood for an NPC the mod removed; 2 for one it kept; 3 stands for the mod's own elsewhere; 4 isn't a person;
-        # 5 is on the removed NPC's cell in another layout; 6 stands where the original game has nobody
-        EV = self.patched(room_objects=people((6, 1, 8, 5), (6, 2, 9, 9), (6, 3, 7, 7), (2, 4, 8, 5), (6, 5, 8, 5), (6, 6, 1, 1)))
+        # 5 is on the removed NPC's cell in another layout; 6 stands where the original game has nobody. Off the room: 7
+        # fights when a scene brings them in, 8 only talks, 9 acts for an NPC of the mod's, 10 isn't a person. 11 is cut:
+        # another of those the mod removed, whom the remaster stands elsewhere
+        EV = self.patched(room_objects=people((6, 1, 8, 5), (6, 2, 9, 9), (6, 3, 7, 7), (2, 4, 8, 5), (6, 5, 8, 5), (6, 6, 1, 1),
+                                              (6, 7, -1, 8), (6, 8, -1, 9), (6, 9, -1, 4), (2, 10, 3, -1), (6, 11, 4, 4)),
+                          names=lambda: {7: "sc_snake", 8: "sc_talk", 9: "sc_snake", 10: "sc_snake"},
+                          weights=lambda: {"sc_snake": "reward"})
         rom = lambda *cells: SimpleNamespace(npcs=lambda: {30: [(i, 7, x, y) for i, (x, y) in enumerate(cells)]})      # noqa: E731
-        room = {"name": "R", "dx": 2, "dy": 0, "entities": {"01": 3}, "triggers": []}
-        maps = {"30": {"rooms": [room]}, "31": {"rooms": [{"name": "R", "dx": 2, "dy": 0, "entities": {}, "triggers": []}]}}
-        self.assertEqual(EV.NS.left_behind(rom((7, 9), (0, 0)), rom((6, 5), (7, 9), (5, 7), (0, 0)), maps, {30, 31}), 2)
-        self.assertEqual(room["gone"], [1, 5])
+        room = {"name": "R", "dx": 2, "dy": 0, "entities": {"01": 3, "02": 9}, "triggers": [], "cut": [4, 11]}
+        maps = {"30": {"rooms": [room]}, "31": {"rooms": [{"name": "R", "dx": 2, "dy": 0, "entities": {"02": 9, "03": 7}, "triggers": [], "cut": [11]}]}}
+        self.assertEqual(EV.NS.left_behind(rom((7, 9), (0, 0)), rom((6, 5), (7, 9), (5, 7), (0, 0)), maps, {30, 31}), 4)
+        self.assertEqual((room["gone"], room["cut"]), ([1, 5, 7, 11], [4, 7, 11]))
         self.assertNotIn("gone", maps["31"]["rooms"][0])
 
 
@@ -968,6 +1126,8 @@ class OwnClearsTest(unittest.TestCase):
         # a trigger that waits for the party's next step doesn't run under a party a warp put on it
         self.assertTrue(all(EV.quiet_on_arrival([[392, 1], [b, 0]]) for b in d["step_clears"]))
         self.assertFalse(EV.quiet_on_arrival([[392, 1], [0x1F1, 0]]))
+        # the trigger under a party that stands still runs as soon as an event sets what it waits for
+        self.assertEqual((d["cell_after_event"], d["view_follows_party"]), (1, 1))
 
 
 class LeftToTheGameTest(unittest.TestCase):
@@ -1152,6 +1312,16 @@ class BattleFormsTest(unittest.TestCase):
         self.assertEqual(BF.chain(g, f), [[0], [1], [2]])
         self.assertEqual(BF.chain(g, F5.Formation(1, [2, 1] + [None] * 6, {"visible": 0x80})), [[2]])
 
+    def test_the_games_own_forms(self):
+        import ff5_battle_forms as BF
+        # each boss's forms are one line that ends, so only its last one is paid for
+        for form in BF.NEXT_FORMS:
+            line = [form]
+            while line[-1] in BF.NEXT_FORMS:
+                line.append(BF.NEXT_FORMS[line[-1]])
+                self.assertLess(len(line), 9)
+            self.assertIn(line[-1], (305, 334))
+
     def test_script(self):
         import ff5_battle_forms as BF
         import port_ff5
@@ -1220,6 +1390,86 @@ class BossPartiesTest(unittest.TestCase):
         self.assertEqual(t[478]["script_name"], t[504]["script_name"])
         self.assertEqual(self.members(p, 504), [(6, 299)])
         self.assertEqual(p.mm.table("monster")[357]["monster_flag_group_id"], "5")
+
+    def places(self, swaps):
+        """{event battle: (its party, that party's background)}, the report and the port, once {battle: formation} of
+        swaps are written into the event battle table."""
+        import ff5_events as EV
+        mod = bytearray(self.van)
+        for battle, formation in swaps.items():
+            for at in (0, 2):
+                j = EV.hirom(0xD07800) + 4 * battle + at
+                mod[j:j + 2] = formation.to_bytes(2, "little")
+        p = self.port(mod)
+        p.mm.write = lambda: None
+        t = p.mm.table("monster_party")
+        pkg = {"packs": EV.FE.packs(EV.battle_groups(mod), set(t.rows), EV.RARE_ODDS, p.idm.party)}
+        p.battle_places(pkg, EV.Rom(bytes(mod)), EV.Rom(self.van))
+        return {int(k): (r["party"], t[r["party"]]["battle_background_asset_id"]) for k, r in pkg["packs"].items()}, p.report.get("battle_places"), p
+
+    def test_a_battle_is_fought_before_its_places_background(self):
+        import ff5_events as EV
+        before, moved, p = self.places({})
+        self.assertIsNone(moved)
+        # two bosses in each other's place
+        groups = EV.battle_groups(self.van)
+        now, moved, p = self.places({2: groups[4][0], 4: groups[2][0]})
+        self.assertEqual((now[2], now[4]), ((before[4][0], before[2][1]), (before[2][0], before[4][1])))
+        self.assertNotEqual(before[2][1], before[4][1])
+        # monsters also met at random (formation 1): a row of its own, the random battle's stays
+        now, moved, p = self.places({12: 1})
+        t, van = p.mm.table("monster_party"), p.gd.table("monster_party").rows
+        party = p.idm.party(1)
+        self.assertNotIn(now[12][0], van)
+        self.assertEqual(now[12][1], before[12][1])
+        self.assertEqual(t[party]["battle_background_asset_id"], van[party]["battle_background_asset_id"])
+        self.assertEqual(t[now[12][0]]["monster1"], van[party]["monster1"])
+
+    def test_a_box_is_fought_before_its_maps_background(self):
+        import ff5_events as EV
+        van = F5.Game(self.van)
+        event, boxes = min(EV.event_battles(EV.Rom(self.van))), [c for c in van.chests() if c.battle is not None]
+        # the first plain chest of a cave, and one of the game's own boxes, with that event's monsters
+        cave = next(c for c in van.chests() if c.battle is None and self.look(c.map) == self.look(boxes[0].map) and c.map != boxes[0].map)
+        own = next(c for c in boxes if self.look(c.map) != self.look(cave.map))
+        mod = bytearray(self.van)
+        groups = EV.battle_groups(self.van)
+        j = EV.hirom(0xD07800) + 4 * own.battle
+        mod[j:j + 4] = (groups[event][0].to_bytes(2, "little")) * 2
+        at = F5.Game(self.van).span("treasure_prop")[0] + 4 * cave.index
+        mod[at + 2] = 0x80 | own.battle & 0x3F
+        town = next(c for c in van.chests() if c.battle is None and self.look(c.map) == 0)
+        mod[at + 4 * (town.index - cave.index) + 2] = 0x80 | own.battle & 0x3F
+        p = self.port(mod)
+        p.mm.write = lambda: None
+        p.port_chests()
+        t, column = p.mm.table("monster_party"), "battle_background_asset_id"
+        scripts = {int(k): r["script_name"] for k, r in p.gd.table("script").rows.items()}
+        native = {}
+        for c in boxes:
+            for e in p.chest_entities[c.index]:
+                with open(os.path.join(os.path.dirname(e["file"]), scripts[e["script"]] + ".json"), encoding="utf-8") as f:
+                    native.setdefault(self.look(c.map), set()).add(p.gd.table("monster_party")[p.box_battle(json.load(f))[0]][column])
+        pkg = {"packs": EV.FE.packs(EV.battle_groups(mod), set(t.rows), EV.RARE_ODDS, p.idm.party)}
+        p.battle_places(pkg, EV.Rom(bytes(mod)), EV.Rom(self.van))
+        shown = {}
+        for place, group, path in p.boxes:
+            party = p.box_battle(json.loads(p.mm.assets[group, path][1]))[0]
+            self.assertEqual(t[party]["monster1"], t[p.idm.party(groups[event][0])]["monster1"])
+            shown.setdefault(place, set()).add(t[party][column])
+        self.assertEqual(shown[own.map], native[self.look(own.map)])
+        self.assertEqual(shown[cave.map], native[self.look(cave.map)])
+        self.assertNotEqual(shown[own.map], shown[cave.map])
+        # a town's chest is fought over in the field, though the one story fight before that look has a forest's background
+        self.assertEqual(self.look(town.map), 0)
+        self.assertEqual(shown[town.map], {"1"})
+        # and the event with those monsters keeps its own place's
+        self.assertEqual(t[pkg["packs"][str(event)]["party"]][column], p.gd.table("monster_party")[p.idm.party(groups[event][0])][column])
+
+    def look(self, m):
+        import ff5_events as EV
+        import port_ff5
+        return port_ff5.Port.map_look(EV.Rom(self.van), m)
 
     def test_forms_one_after_another(self):
         nothing = bytes.fromhex("00000000fe80ff")

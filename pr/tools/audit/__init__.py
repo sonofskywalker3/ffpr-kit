@@ -8,6 +8,7 @@ itself, with no game started. pr/docs/port-audit.md is the guide.
   lint       any port: a script, room object or line a file names that nothing holds
   columns    a fixed port: a data row that kept its template's value where the mod's ROM record says otherwise
   ff6        FF VI for the column audit: a ROM's records by PR row, a port made for its audit
+  ff5        FF V for the column audit: a ROM's monsters by PR row
   prscript   what a PR script can do under given story flags (the walk the next three use)
   events     an event-VM port's SNES events: what each can do, what a player can start
   native     an event-VM port: the remaster's own scenes, rewards and triggers that still run beside the mod's
@@ -16,6 +17,7 @@ itself, with no game started. pr/docs/port-audit.md is the guide.
   snes_ff5   FF V in the emulator: one event run from a scratch start, what it changed and the state it leaves; FF V's
              facts for the two below
   compare    an event-VM port against the SNES game: every event a player can start, run on both, the differences
+  fights     an event-VM port: its battles played in the game to their own end
   left       what an event leaves behind it on both sides: party, vehicles, timer, who is hidden, a dark picture
   lasting    such a state that only a later event takes back: the ways a player gets out with it still on
 
