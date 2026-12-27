@@ -888,10 +888,13 @@ class MapPort:
         record the mod changed and those drawn anew."""
         import ff4_song_map as SM
         songs, table, old = SM.load()[0], self.mm.table("map"), self.gd.table("map").rows
-        now, was = (g.img.read("mapProperties") for g in (self.port.mod, self.port.van))
+
+        def record(maps, m):                                    # (the last number, 17F, can be a mod's own: no table names it)
+            p = maps.props(m)
+            return {"song": p[7], "spellFlags": p[0] >> 4 & 3}
         own, said = E.alignment(twins=False), {}
         for m in self.how:
-            rec, before = now[m], was[m]
+            rec, before = record(self.rooms.maps, m), record(self.learned.van.maps, m)
             first = own.get(m) and old[own[m][0][0]]
             song = str(songs.get(rec["song"], SM.SILENCE)), str(SM.AMBIENCE.get(rec["song"], 0))
             vals = {"bgm_id": song[0], "environmental_se_id": song[1], "moving_availability": MAGIC_OUT[rec["spellFlags"]]}

@@ -51,6 +51,7 @@ namespace PrKit
                 seen = here.Revision;
                 if (!flags.TryGetValue(room.AreaId, out var mine)) return;
                 foreach (int f in mine) store.Set(DataStorage.Category.kScenarioFlag4, f, 1);
+                Status = $"{flags.Count} places; area {room.AreaId} made known ({string.Join(" ", mine)})";
             }
             catch (Exception e) { Hooks.WarnOnce("known-places", e); }
         }
