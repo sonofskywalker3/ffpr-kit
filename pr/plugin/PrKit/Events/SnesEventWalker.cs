@@ -383,7 +383,7 @@ namespace PrKit.Events
         }
 
         // the party on a tilemap cell (the map files' cells), as a warp leaves it
-        static void Place(Last.Map.FieldController fc, int x, int y)
+        internal static void Place(Last.Map.FieldController fc, int x, int y)
         {
             var o = SnesEventRunner.Origin(fc);
             var w = fc.ConvertCellPositionToWorldPosition(new Vector3(x - o.X, y - o.Y, 0));
