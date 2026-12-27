@@ -339,6 +339,8 @@ def main(profile, argv=None):
     ap.add_argument("--limit", type=int, default=40)
     ap.add_argument("--severity")
     a = ap.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")        # (the remaster names its objects in Japanese)
     if a.cmd == "seeds":
         for d in seeds(profile, a.only, a.force):
             print(d)
