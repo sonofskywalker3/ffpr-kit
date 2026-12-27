@@ -87,17 +87,22 @@ SNES_CMD = {0: 1, 1: 3, 2: 7, 3: 9, 4: 9, 5: 10, 6: 11, 7: 12, 8: 13, 9: 14, 10:
             27: 28, 28: 29, 29: 26}
 
 
-def port_starting_gear(cv, cb, row, changed):
-    """The slots of a character's starting equipment the mod changed."""
+def port_starting_gear(cv, cb, row, changed, armor):
+    """The slots of a character's starting equipment the mod changed. `armor`: the armor rows as ported."""
     # SNES order rhand, lhand, head, body, relic, relic; the PR's content_id1-6 is rhand, lhand,
     # body, head, relic, relic, and an empty slot is its own "empty" item (93 hands, 198 body,
     # 199 head, 200 relics), not 0
     for k, (iv, ib) in enumerate(zip(cv.equip, cb.equip)):
         if iv != ib:
-            # (something that isn't gear, as the Potions some mods' guests hold there: nothing. The game leaves a
-            # character without the slot, and its own lookups throw)
-            slot, gear = PR_EQUIP_SLOT[k], ib != 0xff and (M.item(ib) or ("",))[0] in ("weapon", "armor")
-            setv(row, f"content_id{slot}", M.item_content(ib) if gear else PR_EMPTY_SLOT[slot], changed)
+            # (something the slot doesn't take: nothing. The SNES wears whatever byte is there, so mods have guests with
+            # a Potion in a hand, or a randomizer's with a sword for a hat; the remaster leaves such a character
+            # without the slot, and its own lookups throw)
+            slot, (table, i) = PR_EQUIP_SLOT[k], M.item(ib) or ("", 0)
+            part = "1" if table == "weapon" else armor.rows[i]["parts_group_id"] if table == "armor" else None
+            fits = part in PR_SLOT_PARTS[slot]
+            if ib != 0xff and not fits:
+                log(f"  character {cb.id} starts with item {ib} in slot {slot}, which doesn't take it: left empty")
+            setv(row, f"content_id{slot}", M.item_content(ib) if fits else PR_EMPTY_SLOT[slot], changed)
 
 
 def pr_commands(snes, vanilla_pr, unknown):
@@ -142,7 +147,7 @@ def natural_commands(mod, tables, naturals):
 
 
 def port_characters(van, mod, tables, messages=None):
-    cs = tables["character_status"]
+    cs, armor = tables["character_status"], tables.get("armor") or P.Table("armor")
     changed = set()
     hp_v, mp_v = van.b(GROWTH_HP, 98), van.b(GROWTH_MP, 98)
     hp_b, mp_b = mod.b(GROWTH_HP, 98), mod.b(GROWTH_MP, 98)
@@ -170,7 +175,7 @@ def port_characters(van, mod, tables, messages=None):
         setv(row, "magic_evasion_rate", cb.mblock, changed)
         setv(row, "hp", cb.hp + sum(hp_b[:lv - 1]), changed)
         setv(row, "mp", cb.mp + sum(mp_b[:lv - 1]), changed)
-        port_starting_gear(cv, cb, row, changed)
+        port_starting_gear(cv, cb, row, changed, armor)
         if cb.id >= 16:
             continue   # their commands: guest_commands below
         if cv.commands != cb.commands:
@@ -190,7 +195,7 @@ def port_characters(van, mod, tables, messages=None):
         for cv, cb in zip(S.characters(van)[16:28], S.characters(mod)[16:28]):
             row = cs.rows.get(M.character(cb.id))
             if row is not None and guest_gear:
-                port_starting_gear(cv, cb, row, changed)
+                port_starting_gear(cv, cb, row, changed, armor)
             if row is None or not guest_commands or cv.commands == cb.commands:
                 continue
             unknown = Counter()
@@ -450,6 +455,7 @@ def set_drop_slots(row, items, ch):
 
 PR_EQUIP_SLOT = (1, 2, 4, 3, 5, 6)             # SNES equip index -> character_status content_idN
 PR_EMPTY_SLOT = {1: 93, 2: 93, 3: 198, 4: 199, 5: 200, 6: 200}
+PR_SLOT_PARTS = {1: ("1", "2"), 2: ("1", "2"), 3: ("3",), 4: ("4",), 5: ("5",), 6: ("5",)}  # parts_group_id: 1 weapon, 2 shield
 
 UNDEAD_FLAG = 2   # MonsterFragType.Undead (monster_flag_group's monster_flag_id)
 LIBRA_FLAG, LIBRA_HIDE_HP_FLAG = 1, 14   # MonsterFragType.ResistLibra (Scan fails), ResistLibraHideHp (no HP line)

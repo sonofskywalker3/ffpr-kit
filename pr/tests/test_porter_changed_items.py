@@ -245,6 +245,10 @@ class GuestGear(unittest.TestCase):
         data[base + size * 18 + 15] = 2          # a Moogle's weapon: the Guardian
         data[base + size * 18 + 17] = 0xFF       # and no hat
         data[base + size * 16 + 19] = 222        # a Ghost's relic: the Moogle Charm
+        data[base + size * 21 + 17] = 2          # for a hat a weapon,
+        data[base + size * 21 + 18] = 222        # for armor a relic,
+        data[base + size * 21 + 20] = 232        # and for a relic a Tonic: the slots don't take them
+        data[base + size * 21 + 16] = 90         # (a shield in the other hand they do)
         mod.data = bytes(data)
         tables = {n: P.Table(n) for n in ("character_status", "growth_curve")}
         port.port_characters(van, mod, tables)
@@ -263,6 +267,8 @@ class GuestGear(unittest.TestCase):
         self.assertEqual(rows[19]["content_id1"], str(M.item_content(2)))
         self.assertEqual(rows[19]["content_id4"], str(port.PR_EMPTY_SLOT[4]))
         self.assertEqual(rows[17]["content_id5"], str(M.item_content(222)))
+        self.assertEqual([rows[22][f"content_id{k}"] for k in (2, 3, 4, 6)],
+                         [str(c) for c in (M.item_content(90), *(port.PR_EMPTY_SLOT[k] for k in (3, 4, 6)))])
         self.assertEqual(rows[20], van[20])
         self.assertEqual(self.port(False)[1][19], van[19])
 
