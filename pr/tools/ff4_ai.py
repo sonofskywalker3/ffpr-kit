@@ -171,9 +171,11 @@ def shim():
     """The PR script every SNES-run monster gets: one turn row and one counter row, each naming only the idle act
     (the PR's own pick if the host stands aside). The host knows its monsters by id (the package's ties), so the rows
     carry no marker. Checked in game (tools/ff4_vm_check.py --battle 3): this shape runs; a loop that jumps straight
-    back to SyncAI, or an extra ExecMsg row, hung the battle."""
+    back to SyncAI hung the battle. ExecMsg, with these operands, stands after SyncAI in every script of the game that
+    has an act with a line (all 47): it shows the line filed with the act and clears IsViewMes. Without it SyncAI is
+    let through again and again in one frame, and the game hangs at the first line."""
     # the shape of the game's own scripts (sc_ai_019_Toadgre's main loop): the jump goes back to the Nop before SyncAI
-    rows = [("Nop", None, None, None), ("SyncAI", [7], None, None),
+    rows = [("Nop", None, None, None), ("SyncAI", [8], None, None), ("ExecMsg", [2, 0], [3], None),
             ("StartTable", [0], None, None), ("Act", [NOTHING], None, None),
             ("CounterAct", [NOTHING], None, None), ("EndTable", None, None, None),
             ("JumpBattleAI", [0], None, None), ("Nop", None, None, None), ("Exit", None, None, None)]

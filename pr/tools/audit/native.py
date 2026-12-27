@@ -139,6 +139,20 @@ def classify(r, owned):
     return {"reward": ("live-reward", "high"), "scene": ("live-scene", "medium"), "remark": ("live-remark", "low")}[w]
 
 
+def shut(seed):
+    """The rooms that stand for no SNES map and that no door leads into, however far one walks from those that do."""
+    names, som = seed.rooms(), seed.snes_maps_of()
+    met = {room for room in names.values() if som.get(room)}
+    todo = list(met)
+    while todo:
+        for o in seed.room_objects(todo.pop()):
+            to = names.get(o["props"].get("map_id")) if o["type"] == C.DOOR_TYPE else None
+            if to and to not in met:
+                met.add(to)
+                todo.append(to)
+    return set(names.values()) - met
+
+
 def live(seed, rooms=None, depth=0):
     """The remaster's own events that still run, from the rooms' story state -> (findings, the story flags those
     events can set). depth: how many rounds of such flags the state already holds; past 0 a finding needs another of
@@ -147,7 +161,7 @@ def live(seed, rooms=None, depth=0):
     out, sets = [], set()
     after = "" if not depth else f" (only once the remaster's own scenes have set story flags: round {depth})"
     sev_of = (lambda s: s) if not depth else DEMOTE.get
-    som = seed.snes_maps_of()
+    som, closed = seed.snes_maps_of(), shut(seed)
     for room in sorted(seed.rooms().values()):
         res, objs, owned = rooms.room(room)
         if res:
@@ -190,10 +204,11 @@ def live(seed, rooms=None, depth=0):
                 if rule == "ported-reward":         # for the rewards audit: what the port's own edits give, live
                     seed.shared.setdefault("native_gives", set()).update(reward_keys(r.effects))
                 near = f" For SNES map {m}, {_near(seed, m, row, o)}" if is_owned else ""
-                near = near or ("" if som.get(room) else " No SNES map is known to be this room.")
+                near = near or ("" if som.get(room) else " No SNES map is known to be this room"
+                                + (", and no door leads into it." if room in closed else "."))
                 reads = "" if ours else " It goes by story flag(s) " + ", ".join(
                     f"{seg + 1}:{i}" for seg, i in sorted(r.reads)[:6]) + "."
-                out.append(finding(AUDIT, rule, f"{room}:{o['layer']}:e{eid}", sev_of(sev),
+                out.append(finding(AUDIT, rule, f"{room}:{o['layer']}:e{eid}", "info" if room in closed else sev_of(sev),
                                    f"{room}{seed.area(room)}: the remaster's own {name} still runs from "
                                    f"{o['name'] or 'object'} at ({o['x']},{o['y']}): {r.summary()}.{near}{reads}{after}",
                                    depth=depth, room=room, snes_map=m, entity=eid, layer=o["layer"], script=name,

@@ -47,6 +47,7 @@ namespace PrKit.Ff4
         static readonly Dictionary<int, int> fixedItems = new Dictionary<int, int>(), criticalRates = new Dictionary<int, int>();
         static readonly List<Pierce> pierces = new List<Pierce>();
         static readonly Dictionary<int, (HashSet<int> Elements, int[] Conditions)> blows = new Dictionary<int, (HashSet<int>, int[])>();
+        static readonly Dictionary<(int Monster, int Element), int> weakFirst = new Dictionary<(int, int), int>();
         static readonly Dictionary<int, Sweep> sweeps = new Dictionary<int, Sweep>();
         static readonly Dictionary<int, Sure> sure = new Dictionary<int, Sure>();
 
@@ -72,7 +73,12 @@ namespace PrKit.Ff4
                             HitRate = SnesBattle.Number(p.Value, "hit_rate"), Critical = SnesBattle.Flag(p.Value, "critical"),
                             NoRows = SnesBattle.Flag(p.Value, "no_rows"), NoEvasion = SnesBattle.Flag(p.Value, "no_evasion"),
                         };
-            foreach (var (monster, r) in SnesBattle.Rows("blows")) blows[monster] = (SnesBattle.Numbers(r, "elements"), SnesBattle.NumberList(r, "conditions"));
+            foreach (var (monster, r) in SnesBattle.Rows("blows"))
+            {
+                blows[monster] = (SnesBattle.Numbers(r, "elements"), SnesBattle.NumberList(r, "conditions"));
+                foreach (int e in SnesBattle.NumberList(r, "very_weak")) weakFirst[(monster, e)] = VeryWeak.First();
+                foreach (int e in SnesBattle.NumberList(r, "weak")) weakFirst[(monster, e)] = Weak.First();
+            }
             foreach (var (ability, r) in SnesBattle.Rows("sweeps"))
                 sweeps[ability] = new Sweep
                 {
@@ -356,7 +362,10 @@ namespace PrKit.Ff4
             if (attack.Count == 0) return SnesFightRules.Plain;
             var levels = new HashSet<int>();
             var against = t.ConfirmedResistanceAttributeList();
-            if (against != null) foreach (int e in attack) if (against.ContainsKey(e)) levels.Add(against[e]);
+            int monster = weakFirst.Count > 0 && hero != null ? SnesBattle.UnitOf(t)?.GetMonster()?.Id ?? 0 : 0;
+            foreach (int e in attack)
+                if (weakFirst.TryGetValue((monster, e), out int level)) levels.Add(level);
+                else if (against != null && against.ContainsKey(e)) levels.Add(against[e]);
             return levels.Overlaps(VeryWeak) ? SnesFightRules.FourTimes : levels.Overlaps(Weak) ? SnesFightRules.Twice
                  : levels.Overlaps(Immune) ? SnesFightRules.None : levels.Overlaps(Strong) ? SnesFightRules.Half : SnesFightRules.Plain;
         }
