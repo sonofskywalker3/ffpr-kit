@@ -11,7 +11,7 @@ recorded there, not listed by hand:
   - the source: every function that ran and what those can see of their files (keep_code.py), of every module loaded
   - every other file opened or asked for (os.path.exists), there or not, every folder listed, every library loaded; but
     not the game's own data: `key` says which game files (vcache.stamp(), a ROM's digest)
-  - the environment variables read that are the tools' own (OURS)
+  - the environment variables the tools' own code reads (not what Python and its packages read for themselves)
 A kept value is used only while each of them is as it was. What the function writes is no input. One that starts another
 program isn't kept (what that reads isn't seen); one that depends on anything else (the clock) must not come here.
 
@@ -36,8 +36,7 @@ import time
 KEPT = 16           # values kept per name and key (each mod's, and older tools'): the least recently used go
 WAIT = 900          # seconds another process may take over a value before it's worked out here too
 FORMAT = 2, sys.version_info[:3]
-OURS = ("PRKIT_", "FF6", "FF5", "FF4", "BC_", "WC_", "TED_", "CD_", "SNES_")        # environment variables that are inputs
-NOT_OURS = ("PRKIT_KEEP", "PRKIT_AUDIT_JOBS")                                        # ...but these
+NO_INPUT = ("PRKIT_KEEP", "PRKIT_AUDIT_JOBS")    # environment variables that change no value
 HERE = os.path.dirname(os.path.abspath(__file__))
 _record = None      # this process's _Record: only one that works out a value to keep has one
 
@@ -74,9 +73,15 @@ class _Record:
             setattr(os.path, name, self.asking(getattr(os.path, name)))
         read = os._Environ.__getitem__
 
+        pythons = _pythons()
+
         def getitem(environ, key):
-            if isinstance(key, str) and key.upper().startswith(OURS):
-                self.env.add(key.upper())
+            if isinstance(key, str) and not self.quiet:
+                f = sys._getframe(1)
+                while f and f.f_code.co_filename in ("<frozen os>", "<frozen _collections_abc>", os.__file__):   # (.get, os.getenv)
+                    f = f.f_back
+                if f and f.f_code.co_filename[:1] != "<" and not _norm(f.f_code.co_filename).startswith(pythons):
+                    self.env.add(key.upper())
             return read(environ, key)
         os._Environ.__getitem__ = getitem
 
@@ -124,14 +129,19 @@ def _norm(path):
 
 
 @functools.lru_cache(None)
-def _outside():
-    """Folders whose files are no input: Python's own, and the game's data (the key names it)."""
+def _pythons():
+    """Python's own folders and its packages'."""
     import site
     import sysconfig
-    import prdata as P
     out = {sysconfig.get_paths()[k] for k in ("stdlib", "platstdlib", "purelib", "platlib")} | {sys.base_prefix, sys.prefix}
-    out |= {P.VANILLA, os.environ["PRKIT_KEEP"], site.getusersitepackages()}
-    return tuple(_norm(p) + os.sep for p in out if p)
+    return tuple(_norm(p) + os.sep for p in out | {site.getusersitepackages()} if p)
+
+
+@functools.lru_cache(None)
+def _outside():
+    """Folders whose files are no input: Python's own, and the game's data (the key names it)."""
+    import prdata as P
+    return _pythons() + tuple(_norm(p) + os.sep for p in (P.VANILLA, os.environ["PRKIT_KEEP"]) if p)
 
 
 @functools.lru_cache(None)
@@ -274,7 +284,7 @@ def _inputs(rec):
     asked = {_name(p): os.path.exists(p) for p in list(rec.asked) if keepable(p) and _name(p) not in files and
              _name(p) not in code}
     return Inputs({at: (ran, keep_code.digest(parts, ran, seen)) for at, (parts, ran) in code.items()}, seen, files, asked,
-                  {n: _env(n) for n in rec.env if n not in NOT_OURS})
+                  {n: _env(n) for n in rec.env if n not in NO_INPUT})
 
 
 def _parents(path):

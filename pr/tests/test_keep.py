@@ -34,7 +34,7 @@ def work():
     with open(out) as f:
         f.read()
     return [helper.double(rows["n"]), helper.other.LIMIT, os.path.exists(os.path.join(keep.HERE, "never.json")),
-            os.environ.get("PRKIT_SETTING")]
+            os.environ.get("PRKIT_SETTING") or os.getenv("A_MODS_SETTING")]
 def remembered():
     return helper.once()
 def shells():
@@ -137,6 +137,8 @@ class Keep(unittest.TestCase):
                 self.assertEqual(self.run_tool(self.one), (["work"], want))
                 self.assertEqual(self.run_tool(self.one), ([], want))
         self.assertEqual(self.run_tool(self.one, PRKIT_SETTING="x"), (["work"], [11, 10, True, "x"]))
+        self.assertEqual(self.run_tool(self.one, A_MODS_SETTING="y"), (["work"], [11, 10, True, "y"]))
+        self.assertEqual(self.run_tool(self.one, NOBODY_READS="z"), ([], [11, 10, True, None]))
         self.assertEqual(self.run_tool(self.one), ([], [11, 10, True, None]))
 
     def test_what_it_never_reached_changes_nothing(self):
