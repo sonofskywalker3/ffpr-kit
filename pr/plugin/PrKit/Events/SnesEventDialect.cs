@@ -132,6 +132,7 @@ namespace PrKit.Events
 
         // The party's figure an event hid stays hidden on the maps it warps to, until it shows it ("party_stays_hidden").
         public bool PartyStaysHidden;
+        public bool EventKeepsSong;         // a room an event's warp loads doesn't start its own song: the one that plays goes on
 
         // A map that loads plays its own song (the package's Room.Song) unless this bit is set: the one that plays goes on.
         public int KeepSongBit = -1;
@@ -163,6 +164,7 @@ namespace PrKit.Events
             if (e.TryGetProperty("frame_rate", out var fr) && fr.ValueKind == JsonValueKind.Number) d.FrameRate = fr.GetDouble();
             if (e.TryGetProperty("map_set_keeps", out var mk)) d.MapSetKeeps = mk.EnumerateArray().Select(v => v.GetInt32()).ToArray();
             d.NpcSwitchesAtLoad = e.TryGetProperty("npc_switches_at_load", out var sw) && sw.ValueKind == JsonValueKind.True;
+            d.EventKeepsSong = e.TryGetProperty("event_keeps_song", out var ks) && ks.ValueKind == JsonValueKind.True;
             d.PartyStaysHidden = e.TryGetProperty("party_stays_hidden", out var ph) && ph.ValueKind == JsonValueKind.True;
             d.TriggerRearms = e.TryGetProperty("trigger_rearms", out var ta) && ta.ValueKind == JsonValueKind.True;
             if (e.TryGetProperty("step_clears", out var sc)) d.StepClears = sc.EnumerateArray().Select(v => v.GetInt32()).ToArray();

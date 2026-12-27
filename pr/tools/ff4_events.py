@@ -213,6 +213,8 @@ def dialect(ext=None):
         # a trigger fires once the party has stood on a cell without one since the last ($D6): an event a step started
         # doesn't start the trigger its warp lands on, a talk's does
         "trigger_rearms": True, "npc_switches_at_load": True, "party_stays_hidden": True,
+        # a map an event loads doesn't start its song
+        "event_keeps_song": True,
         "actions": {"dirs": DIRS},
         "byte_actions": {"first": 0x00, "last": 0xCF, "obj_shift": 4, "action_mask": 0x0F,
                          "tables": {"default": NPC_ACTIONS, "12": PARTY_ACTIONS}},
@@ -672,14 +674,33 @@ def _same_triggers(mod, van):
 NEW_GAME_EVENT = 0x10          # the event a new game runs (field.asm, after InitNPCSwitch and InitEventSwitch)
 
 
+TEXT_FRAMES = 8                 # frames a count of a text's \\wait is worth
+
+
+def line_play(text):
+    """What a line's text codes do beside showing words: {"song": the song it starts, "jingle": the line waits for it (a
+    \\wait behind the song), "frames": how long the line stays before it closes by itself (\\x06 ends it, no button)}."""
+    out = {}
+    songs = [m for m in re.finditer(r"\\song\[([0-9A-F]{2})\]", text)]
+    waits = [(m.start(), int(m.group(1), 16)) for m in re.finditer(r"\\wait\[([0-9A-F]{2})\]", text)]
+    if songs:
+        out["song"] = int(songs[-1].group(1), 16)
+        if any(at > songs[-1].start() for at, _n in waits):
+            out["jingle"] = True
+    if waits and "\\x06" in text:
+        out["frames"] = sum(n for _at, n in waits) * TEXT_FRAMES
+    return out
+
+
 def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key=None, texts=None, parties=None,
-            items=None):
+            items=None, songs=None, sounds=None, ambience=None):
     """The VM package (a dict) for FF IV ROM bytes `data`.
     vanilla: the vanilla ROM's bytes (owned maps = those the mod changed; own="all" owns every map and the new game, a list
     owns those);
     dialog_key: fn(dialogue key tuple) -> the PR message key holding the line (a port's), else None (the text rides along);
     texts: fn(SNES text) -> PR text; parties: the PR monster_party ids that exist (formation f -> party f + 1);
-    items: {SNES item id: PR content id}."""
+    items: {SNES item id: PR content id}; songs / sounds: {SNES song / sound: PR bgm / SE} (tools/ff4_song_map.py),
+    ambience: {SNES song: the PR SE its place's ambient channel plays}."""
     rom = Rom(data, vanilla)
     dl, tally = rom.dl, Counter()
     # dialogue
@@ -688,7 +709,7 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     dialog = {}
     for key, text in rom.dialogue().items():
         n = dialog_id(key)
-        row = {"text": texts(text) if texts else text}
+        row = {"text": texts(text) if texts else text, **line_play(text)}
         k = dialog_key(key) if dialog_key else None
         if k:
             row["key"] = k
@@ -696,6 +717,9 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     entries = FE.entries(rom.triggers_scripts(), rom.npc_scripts())
     # maps and rooms
     maps = FE.maps(rom, al=FE.rooms_in_use(rom), cut=NS.cut_objects(rom), empty=FE.reached(rom))
+    for m, props in enumerate(rom.map_props()):         # the song a map starts when the party walks into it
+        if str(m) in maps and not is_world(m):         # (a world's is the PR's own, by the vehicle)
+            maps[str(m)]["song"] = props[7]
     owned = FE.owned(own, maps, rom, vanilla)
     vrom = Rom(vanilla) if vanilla is not None else None
     whole = own == "all"
@@ -746,8 +770,10 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     extra["world_arrivals"] = FE.world_arrivals(maps, extra.get("added_points", {}))
     if added:
         extra["added"] = added.document()
+    if ambience:
+        extra["ambience"] = {str(k): v for k, v in ambience.items()}
     return FE.document(name, rom.code, rom.events, entries, dialog, items, FE.packs({f: f for f in range(512)}, parties), maps,
-                       owned, ops, warps, FE.exits(rom, maps, Rom.triggers_scripts), **extra,
+                       owned, ops, warps, FE.exits(rom, maps, Rom.triggers_scripts), songs, sounds, **extra,
                        notes={**tally, "added_npcs": len(added), "moved_tables": rom.moved, "commands": rom.notes})
 
 

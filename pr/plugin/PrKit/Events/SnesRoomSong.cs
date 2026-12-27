@@ -11,6 +11,7 @@ namespace PrKit.Events
     // The PR picks a room's music otherwise: the room's row, and for some rooms a load script that goes by the PR's own
     // story flags, which a mod's story doesn't set. So once the room and that script are done the room's song is put
     // right. Rooms the VM doesn't own keep the PR's music, unless an event brought the party there: the scene is the mod's.
+    // In a game whose events load maps without their songs (the dialect's EventKeepsSong) the song that plays goes on there.
     // A song that is a place's sound (the package's Ambience: birds at night) is the PR's sound on its ambient channel,
     // with no music under it.
     //
@@ -31,8 +32,8 @@ namespace PrKit.Events
             return before;
         }
 
-        static bool GoesOn => SnesEventRunner.Dialect is { KeepSongBit: >= 0 } d && SnesEventRunner.State != null
-            && SnesEventRunner.State.Bit(d.KeepSongBit);
+        static bool GoesOn => SnesEventRunner.Dialect is { } d && (d.EventKeepsSong && SnesEventRunner.Busy
+            || d.KeepSongBit >= 0 && SnesEventRunner.State != null && SnesEventRunner.State.Bit(d.KeepSongBit));
 
         static int Plays(AudioManager audio) => audio.IsPlaying(BgmChannel.Primary) ? audio.GetPlayingBgmId(BgmChannel.Primary) : 0;
 
