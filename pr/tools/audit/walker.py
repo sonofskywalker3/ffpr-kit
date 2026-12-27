@@ -308,6 +308,8 @@ START = ["titlesettle",
          "until done: 150 check snesev status every 2 repeat press action",
          r"until scene field; map \d+;(?!.*title window) 90 every 2 repeat press action",
          "sleep 3", "skipmsg on", "keepalive on", "kitshops off", "snesev walk base"]
+# a party for start states: a member alone at level 1 falls to a boss's first blow, before the walker ends the fight
+STRONG = "fixture level party 60"
 FAIL = r"walk error|error: snesev|error: walk"
 
 
@@ -322,8 +324,9 @@ def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=9
         ends = [n for n in range(k + 1, len(todo) + 1) if n == len(todo) or not todo[n].get("keep")]
         n = max((n for n in ends if n <= k + per_launch), default=ends[0])
         part, k = todo[k:n], n
+        strong = [STRONG] if any(c["kind"] == "start" for c in part) else []
         reqs = [{"id": "walk-start", "from": "the port's New Game, past its opening: the base every case starts from",
-                 "steps": START, "pass": ["walk base: map"], "fail": r"Exception|\[Error", "keep_going": False}]
+                 "steps": START[:-1] + strong + START[-1:], "pass": ["walk base: map"], "fail": r"Exception|\[Error", "keep_going": False}]
         for c in part:
             cmd = f"snesev walk start {c['id']} {c['map']} {c['point']} {c['snes_map']} {c['target']} secs={seconds}"
             if bits.get(c["id"]):

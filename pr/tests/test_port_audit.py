@@ -1306,6 +1306,9 @@ class StartCases(Tmp):
         self.assertIn(" party=1,2 leader=2", steps[0][0])
         self.assertIn(" keep", steps[1][1])
         self.assertNotIn("party=", steps[1][1])                                # nothing is put back between
+        self.assertEqual(runs[0]["requests"][0]["steps"][-2:], [walker.STRONG, "snesev walk base"])
+        plain = walker.batch("n", "port", "dll", [self.case(0, kind="look")], {})["runs"]
+        self.assertEqual(plain[0]["requests"][0]["steps"], walker.START)
 
     def test_an_event_that_goes_on_into_another_is_judged_by_both(self):
         first = {"trace": ["battle", "bit +1B7", "map 403 45 34"], "map": 413, "event": 1387, "start_bits": "00", "party": [5], "down": []}
