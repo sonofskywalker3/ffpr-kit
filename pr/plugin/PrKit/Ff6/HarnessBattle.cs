@@ -85,7 +85,10 @@ namespace PrKit.Ff6
             for (int i = 0; i < enemies.Count; i++)
             {
                 int monster = enemies[i]?.TryCast<BattleEnemyData>()?.GetMonster()?.Id ?? 0;
-                if (monster > 0 && seen.Add(monster)) said.Add($"monster {monster} {SnesSuplex.Hits(players[0], enemies[i], command, ability, n)}/{n}");
+                if (monster <= 0 || !seen.Add(monster)) continue;
+                var why = new SortedDictionary<string, int>();
+                int hits = SnesSuplex.Tries(players[0], enemies[i], command, ability, n, why);
+                said.Add($"monster {monster} {hits}/{n} ({string.Join(", ", why.Select(x => $"{x.Key} {x.Value}"))})");
             }
             return $"skillhits {id}: {(said.Count > 0 ? string.Join(", ", said) : "no monster")}";
         }

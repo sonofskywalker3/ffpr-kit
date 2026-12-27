@@ -172,6 +172,10 @@ namespace PrKit.Ff6
 
         // n acts through every function of the ability (nothing applied): how many hit the target
         internal static int Hits(BattleUnitData attacker, BattleUnitData target, Command cmd, Ability ab, int n)
+            => Tries(attacker, target, cmd, ab, n, null);
+
+        // as Hits; said gets how each try came out, by hit type and value, and the game's two reasons for a sure miss
+        internal static int Tries(BattleUnitData attacker, BattleUnitData target, Command cmd, Ability ab, int n, SortedDictionary<string, int> said)
         {
             var fns = ParameterActFunctionManagment.GetFunction(ab);
             if (fns == null) return 0;
@@ -187,6 +191,7 @@ namespace PrKit.Ff6
                 var results = new Il2CppSystem.Collections.Generic.Dictionary<BattleUnitData, ICalcResult>();
                 var attacks = new Il2CppSystem.Collections.Generic.Dictionary<BattleUnitData, ICalcResult>();
                 HitType last = HitType.Non;
+                int value = 0;
                 foreach (var f in fns)
                 {
                     if (f == null) continue;
@@ -194,9 +199,17 @@ namespace PrKit.Ff6
                     f.FixedTarget();
                     f.HitCalc();
                     var dic = f.ICalcResultDic ?? results;
-                    if (dic != null && dic.ContainsKey(target)) last = dic[target].GetHitType();
+                    if (dic != null && dic.ContainsKey(target)) { last = dic[target].GetHitType(); value = dic[target].GetValue(); }
+                    if (said != null && i == 0)
+                    {
+                        var basic = f.TryCast<BattleBasicFunction>();
+                        said[$"{f.TryCast<Il2CppSystem.Object>()?.GetIl2CppType()?.Name}"] = 1;
+                        if (basic != null && basic.IsMissTarget(target)) said["miss target"] = 1;
+                        if (basic != null && basic.IsInvalidBoss(target)) said["invalid boss"] = 1;
+                    }
                 }
                 if (last == HitType.Hit || last == HitType.Critical) hits++;
+                if (said != null) { var k = value != 0 ? $"{last} with damage" : $"{last}"; said[k] = said.TryGetValue(k, out int c) ? c + 1 : 1; }
             }
             return hits;
         }
