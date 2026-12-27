@@ -14,6 +14,11 @@ namespace PrKit.Ff6
     // Suplex (ability 134) is function 2, a plain physical hit, and the PR's monster flags have no such bit, so it
     // never misses for that reason. BattleFunction2.HitCalc's postfix turns a hit of the mod's Suplex on a monster
     // of the mod's list (SnesSuplexRules) into a miss. Off unless a mod calls Apply, and while its Enabled is false.
+    // The other way round, the PR's Suplex has misses the SNES's hasn't (2026-12-27, a seed whose Suplex should hit
+    // everyone: all six on a Hornet missed, and Trillium's too with no mod's rules on): BattleBasicFunction.IsFixedMiss
+    // says so before any damage is worked out. The SNES's Suplex can't be dodged (spell byte 4 bit 5) and that flag is all
+    // that stops it, so for a monster off the list the sure miss is lifted, unless a status keeps physical blows
+    // off the target (Vanish: the game's own IsMissTarget).
     // The list includes the PR's Coliseum copies of those monsters (ids 500+). A mod can use vanilla's list with copies, turn it
     // off for a seed whose code clears the bit on every monster, or supply its own.
     public sealed class SnesSuplexMod
@@ -21,6 +26,8 @@ namespace PrKit.Ff6
         public string Name = "";
         public ICollection<int> NoSuplex = SnesSuplexRules.VanillaWithCopies;   // PR monster ids (regulars + Coliseum copies)
         public int Ability = SnesSuplexRules.SuplexAbility;
+        public Func<int, bool> Copies;               // other abilities that are this Suplex too (a seed's command with its own targeting)
+        public Func<bool> Everyone = () => false;    // the seed cleared the flag on every monster: Suplex misses nobody
         public Func<bool> Enabled = () => true;
         // the mod's Suplex runs a function without its own HitCalc (BattleBasicFunction's, e.g. a mod's Suplex is function
         // 3, function group 469; QA 2026-11-21: 0 of 30 hits turned): hook that HitCalc too. Off for mods
@@ -33,15 +40,20 @@ namespace PrKit.Ff6
         public const int BlitzCommand = 15;   // the PR's Blitz command (its ability group 4 holds Suplex)
         static SnesSuplexMod mod;
         static HashSet<int> ids = new HashSet<int>();
-        public static int Misses;             // tests
+        public static int Misses, Lifted;     // tests
+        static readonly HashSet<int> nobody = new HashSet<int>();
 
         static bool On => mod != null && mod.Enabled();
+        static ICollection<int> Listed => mod.Everyone() ? nobody : ids;
+        // the act's ability as the rules know it: a copy of the mod's Suplex counts as Suplex
+        static int Known(int ability) => ability != mod.Ability && mod.Copies != null && mod.Copies(ability) ? mod.Ability : ability;
 
         public static void Apply(Harmony h, SnesSuplexMod m)
         {
             mod = m;
             ids = new HashSet<int>(m.NoSuplex ?? Array.Empty<int>());
             Hooks.Patch(h, typeof(BattleFunction2), "HitCalc", typeof(SnesSuplex), postfix: nameof(HitCalc_Postfix));
+            Hooks.Patch(h, typeof(BattleBasicFunction), "IsFixedMiss", typeof(SnesSuplex), postfix: nameof(IsFixedMiss_Postfix));
             if (m.BasicFunctions)
                 Hooks.Patch(h, typeof(BattleBasicFunction), "HitCalc", typeof(SnesSuplex), postfix: nameof(BasicHitCalc_Postfix));
             Kit.Info($"[suplex] {m.Name}: Suplex (ability {m.Ability}) misses the {ids.Count} monsters that can't be suplexed (the SNES's monster flag)" +
@@ -52,6 +64,23 @@ namespace PrKit.Ff6
 
         public static void BasicHitCalc_Postfix(BattleBasicFunction __instance) => Turn(__instance);
 
+        // the game's sure miss of the mod's Suplex on a monster off the list: none on the SNES
+        public static void IsFixedMiss_Postfix(BattleBasicFunction __instance, BattleUnitData target, ref bool __result)
+        {
+            if (!__result || !On || __instance == null || target == null) return;
+            try
+            {
+                var abilities = __instance.battleActData?.abilityList;
+                if (abilities == null || abilities.Count == 0 || abilities[0] == null) return;
+                int monster = target.TryCast<BattleEnemyData>()?.GetMonster()?.Id ?? 0;
+                if (!SnesSuplexRules.Hits(Known(abilities[0].Id), monster, Listed, mod.Ability) || __instance.IsMissTarget(target)) return;
+                __result = false;
+                Lifted++;
+                Hooks.NoteOnce("snes-suplex-hit-" + monster, () => $"[suplex] {mod.Name}: the game's sure miss of Suplex on monster {monster} lifted (the SNES's hits it)");
+            }
+            catch (Exception e) { Hooks.WarnOnce("SnesSuplex", e); }
+        }
+
         // a hit of the mod's Suplex on a listed monster becomes a miss (a miss already stays: running twice is harmless)
         static void Turn(BattleBaseFunction f)
         {
@@ -59,7 +88,7 @@ namespace PrKit.Ff6
             try
             {
                 var abilities = f.battleActData?.abilityList;
-                if (abilities == null || abilities.Count == 0 || abilities[0] == null || abilities[0].Id != mod.Ability) return;
+                if (abilities == null || abilities.Count == 0 || abilities[0] == null || Known(abilities[0].Id) != mod.Ability) return;
                 var dic = f.ICalcResultDic;
                 if (dic == null) return;
                 var keys = new List<BattleUnitData>();
@@ -67,7 +96,7 @@ namespace PrKit.Ff6
                 foreach (var unit in keys)
                 {
                     int monster = unit?.TryCast<BattleEnemyData>()?.GetMonster()?.Id ?? 0;
-                    if (!SnesSuplexRules.Misses(abilities[0].Id, monster, ids, mod.Ability)) continue;
+                    if (!SnesSuplexRules.Misses(mod.Ability, monster, Listed, mod.Ability)) continue;
                     var r = dic[unit];
                     var hit = r.GetHitType();
                     if (hit != HitType.Hit && hit != HitType.Critical) continue;
@@ -84,7 +113,7 @@ namespace PrKit.Ff6
         // On the list every hit turns into a miss; off it, Suplex hits. Null until a battle.
         public static string SelfTest()
         {
-            if (!On) return "[suplex] SNES Suplex self-test: off";
+            if (!On || mod.Everyone()) return "[suplex] SNES Suplex self-test: off";
             var battle = BattlePlugManager.Instance();
             if (battle == null || !battle.IsBattle()) return null;
             var players = battle.GetPlayerUnits();
@@ -142,7 +171,7 @@ namespace PrKit.Ff6
         }
 
         // n acts through every function of the ability (nothing applied): how many hit the target
-        static int Hits(BattleUnitData attacker, BattleUnitData target, Command cmd, Ability ab, int n)
+        internal static int Hits(BattleUnitData attacker, BattleUnitData target, Command cmd, Ability ab, int n)
         {
             var fns = ParameterActFunctionManagment.GetFunction(ab);
             if (fns == null) return 0;

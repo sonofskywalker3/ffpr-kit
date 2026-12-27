@@ -469,6 +469,11 @@ static class Program
         Eq(false, PrKit.Ff6.SnesSuplexRules.Misses(suplex, 0, set), "not a monster (a character)");
         Eq(false, PrKit.Ff6.SnesSuplexRules.Misses(suplex, whisper, new HashSet<int>()), "a mod with an empty list");
         Eq(true, PrKit.Ff6.SnesSuplexRules.Misses(200, whisper, set, 200), "a mod's own Suplex ability id");
+        Eq(true, PrKit.Ff6.SnesSuplexRules.Hits(suplex, ghostTrain, set), "the Phantom Train is hit for sure");
+        Eq(false, PrKit.Ff6.SnesSuplexRules.Hits(suplex, whisper, set), "Whisper isn't");
+        Eq(true, PrKit.Ff6.SnesSuplexRules.Hits(suplex, whisper, new HashSet<int>()), "unless a mod's list is empty");
+        Eq(false, PrKit.Ff6.SnesSuplexRules.Hits(1, ghostTrain, set), "Attack may miss");
+        Eq(false, PrKit.Ff6.SnesSuplexRules.Hits(suplex, 0, set), "a character's no monster");
         var copies = PrKit.Ff6.SnesSuplexRules.VanillaNoSuplexCopies;
         Eq(18, copies.Length, "Coliseum copies of can't-suplex monsters");
         if (copies.Any(id => id < 500 || set.Contains(id))) throw new Exception("a copy below 500 or already a regular");
