@@ -214,14 +214,17 @@ namespace PrKit.Events
         internal static LayerSetting.Layers Floor(Last.Entity.Field.FieldEntity of) =>
             Last.Map.SaveMapManager.ParseEntityLayer(of.transform.position);
 
-        // the party taken to a floor: the height and the layer the game's own stairs give it (FieldController.OnLayerChanged
-        // leaves the player as it is). -> false: it is on it
+        // the party taken to a floor: the height and the layer the game's own stairs give it, its figure's parts with it
+        // (FieldController.OnLayerChanged leaves the player as it is, and the player's OnChangeLayer its layer). -> false: it
+        // is on it
         internal static bool ToFloor(Last.Map.FieldController fc, LayerSetting.Layers floor)
         {
             if (Floor(fc.player) == floor) return false;
             var at = fc.player.transform.position;
             fc.player.transform.position = new UnityEngine.Vector3(at.x, at.y, MapUtility.GetOnLayerZOrderByLayer(floor));
-            fc.player.OnChangeLayer((int)floor);
+            int was = fc.player.gameObject.layer;
+            foreach (var part in fc.player.GetComponentsInChildren<UnityEngine.Transform>(true))
+                if (part.gameObject.layer == was) part.gameObject.layer = (int)floor;
             return true;
         }
 

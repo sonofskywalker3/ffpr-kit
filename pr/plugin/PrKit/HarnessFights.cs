@@ -25,6 +25,7 @@ namespace PrKit
     //                        a `snesev walk` still under way is stopped, so the next one can start
     //   fights second on|off|draw   a battle command whose group has a second, rarer formation takes it, never takes it,
     //                        or draws as the game does (a port on the SNES event VM: SnesEventPackage.Pack)
+    //   fights random off    no step starts a random battle, till `on` (a step after a case would be in its records)
     //   fights step          the party walks one cell, any way it can: "stepped down from 8,24"; "... (put there: no step from
     //                        8,40)" where only one of the cells near its own let it; "no step from ..." where none did
     // When a battle is over its line goes in the log: [fight] {"n":3,"party":454,"end":"Win",...}; one that lasts puts
@@ -105,13 +106,18 @@ namespace PrKit
                     flee = a.Length < 2 || a[1] != "off";
                     return "fights: " + (flee ? "the party runs" : "the party fights");
                 case "step": return StepAway(tick);
+                case "random":
+                    if (a.Length < 2 || a[1] is not ("on" or "off")) return "error: fights random on|off";
+                    if (!RandomEncounterFrequency.Available) return "error: fights random: no step of this build's asks for a random battle";
+                    RandomEncounterFrequency.Silence(a[1] == "off");
+                    return "fights: random battles " + a[1];
 #if PRKIT_PORTS
                 case "second":
                     if (a.Length < 2 || a[1] is not ("on" or "off" or "draw")) return "error: fights second on|off|draw";
                     Events.SnesEventPackage.Pack.Second = a[1] == "draw" ? (bool?)null : a[1] == "on";
                     return "fights: second formations " + a[1];
 #endif
-                default: return "error: fights [on [auto] | off | clear | case NAME | flee on|off | second on|off|draw | step]";
+                default: return "error: fights [on [auto] | off | clear | case NAME | flee on|off | second on|off|draw | random on|off | step]";
             }
         }
 
