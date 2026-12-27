@@ -11,6 +11,8 @@ namespace PrKit
             try { Ff4.SnesBattle.Start(Harmony); }
             catch (System.Exception e) { Kit.Error($"[ff4battle] host: {e}"); }
         }
+
+        partial void UpdateGameHosts() => Safe("ff4 battle", Ff4.SnesBattle.Update);
     }
 }
 #endif

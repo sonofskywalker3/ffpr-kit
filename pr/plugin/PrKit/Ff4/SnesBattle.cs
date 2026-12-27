@@ -15,7 +15,10 @@ namespace PrKit.Ff4
     //   hit_limit         the most one hit does (SnesFight)
     //   fight             the SNES's own arithmetic for a weapon's hit (SnesFight)
     //   sweeps            {ability: {...}}: the attacks on every monster at once
-    //   steal             the chance and the thief's penalty
+    //   swings            how many swings a hand shows (SnesSwings)
+    //   acts              what an act brings with it: a weapon's cast, a price, a status, a change of numbers (SnesActs)
+    //   steal             the chance, the thief's penalty, which item, and the hits that steal (SnesThief)
+    //   rewards           drops, gil and EXP by what is worn (SnesRewards)
     // Harness: `ff4battle` (what is on), `ff4calc` (every calculated hit with its inputs).
     public static class SnesBattle
     {
@@ -38,8 +41,19 @@ namespace PrKit.Ff4
                 Harness.Register("ff4battle", _ => $"ff4 battle: {rule.State}; {string.Join("; ", parts)}", "ff4battle: the port's SNES battle rules and what each hooked");
                 Part("hit limit", () => SnesHitLimit.Apply(Number("hit_limit")));
                 Part("fight", () => SnesFight.Apply(h, data));
+                Part("swings", () => SnesSwings.Apply(h));
+                Part("acts", () => SnesActs.Apply(h));
+                Part("steal", () => SnesThief.Apply(h));
+                Part("rewards", () => SnesRewards.Apply(h));
                 return null;
             });
+        }
+
+        internal static void Update()
+        {
+            if (!On) return;
+            BattleLifecycle.Update();
+            SnesThief.Update();
         }
 
         static void Part(string name, Func<string> start)
@@ -65,14 +79,31 @@ namespace PrKit.Ff4
             e.ValueKind == JsonValueKind.Object && e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Array
                 ? v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).ToHashSet() : new HashSet<int>();
 
+        // the same in the order they stand
+        internal static int[] NumberList(string name) => List(data, name).Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).ToArray();
+
         // {"<id>": {...}}: a table of rows by a PR id
-        internal static Dictionary<int, JsonElement> Rows(string name)
+        internal static Dictionary<int, JsonElement> Rows(string name) => Rows(data, name);
+
+        internal static Dictionary<int, JsonElement> Rows(JsonElement of, string name)
         {
             var rows = new Dictionary<int, JsonElement>();
-            if (Part(name) is JsonElement e && e.ValueKind == JsonValueKind.Object)
+            if (of.ValueKind == JsonValueKind.Object && of.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.Object)
                 foreach (var p in e.EnumerateObject()) if (int.TryParse(p.Name, out int id)) rows[id] = p.Value;
             return rows;
         }
+
+        internal static IEnumerable<JsonElement> List(JsonElement of, string name) =>
+            of.ValueKind == JsonValueKind.Object && of.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.Array ? e.EnumerateArray() : Enumerable.Empty<JsonElement>();
+
+        internal static string Text(JsonElement of, string name) =>
+            of.ValueKind == JsonValueKind.Object && of.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.String ? e.GetString() : null;
+
+        internal static string[] Texts(JsonElement of, string name) =>
+            List(of, name).Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()).ToArray();
+
+        // an event switch of the mod's story, as the event VM holds it
+        internal static bool Switch(int number) => Events.SnesEventRunner.State?.Bit(number) == true;
 
         // the fighter a set of numbers belongs to: a calculation is handed the numbers alone
         internal static BattleUnitData UnitOf(CharacterParameterBase p)

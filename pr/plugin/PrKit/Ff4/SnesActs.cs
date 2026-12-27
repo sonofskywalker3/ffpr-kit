@@ -1,0 +1,242 @@
+#if PRKIT_PORTS
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using HarmonyLib;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using Last.Battle;
+using Last.Data.Master;
+using Last.Data.User;
+using Last.Defaine;
+using Last.Systems;
+
+namespace PrKit.Ff4
+{
+    // What an act of the party brings with it beside its own calculation, as a mod's code adds it on the SNES ("acts" of
+    // the port's "ff4_battle"; ids are the PR's, `when` an event switch, `unless` one that must be clear):
+    //   "casts": {"after": [ability..], "muted": [condition type..], "weapons": {"<content>": {"chance": 70, "ability": 900}}}
+    //        a weapon that struck casts its spell on the same target, `chance` of 100, the right hand's first
+    //   "own_hp": {"<ability>": {"divide": 1, "back_row_half": true}}     that spell does what its caster has left in HP
+    //   "instead": [{"ability": 174, "held": [content..], "act": 901}]    another act while one of those is in hand
+    //   "again": {"<ability>": [content..]}                               the act once more while one of those is in hand
+    //   "prices": {"<ability>": {"divide": 8, "plus": 0, "unless": 0xCD, "never_jobs": [15], "drain_kills": true}}
+    //        a part of the caster's full HP, paid when the act is done; it can take the last of them
+    //   "riders": [{"ability": 168, "when": 0xD7, "who": "self", "condition": 25},
+    //              {"ability": 173, "who": "party", "stats": ["Spirit"], "add": 16, "max": 255},
+    //              {"ability": 172, "who": "targets", "stats": ["Defense"], "less": {"stat": "Spirit", "divide": 2, "shared": true}}]
+    //        a status (condition id) or a change of numbers for the rest of the battle, once the act is done
+    // Follow-up acts go on the battle's interrupting stack, so they come before anyone else's.
+    public static class SnesActs
+    {
+        sealed class Cast { public int Chance, Ability; }
+        sealed class OwnHp { public int Divide; public bool BackRowHalf; }
+        sealed class Price { public int Divide, Plus, Unless; public HashSet<int> NeverJobs; public bool DrainKills; }
+
+        sealed class Rider
+        {
+            public int Ability, When, Unless, Condition, Add, Max, Less, LessDivide;
+            public string Who, LessStat;
+            public bool Shared;
+            public string[] Stats;
+        }
+
+        const int Dead = (int)ConditionType.UnableFight;
+
+        static readonly Dictionary<int, Cast> casts = new Dictionary<int, Cast>();
+        static readonly Dictionary<int, OwnHp> ownHp = new Dictionary<int, OwnHp>();
+        static readonly Dictionary<int, Price> prices = new Dictionary<int, Price>();
+        static readonly Dictionary<int, HashSet<int>> again = new Dictionary<int, HashSet<int>>();
+        static readonly List<(int Ability, HashSet<int> Held, int Act)> instead = new List<(int, HashSet<int>, int)>();
+        static readonly List<Rider> riders = new List<Rider>();
+        static HashSet<int> castAfter = new HashSet<int>(), muted = new HashSet<int>();
+        static IntPtr repeated;      // the act that is itself the second one
+
+        public static string Apply(Harmony h)
+        {
+            if (SnesBattle.Part("acts") is not JsonElement acts) return "none";
+            if (acts.TryGetProperty("casts", out var c))
+            {
+                castAfter = SnesBattle.Numbers(c, "after");
+                muted = SnesBattle.Numbers(c, "muted");
+                foreach (var (weapon, r) in SnesBattle.Rows(c, "weapons"))
+                    casts[weapon] = new Cast { Chance = SnesBattle.Number(r, "chance"), Ability = SnesBattle.Number(r, "ability") };
+            }
+            foreach (var (ability, r) in SnesBattle.Rows(acts, "own_hp"))
+                ownHp[ability] = new OwnHp { Divide = Math.Max(1, SnesBattle.Number(r, "divide", 1)), BackRowHalf = SnesBattle.Flag(r, "back_row_half") };
+            foreach (var (ability, r) in SnesBattle.Rows(acts, "prices"))
+                prices[ability] = new Price
+                {
+                    Divide = Math.Max(1, SnesBattle.Number(r, "divide", 1)), Plus = SnesBattle.Number(r, "plus"), Unless = SnesBattle.Number(r, "unless", -1),
+                    NeverJobs = SnesBattle.Numbers(r, "never_jobs"), DrainKills = SnesBattle.Flag(r, "drain_kills"),
+                };
+            if (acts.TryGetProperty("again", out var twice) && twice.ValueKind == JsonValueKind.Object)
+                foreach (var p in twice.EnumerateObject()) if (int.TryParse(p.Name, out int ability)) again[ability] = SnesBattle.Numbers(twice, p.Name);
+            foreach (var r in SnesBattle.List(acts, "instead"))
+                instead.Add((SnesBattle.Number(r, "ability"), SnesBattle.Numbers(r, "held"), SnesBattle.Number(r, "act")));
+            foreach (var r in SnesBattle.List(acts, "riders"))
+            {
+                var less = r.TryGetProperty("less", out var l) ? l : default;
+                riders.Add(new Rider
+                {
+                    Ability = SnesBattle.Number(r, "ability"), When = SnesBattle.Number(r, "when", -1), Unless = SnesBattle.Number(r, "unless", -1),
+                    Condition = SnesBattle.Number(r, "condition"), Add = SnesBattle.Number(r, "add"), Max = SnesBattle.Number(r, "max", 255),
+                    Who = SnesBattle.Text(r, "who") ?? "self", Stats = SnesBattle.Texts(r, "stats"),
+                    LessStat = SnesBattle.Text(less, "stat"), LessDivide = Math.Max(1, SnesBattle.Number(less, "divide", 1)), Shared = SnesBattle.Flag(less, "shared"),
+                });
+            }
+            var report = new HookGroup(h, typeof(SnesActs), "FF IV SNES acts")
+                .Add(typeof(BattleActExection), "InitFinishingState", postfix: nameof(Finished_Postfix))
+                .Apply();
+            bool swaps = instead.Count > 0 && BattleActCreation.Observe(h, Swap);
+            SnesFight.OwnAmount = Amount;
+            return $"{report}; {casts.Count} weapons cast after {castAfter.Count} acts, {ownHp.Count} spells of own HP, {prices.Count} prices, " +
+                   $"{again.Count} twice, {(swaps ? instead.Count : 0)} swapped, {riders.Count} riders";
+        }
+
+        static int AbilityOf(BattleActData act)
+        {
+            var list = act?.abilityList;
+            return list != null && list.Count > 0 && list[0] != null ? list[0].Id : 0;
+        }
+
+        // the act as it comes off the stack, before the game builds its function
+        static void Swap(BattleActData act)
+        {
+            var hero = Hero(act?.AttackUnitData);
+            int ability = AbilityOf(act);
+            if (hero == null) return;
+            foreach (var (from, held, to) in instead)
+                if (from == ability && InHand(hero, held) && PrKit.Master.Get<Ability>(to) is Ability other)
+                {
+                    act.abilityList[0] = other;
+                    SnesBattle.Tell(() => $"{Harness.Who(act.AttackUnitData)}: ability {to} instead of {from}");
+                    return;
+                }
+        }
+
+        internal static OwnedCharacterData Hero(BattleUnitData u) => u?.TryCast<BattlePlayerData>()?.ownedCharacterData;
+
+        internal static bool InHand(OwnedCharacterData hero, HashSet<int> contents) =>
+            (SnesFight.Worn(hero, 1) is OwnedItemData r && contents.Contains(r.ContentId)) || (SnesFight.Worn(hero, 2) is OwnedItemData l && contents.Contains(l.ContentId));
+
+        internal static bool Has(BattleUnitData u, int condition)
+        {
+            var list = u?.BattleUnitDataInfo?.Parameter?.ConfirmedConditionList();
+            if (list != null) foreach (var c in list) if (c != null && c.ConditionType == condition) return true;
+            return false;
+        }
+
+        internal static bool Stands(BattleUnitData u) => u?.BattleUnitDataInfo?.Parameter?.CurrentHP > 0 && !Has(u, Dead);
+
+        public static void Finished_Postfix(BattleActExection __instance)
+        {
+            try
+            {
+                var act = __instance.InStagingBattleActData;
+                var who = act?.AttackUnitData;
+                int ability = AbilityOf(act);
+                if (who == null || ability == 0) return;
+                var hero = Hero(who);
+                SnesBattle.Tell(() => $"act {Harness.Who(who)}: ability {ability} type {act.abilityList[0].TypeId}, command {act.Command?.Id ?? 0}, {act.CurrentActType}, " +
+                    $"{act.TargetUnitDatas?.Length ?? 0} targets, {act.CurrentTargetType}");
+                Ride(act, who, ability);
+                if (hero == null) return;
+                SnesThief.Mug(hero, ability, Targets(act));
+                bool second = act.Pointer == repeated;
+                repeated = IntPtr.Zero;
+                Casts(act, who, hero, ability);
+                Pay(who, hero, ability);
+                if (!second && again.TryGetValue(ability, out var held) && InHand(hero, held) && Stands(who) && Targets(act).Any(Stands))
+                    repeated = Queue(who, Targets(act), act.abilityList[0], act.Command)?.Pointer ?? IntPtr.Zero;
+            }
+            catch (Exception e) { Hooks.WarnOnce("ff4 act end", e); }
+        }
+
+        static List<BattleUnitData> Targets(BattleActData act)
+        {
+            var l = new List<BattleUnitData>();
+            var t = act.TargetUnitDatas;
+            if (t != null) foreach (var u in t) if (u != null) l.Add(u);
+            return l;
+        }
+
+        static void Casts(BattleActData act, BattleUnitData who, OwnedCharacterData hero, int ability)
+        {
+            if (!castAfter.Contains(ability) || !Stands(who) || muted.Any(m => Has(who, m))) return;
+            for (int slot = 1; slot <= 2; slot++)
+            {
+                int content = SnesFight.Worn(hero, slot)?.ContentId ?? 0;
+                if (!casts.TryGetValue(content, out var cast)) continue;
+                int roll = SnesBattle.Dice(0, 99);
+                bool on = roll < cast.Chance;
+                SnesBattle.Tell(() => $"weapon {content} of {Harness.Who(who)}: {roll} under {cast.Chance}: {(on ? "ability " + cast.Ability : "no cast")}");
+                if (!on) continue;
+                var targets = Targets(act).Where(Stands).ToList();
+                if (targets.Count > 0) Queue(who, targets, PrKit.Master.Get<Ability>(cast.Ability), null);
+            }
+        }
+
+        // One more act of `who`, before anyone else's
+        internal static BattleActData Queue(BattleUnitData who, List<BattleUnitData> targets, Ability ability, Command command,
+                                            BattleActData.ActType type = BattleActData.ActType.Interrupt)
+        {
+            var battle = BattlePlugManager.Instance();
+            if (battle?.BattleActExection == null || ability == null || targets.Count == 0) return null;
+            var at = new Il2CppReferenceArray<BattleUnitData>(targets.Count);
+            for (int i = 0; i < targets.Count; i++) at[i] = targets[i];
+            var abilities = new Il2CppSystem.Collections.Generic.List<Ability>();
+            abilities.Add(ability);
+            bool foes = (who.TryCast<BattlePlayerData>() != null) != (targets[0].TryCast<BattlePlayerData>() != null);
+            var to = targets.Count > 1 ? (foes ? BattleActData.TargetType.AllEnemy : BattleActData.TargetType.AllMember)
+                                       : (foes ? BattleActData.TargetType.SingleEnemy : BattleActData.TargetType.SingleMember);
+            var act = new BattleActData(who, at, command, abilities, type, to, BattleActData.ArmType.Right);
+            battle.BattleActExection.SetBattleActData(act);
+            return act;
+        }
+
+        static void Pay(BattleUnitData who, OwnedCharacterData hero, int ability)
+        {
+            if (!prices.TryGetValue(ability, out var price) || price.NeverJobs.Contains(hero.JobId)) return;
+            if (price.Unless >= 0 && SnesBattle.Switch(price.Unless)) return;
+            var p = who.BattleUnitDataInfo.Parameter;
+            int cost = p.ConfirmedMaxHp() / price.Divide + price.Plus, before = p.CurrentHP;
+            if (before <= 0) return;
+            bool dies = before <= cost || (price.DrainKills && SnesFight.Drains(hero));
+            p.CurrentHP = dies ? 0 : before - cost;
+            if (dies) BattlePlugManager.Instance()?.BattleConditionController?.InterruptAddCondition(who, ConditionType.UnableFight);
+            SnesBattle.Tell(() => $"price of ability {ability}: {cost} HP of {Harness.Who(who)}, {before} -> {p.CurrentHP}");
+        }
+
+        static void Ride(BattleActData act, BattleUnitData who, int ability)
+        {
+            foreach (var r in riders)
+            {
+                if (r.Ability != ability || (r.When >= 0 && !SnesBattle.Switch(r.When)) || (r.Unless >= 0 && SnesBattle.Switch(r.Unless))) continue;
+                var on = (r.Who == "party" ? BattleProbes.Players() : r.Who == "targets" ? Targets(act) : new List<BattleUnitData> { who }).Where(Stands).ToList();
+                int less = r.LessStat == null ? 0 : FighterStats.Get(who, r.LessStat) / r.LessDivide;
+                if (r.Shared && on.Count > 0) less /= on.Count;
+                foreach (var u in on)
+                {
+                    if (r.Condition > 0) BattlePlugManager.Instance()?.BattleConditionController?.InterruptAddCondition(u, r.Condition);
+                    foreach (string stat in r.Stats)
+                    {
+                        int before = FighterStats.Get(u, stat), after = FighterStats.Set(u, stat, Math.Clamp(before + r.Add - less, 0, r.Max));
+                        SnesBattle.Tell(() => $"rider of ability {ability} on {Harness.Who(u)}: {stat} {before} -> {after}");
+                    }
+                    if (r.Condition > 0) SnesBattle.Tell(() => $"rider of ability {ability} on {Harness.Who(u)}: condition {r.Condition}");
+                }
+            }
+        }
+
+        // the damage of a spell that has its own rule; null: the game's
+        static int? Amount(CalcControllerProvider calc)
+        {
+            if (!ownHp.TryGetValue(calc.ability?.Id ?? 0, out var rule) || calc.attack == null) return null;
+            int divide = rule.Divide;
+            if (rule.BackRowHalf && (calc.userCorpsId == Last.Defaine.User.CorpsId.Back || calc.targetCorpsId == Last.Defaine.User.CorpsId.Back)) divide++;
+            return calc.attack.CurrentHP / divide;
+        }
+    }
+}
+#endif

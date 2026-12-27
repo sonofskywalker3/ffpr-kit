@@ -109,47 +109,21 @@ namespace PrKit
             return string.Join(" | ", lines);
         }
 
-        static readonly string[] Shown =
-        {
-            "Level", "Power", "Vitality", "Agility", "Intelligence", "Spirit", "Attack", "Defense", "AbilityDefense", "Magic",
-            "AccuracyRate", "AccuracyCount", "EvasionRate", "EvasionCount", "DefenseCount", "MagicDefenseCount", "AbilityDefenseRate",
-            "AbilityEvasionRate", "CriticalRate", "DamageDiameter",
-        };
-
-        // the PR's own spelling of one reader differs from its field's
-        static string Reader(string name) => name == "DamageDiameter" ? "ConfirmedDamageDiemeter" : "Confirmed" + name;
-
         static string Stats(string[] a)
         {
             var u = a.Length > 0 ? Unit(a[0]) : null;
             var p = u?.BattleUnitDataInfo?.Parameter;
             if (p == null) return "error: stats <unit>";
-            var t = typeof(Last.Data.CharacterParameterBase);
-            var text = new List<string>();
-            foreach (string name in Shown)
-            {
-                var m = t.GetMethod(Reader(name));
-                if (m == null) continue;
-                var ps = m.GetParameters();
-                text.Add($"{name} {m.Invoke(p, ps.Length == 0 ? null : new object[] { false })}");
-            }
-            return $"{Describe(a[0], u)}: {string.Join(", ", text)}";
+            return $"{Describe(a[0], u)}: {string.Join(", ", FighterStats.Names.Where(FighterStats.Has).Select(n => $"{n} {FighterStats.Get(p, n)}"))}";
         }
 
         static string SetStat(string[] a)
         {
             var p = a.Length > 2 ? Unit(a[0])?.BattleUnitDataInfo?.Parameter : null;
             if (p == null || !int.TryParse(a[2], out int value)) return "error: setstat <unit> <name> <value>";
-            var t = typeof(Last.Data.CharacterParameterBase);
-            string name = Shown.FirstOrDefault(n => n.Equals(a[1], StringComparison.OrdinalIgnoreCase));
-            var field = name == null ? null : t.GetProperty("Base" + name);
-            var read = name == null ? null : t.GetMethod(Reader(name));
-            if (field == null || read == null) return $"error: no number {a[1]}";
-            object[] args = read.GetParameters().Length == 0 ? null : new object[] { false };
-            int before = (int)read.Invoke(p, args);
-            // what equipment and a job add stays: the base moves by the difference
-            field.SetValue(p, (int)field.GetValue(p) + value - before);
-            return $"setstat {a[0]} {name}: {before} -> {read.Invoke(p, args)}";
+            if (!FighterStats.CanSet(a[1])) return $"error: no number {a[1]}";
+            int before = FighterStats.Get(p, a[1]);
+            return $"setstat {a[0]} {a[1]}: {before} -> {FighterStats.Set(p, a[1], value)}";
         }
 
         static string UnitHp(string[] a)

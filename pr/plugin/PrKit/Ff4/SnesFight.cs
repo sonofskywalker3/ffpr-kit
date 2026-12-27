@@ -38,6 +38,9 @@ namespace PrKit.Ff4
         sealed class Sweep { public int StrongFrom; public HashSet<int> StrongJobs, Spares; public bool Defense, UndeadQuarter; }
         sealed class Sure { public int HitRate; public bool Critical, NoRows, NoEvasion; }
 
+        // the damage of a spell that has a rule of its own (SnesActs); null: the game's
+        internal static Func<CalcControllerProvider, int?> OwnAmount;
+
         static bool strengthBonus, twoWeapons, on;
         static int limit = SnesHitLimit.Vanilla;
         static HashSet<int> doublers = new HashSet<int>();
@@ -164,6 +167,12 @@ namespace PrKit.Ff4
                 int item = __instance.item?.ContentId ?? 0;
                 if (item > 0 && fixedItems.TryGetValue(item, out int damage) && __result.GetHitType() is HitType.Hit or HitType.Critical)
                     __result.SetValue(damage);
+                else if (OwnAmount?.Invoke(__instance) is int amount)
+                {
+                    amount = Math.Clamp(amount, 1, limit);
+                    __result.SetStatus(amount, HitType.Hit, Math.Max(1, __result.GetHitCount()), __result.GetConditions(), false);
+                    __result.SetValue(amount);
+                }
                 SnesBattle.Tell(() => $"magic {Harness.Who(SnesBattle.UnitOf(__instance.attack))} -> {Harness.Who(SnesBattle.UnitOf(__instance.target))} " +
                     $"ability {__instance.ability?.Id ?? 0} item {item}: {__result.GetHitType()} x{__result.GetHitCount()} = {__result.GetValue(true)}");
             }
@@ -268,6 +277,15 @@ namespace PrKit.Ff4
                 if (w.BackFlag != 1) return false;
             }
             return any;
+        }
+
+        const int Absorption = 13;   // the function a weapon that gives its wielder what it takes has at its hit
+
+        internal static bool Drains(OwnedCharacterData hero)
+        {
+            var (right, left) = Hands(hero);
+            return new[] { right, left }.Any(w => w != null && w.WearFunctionGroupId > 0 &&
+                PrKit.Master.Get<FunctionGroup>(w.WearFunctionGroupId)?.Function1Id == Absorption);
         }
 
         static readonly int[] VeryWeak = { 0x191, 0x193 }, Weak = { 1 }, Immune = { 0x192 }, Strong = { 2, 4 };
