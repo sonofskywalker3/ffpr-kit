@@ -83,6 +83,13 @@ def _a(key, **mods):
     return [key, "b", mods] if mods else [key, "b"]
 
 
+# The sound program steps a fading song's volume (0-FFFF) every 4.5 ms (timer 0 = 24h of 8 kHz): a song's end (D8, sound
+# command 85) and its slow start (EA, 04) by 70h a step; the scenes FD 3D to half (87) and FD 3E up again (89) by 38h.
+STEP_SECONDS = 0x24 / 8000
+SONG_FADE = round(0x10000 / 0x70 * STEP_SECONDS * 60.0988)
+SONG_SCENES = {0x3D: 0.5, 0x3E: 1.0}
+SCENE_FADE = round(0x8000 / 0x38 * STEP_SECONDS, 2)
+
 # code -> (name, primitive, args): the kit's reading of each command (the rip gives sizes and operand places; the
 # handlers in the disassembly's field/event.asm give what they do)
 OPS = {
@@ -94,7 +101,7 @@ OPS = {
     0xD5: ("secret_door", "open_door", []),
     0xD6: ("jolt", "shake", [_a("frames", at=0, mask=0, add=2)]),       # (two frames, the picture up half the time)
     0xD7: ("speed_toggle", "nop", []),
-    0xD8: ("song_fade_out", "song_stop", []),
+    0xD8: ("song_fade_out", "song_stop", [_a("fade_frames", at=0, mask=0, add=SONG_FADE)]),
     0xD9: ("namingway", "naming", []),
     0xDA: ("fade_toggle", "fade_toggle", []),
     0xDB: ("status_toggle", "party_status", [_a("status")]),
@@ -112,7 +119,7 @@ OPS = {
     0xE7: ("party_add", "party_add", [_a("char", add=-1)]),
     0xE8: ("party_remove", "party_remove", [_a("char", add=-1)]),
     0xE9: ("wait_frames", "wait", [_a("frames", mul=8)]),
-    0xEA: ("song_fade_in", "song", [_a("song")]),
+    0xEA: ("song_fade_in", "song", [_a("song"), _a("fade_frames", at=0, mask=0, add=SONG_FADE)]),
     0xEB: ("block", "block", [_a("count"), _a("length")]),
     0xEC: ("battle", "battle", [_a("pack", map_bank=[MAP_BANK, 256, WORLD_MAP])]),
     0xED: ("shop", "shop", [_a("shop")]),
@@ -891,6 +898,8 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
             k, learned = scene_lists[rom.code[pos + 1]]
             ops[str(pos)] = {"ops": teach(k, learned, f"SNES scene {rom.code[pos + 1]:02X}: spell list {k}"),
                              "learn": [[k, s] for s in learned]}
+        elif op == 0xFD and n == 2 and rom.code[pos + 1] in SONG_SCENES:
+            ops[str(pos)] = {"ops": [], "bgm_fade": [SONG_SCENES[rom.code[pos + 1]], SCENE_FADE]}
         elif op == 0xED and n == 2:
             if (group := (shops or {}).get(rom.code[pos + 1])) is not None:
                 ops[str(pos)] = {"ops": [_op("SysCall", s=[f"KIT:shop {group}"], comment=f"SNES shop {rom.code[pos + 1]:02X}")]}

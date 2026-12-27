@@ -247,22 +247,17 @@ namespace PrKit.Events
                     {
                         int song = ins.Arg("song");
                         if (n == "song") song &= 0x7F;
-                        Song(p, song, ins.Arg("fade_frames") / vm.Dialect.FrameRate);
+                        Song(p, song, Math.Round(ins.Arg("fade_frames") / vm.Dialect.FrameRate, 2));
                         return null;
                     }
                 case "song_stop":
                     if (SnesRoomSong.Asked(0, 0) > 0) script.Add("StopEnvSe");
-                    script.Add("StopBGM", r: new[] { 0.7 });
+                    script.Add("StopBGM", r: new[] { ins.Args.TryGetValue("fade_frames", out var off) ? Math.Round(off / vm.Dialect.FrameRate, 2) : 0.7 });
                     return null;
                 case "song_resume": script.Add("ReplayBgm"); return null;
                 case "sound_driver":
-                    if (!Splice(vm, ins)) { Note(ins.Prim); return null; }
-                    if (!p.TryOps(ins.Addr, Room?.Id ?? -1, out var driver) || (driver.BgmFade ?? driver.SeFade) == null) return null;
-                    return SyncThen(() =>
-                    {
-                        if (driver.BgmFade is { } song) FadePlayingBgm(song.Volume, song.Seconds);
-                        if (driver.SeFade is { } se) FadePlayingSounds(se.Volume, se.Seconds);
-                    });
+                    if (!Splice(vm, ins)) Note(ins.Prim);
+                    return Volumes(vm, ins);
                 case "starting_jobs":
                     if (StartJobs != null && p.TryOps(ins.Addr, Room?.Id ?? -1, out var setup) && setup.StartingJobs.Length > 0)
                     {
@@ -402,8 +397,19 @@ namespace PrKit.Events
                     // party, shop, tiles, tints, naming, party menu ...: the package's PR ops for this command (the porter's
                     // translation), else nothing yet
                     if (!Splice(vm, ins)) Note(ins.Prim);
-                    return null;
+                    return Volumes(vm, ins);
             }
+        }
+
+        // the volumes the package has this command take what plays to (null: none)
+        SnesEventWait Volumes(SnesEventVm vm, SnesEventInstr ins)
+        {
+            if (!vm.Package.TryOps(ins.Addr, Room?.Id ?? -1, out var ops) || (ops.BgmFade ?? ops.SeFade) == null) return null;
+            return SyncThen(() =>
+            {
+                if (ops.BgmFade is { } song) FadePlayingBgm(song.Volume, song.Seconds);
+                if (ops.SeFade is { } se) FadePlayingSounds(se.Volume, se.Seconds);
+            });
         }
 
         // the package's PR ops for this command, if it has some

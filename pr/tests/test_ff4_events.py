@@ -49,6 +49,10 @@ class WalkTest(unittest.TestCase):
         self.assertTrue(ops["FC"]["lost_ends"])
         self.assertEqual(EV.check_dialect(EV.dialect()), [])
 
+    def test_song_fades(self):
+        # 70h and 38h a step of 4.5 ms (the sound program's own numbers)
+        self.assertEqual((EV.SONG_FADE, EV.SCENE_FADE), (158, 2.63))
+
 
 class SceneList(unittest.TestCase):
     def test_a_list_filled_from_the_rom(self):
