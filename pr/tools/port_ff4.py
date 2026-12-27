@@ -37,16 +37,20 @@ from snes_port import PR_ROOT, SnesPort, clean, readable, with_icon  # noqa: E40
 class Port(SnesPort):
     """font: {code: text} of the letters the mod drew into its menu font, when they are known; else (read_font) names that
     use redrawn tiles are read from the pixels.
-    attack_looks: what the mod's attacks without a twin in vanilla look like (ff4_attack_looks)."""
+    attack_looks: what the mod's attacks without a twin in vanilla look like (ff4_attack_looks).
+    weapon_likes: {the mod's weapon: the vanilla weapon it is held and swung like}, where the likest shape is the wrong one.
+    party_art: {PR job: where the mod keeps the pictures of a fighter the remaster never lets into the party} (ff4_party_art)."""
 
     def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, read_font=True, combat=None, font=None,
-                 attack_looks=None):
+                 attack_looks=None, weapon_likes=None, party_art=None):
         super().__init__(name, "ff4", gd, idmap or M4.load(), out, combat)
         self.van = F4.Game(vanilla_data if vanilla_data is not None else open(F4.vanilla_rom_path(), "rb").read())
         self.mod = F4.Game(mod_data, font=font)
         self.added_items = {}            # SNES item -> the SNES item its new PR row was copied from
         self.added_parties = set()
         self.attack_looks = attack_looks or {}
+        self.weapon_likes = weapon_likes or {}
+        self.party_art = party_art or {}
         self.added_spells = {}           # SNES attack slot without a PR row of its own -> the row the port made for it
         self.added_monsters = {}         # SNES monster slot without a PR row -> the row the port made for it
         self._layout_report()
@@ -382,8 +386,16 @@ class Port(SnesPort):
         import ff4_attack_looks
         self.looks = ff4_attack_looks.port(self, **self.attack_looks)
 
+    def port_weapon_looks(self):
+        """What the mod's weapons look like in the hand, hitting and thrown (tools/ff4_weapon_looks.py): their rows here, the
+        colors and drawings in <port>/effects (write_looks), drawn by the kit's WeaponLooks and EffectLooks."""
+        import ff4_weapon_looks
+        self.weapon_looks = ff4_weapon_looks.port(self, self.weapon_likes)
+
     def write_looks(self):
         import ff4_attack_looks
+        import ff4_weapon_looks
+        ff4_weapon_looks.write(self, getattr(self, "weapon_looks", None))
         if getattr(self, "looks", None):
             ff4_attack_looks.write(self, self.looks)
 
@@ -393,9 +405,16 @@ class Port(SnesPort):
         import ff4_art
         self.pictures = ff4_art.port(self)
 
+    def port_party_art(self):
+        """The battle frames, portrait and walking sprite of the mod's own fighters (tools/ff4_party_art.py)."""
+        import ff4_party_art
+        self.fighters = ff4_party_art.port(self, self.party_art)
+
     def write_art(self):
         import ff4_art
+        import ff4_party_art
         ff4_art.write(self, getattr(self, "pictures", None))
+        ff4_party_art.write(self, getattr(self, "fighters", None))
 
     def port_formations(self):
         van, mod = self.van.formations(), self.mod.formations()
@@ -792,8 +811,8 @@ class Port(SnesPort):
                  f"calculation point yet")
 
     # --- all ------------------------------------------------------------------------------------
-    STAGES = ("add_items", "port_items", "port_spells", "port_looks", "port_monsters", "port_art", "port_formations", "port_encounters",
-              "port_shops", "port_characters", "port_learning", "port_levels", "port_names", "port_dialogue", "port_ai")
+    STAGES = ("add_items", "port_items", "port_weapon_looks", "port_spells", "port_looks", "port_monsters", "port_art", "port_formations", "port_encounters",
+              "port_shops", "port_characters", "port_party_art", "port_learning", "port_levels", "port_names", "port_dialogue", "port_ai")
     WRITE_STAGES = ("port_events", "port_maps", "port_engine", "write_ai", "write_art", "write_looks")
     vanilla_rom_path = staticmethod(F4.vanilla_rom_path)
 
