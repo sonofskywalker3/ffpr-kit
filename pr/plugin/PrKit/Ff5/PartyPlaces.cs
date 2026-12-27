@@ -191,11 +191,12 @@ namespace PrKit.Ff5
             return $"{who} leaves";
         }
 
-        // in a free place: the one asked for, else the first
+        // the place asked for if it is free, else the first that is (-1: none)
+        static int Free(List<int> places, int at) => at >= 0 && at < places.Count && places[at] == 0 ? at : places.IndexOf(0);
+
         static bool Enter(int who, int at)
         {
-            var places = PartyRecords.Places();
-            if (at < 0 || at >= places.Count || places[at] != 0) at = places.IndexOf(0);
+            at = Free(PartyRecords.Places(), at);
             if (at < 0) return false;
             WalkFrom(at);
             Native.JoinCharacter(who, at, Row(who), Record(who) == null, true);
@@ -205,12 +206,13 @@ namespace PrKit.Ff5
         // the row they stood in when they left (the remaster notes it; it throws for somebody never met: the front row)
         static CorpsId Row(int who) => Record(who) == null ? CorpsId.Front : Native.GetCorpsId(who);
 
-        // Krile with everything of Galuf's: the remaster's own call for it, which wants him gone and her unknown
+        // Krile with everything of Galuf's, his place too (he can be away): the remaster's own call for it, which wants him
+        // gone and her unknown
         static string TakeOver(List<int> places)
         {
             Corps.UnlockCharacter(Galuf);
             bool here = places.Contains(Galuf);
-            int at = here ? places.IndexOf(Galuf) : Math.Max(0, places.IndexOf(0));
+            int at = here ? places.IndexOf(Galuf) : Math.Max(0, Free(places, left.TryGetValue(Galuf, out int kept) ? kept : -1));
             if (here) Native.SecededCharacter(Galuf, false);
             var row = Native.GetCorpsId(Galuf);        // (the row he stood in, noted as he left)
             // with everybody else gone too he stands there meanwhile, in name only: somebody has to (WalkFrom)

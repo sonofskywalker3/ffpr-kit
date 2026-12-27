@@ -1307,6 +1307,12 @@ class StartCases(Tmp):
         self.assertIn(" keep", steps[1][1])
         self.assertNotIn("party=", steps[1][1])                                # nothing is put back between
 
+    def test_a_chain_remembers_the_flags_put_for_it(self):
+        c = [self.case(0, set=["+5"], keep=False), self.case(1, set=["-6", "+7"], keep=True), self.case(2, set=["+8"], keep=True),
+             self.case(3, set=None, keep=False)]
+        seen = {"c0001": ["bit -007"]}                                          # (event 1 changed what was put for it)
+        self.assertEqual(walker.flags_put(c, seen), [["+5"], ["+5", "-6", "+7"], ["+5", "-6", "+8"], []])
+
     def test_the_first_error_logged_during_a_case(self):
         log = write(self.tmp, "run.log", "[Info   :Host] [walk] walk done c0000 | members 1,2; cell 3,4\n"
                                          "[Error  :Il2CppInterop] During invoking\nException: NullReferenceException: a\n"

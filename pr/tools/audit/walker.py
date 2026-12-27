@@ -260,6 +260,20 @@ def start_cases(seed, plays, evidence=None, jobs=None):
     return [c for c in out if c["start"] in known or (evidence.get(c["key"]) or {}).get("content") != c["content"]]
 
 
+def flags_put(cases, seen):
+    """[["+N" | "-N"]] per start case: the flags the walker put on or off for it, with the ones it put for the cases before
+    it in the same chain, but for those an event has changed since. (The SNES run of a chain had none of them.)"""
+    put, out = {}, []
+    for c in cases:
+        if not c["keep"]:
+            put = {}
+        put.update((int(b[1:]), b[0]) for b in c["set"] or ())
+        out.append([f"{sign}{n}" for n, sign in put.items()])
+        for n in game_shape(seen[c["id"]])["bits"] if c["id"] in seen else ():
+            put.pop(n, None)
+    return out
+
+
 def start_bits(records, marker, events):
     """The flags the SNES run of a case's first recorded event started from (the marker's own bit cleared)."""
     for e in events:
@@ -861,13 +875,13 @@ def play_starts(profile, evidence_path, workshop, machine, image_of, cache, only
         reads, full = read_bits(port), {} if given else {int(k.rpartition(":")[2]): game_shape(v["seen"]) for k, v in evidence.items()
                                                          if k.startswith("start/full/")}
         rows = []
-        for c in todo:
+        for c, asked in zip(todo, flags_put(todo, seen)):
             if c["id"] not in seen:
                 continue
             if c["start"] == "full":
                 full[c["events"][0]] = game_shape(seen[c["id"]])
             rec = recs.get(c["id"])
-            rows.append((c, seen[c["id"]], *judge(port, c, seen[c["id"]], {c["events"][0]: rec} if rec else {}, reads,
+            rows.append((c, seen[c["id"]], *judge(port, dict(c, set=asked), seen[c["id"]], {c["events"][0]: rec} if rec else {}, reads,
                                                   full.get(c["events"][0]) if c["start"] != "full" and not c["keep"] else None)))
         if not given:
             save(evidence_path, record(evidence, rows, port.name, _tools(profile)))
