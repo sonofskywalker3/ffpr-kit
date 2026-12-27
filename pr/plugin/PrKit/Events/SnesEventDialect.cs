@@ -101,6 +101,10 @@ namespace PrKit.Events
         // when a map loads. The VM clears them for an event's own steps and warps, the router for the player's.
         public int[] StepClears = Array.Empty<int>(), LoadClears = Array.Empty<int>();
 
+        // The game looks at the cell the party rests on whenever nothing else runs, not only at a step onto it: a trigger
+        // whose bits an event sets while the party stands on it runs as that event ends (SnesEventRouter.EventDone).
+        public bool CellAfterEvent;
+
         public bool IsQueue(int op) => op >= QueueFirst && op <= QueueLast;
         // one of the party's own objects (its figure on the field, or a party slot)
         public bool IsParty(int obj) => PartyFirst >= 0 && obj >= PartyFirst && obj < PartyFirst + 4;
@@ -128,6 +132,7 @@ namespace PrKit.Events
                 WordCount = Int(e, "word_count", 0),
                 BattleLostBit = Int(e, "battle_lost_bit", -1),
                 KeepSongBit = Int(e, "keep_song_bit", -1),
+                CellAfterEvent = Int(e, "cell_after_event", 0) != 0,
             };
             if (e.TryGetProperty("frame_rate", out var fr) && fr.ValueKind == JsonValueKind.Number) d.FrameRate = fr.GetDouble();
             if (e.TryGetProperty("step_clears", out var sc)) d.StepClears = sc.EnumerateArray().Select(v => v.GetInt32()).ToArray();

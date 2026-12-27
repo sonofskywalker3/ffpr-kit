@@ -44,7 +44,7 @@ namespace PrKit.Events
                     finishing = false;
                     if (Host.PositionMarks) Vm.Trace.Add("pos", "end " + Positions());
                     Kit.Info($"[snesev] done: {Vm.Steps} instructions, {Host.Scripts} PR scripts" + (Vm.Error != null ? $", error {Vm.Error}" : ""));
-                    if (Vm.Error == null) SnesEventRouter.EventDone(Host.Landing);
+                    if (Vm.Error == null && !Host.HandedOver) SnesEventRouter.EventDone(Host.Landing, Vm.Event);
                 }
             }
             catch (Exception e) { Kit.Warn($"[snesev] {e}"); Vm.Stop("exception"); finishing = false; }
@@ -265,7 +265,7 @@ namespace PrKit.Events
             return fc.IsCanMoveToDestPosition(who, ref dest);
         }
 
-        static string WalkGrid(int x, int y, int r)
+        internal static string WalkGrid(int x, int y, int r)
         {
             var fc = FieldMaps.Controller;
             if (fc?.player == null) return "error: not on the field";

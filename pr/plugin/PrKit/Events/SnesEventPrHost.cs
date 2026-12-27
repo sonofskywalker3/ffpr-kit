@@ -74,6 +74,7 @@ namespace PrKit.Events
             OpeningMap = null;
             afterWarp.Clear();
             Landing = null;
+            HandedOver = false;
             playing = false;
             battleError = null;
             nameKept = null;
@@ -315,7 +316,7 @@ namespace PrKit.Events
             else if (ops.Main.Count > 0 || ops.Blocks.Count > 0)
                 script.AddRaw(ops.Main, ops.Blocks, $"SNES {ins.Name} {ins.Addr:X6}");
             Write(vm, ops.Bits);
-            if (ops.Ends) { Landing = null; vm.Stop("the remaster's own script goes on"); }
+            if (ops.Ends) { HandedOver = true; vm.Stop("the remaster's own script goes on"); }
             return true;
         }
 
@@ -333,6 +334,9 @@ namespace PrKit.Events
         }
 
         string nameKept;        // name_check: the name kept aside (null: none)
+
+        // the event ended in a script of the remaster's that goes on with the scene
+        public bool HandedOver { get; private set; }
 
         // where the event's last warp put the party: the SNES map and cell it names, and the cell of the PR room
         public (int SnesMap, int X, int Y, (int X, int Y) Cell)? Landing { get; private set; }

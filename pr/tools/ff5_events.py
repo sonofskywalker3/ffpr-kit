@@ -317,6 +317,7 @@ def dialect(ext=None):
         "step_clears": list(STEP_CLEARS), "load_clears": list(LOAD_CLEARS),
         "frame_rate": FRAME_RATE,
         "keep_song_bit": KEEP_SONG_BIT,
+        "cell_after_event": 1,        # the field looks at the cell the party rests on every turn (C0/0147 -> C0/061A)
         "queue": {"first": -1, "last": -1, "party_first": PARTY, "camera": -1, "npc_first": 0},
         "actions": {"dirs": DIRS},
         "byte_actions": {"first": 0x00, "last": 0x6F, "obj_shift": 8, "action_mask": 0xFF, "obj_add": PARTY,
@@ -512,7 +513,7 @@ def cases(raw):
             else:
                 conds.append((bit, c == 0xF8))
         elif c == 0xF6:
-            pass
+            notes["button"] += 1
         elif c == 0xF7:
             conds.append(["facing", "==", [b[0] & 3]])
             notes["compare"] += 1
@@ -1345,6 +1346,9 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
             return [c[0], c[1], ids] if ids else [UNMET, 1]
         return _cond(c)
     entries = FE.entries(conds, scripts, cond)
+    for k, (_cs, note) in enumerate(conds):
+        if note["button"] and str(TRIGGER_BASE + k) in entries:
+            entries[str(TRIGGER_BASE + k)]["button"] = True     # the player answers it, its cell alone doesn't
     for k, rule in rom.trigger_rules().items():
         row = entries[str(TRIGGER_BASE + k)]
         if rule["sets"]:
@@ -1563,6 +1567,24 @@ def battle_groups(data):
     (RARE_ODDS)."""
     word = lambda at: data[at] | data[at + 1] << 8     # noqa: E731  (by index: a ROM-free base keeps the bytes it sees read)
     return {k: (word(at), word(at + 2)) for k in range(128) for at in (hirom(0xD07800) + 4 * k,)}
+
+
+BATTLE_OPS = (0xBD, 0xE2)       # event battle (& 7F), background
+MAP_BACKGROUND = 0xFF           # as the background: the map's own (C0/BD5E: $1124, byte 24 of its properties)
+
+
+def event_battles(rom):
+    """{event battle: {the battle backgrounds it is fought before}}: every fight an event of a map starts."""
+    out, fights = {}, {}
+    for m, events in map_events(rom).items():
+        own = rom.data[hirom(MAP_PROPS) + MAP_PROPS_SIZE * m + 24]
+        for e in {x for e in events for x in calls(rom, e)}:
+            if e not in fights:
+                code = event_bytes(rom, e)
+                fights[e] = {(code[p + 1] & 0x7F, code[p + 2]) for p, op, _n in walk(code, 0, rom.dl) if op in BATTLE_OPS}
+            for battle, look in fights[e]:
+                out.setdefault(battle, set()).add(own if look == MAP_BACKGROUND else look)
+    return out
 
 
 def coverage(data, vanilla=None):

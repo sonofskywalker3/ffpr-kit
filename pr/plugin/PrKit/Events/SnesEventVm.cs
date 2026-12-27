@@ -110,6 +110,7 @@ namespace PrKit.Events
         public bool Running { get; private set; }
         public string Error { get; private set; }
         public int Steps { get; private set; }
+        public int Event { get; private set; }     // the event the entry it was started at named (0: started at an address)
         public int LastDialog = -1;
         public int MaxSteps = 200000;
         public bool TraceSteps;               // every instruction into the trace ("step ...")
@@ -138,6 +139,7 @@ namespace PrKit.Events
 
         public void Start(int addr)
         {
+            Event = 0;
             stack.Clear();
             wait = null; waitFor = null;
             Pc = addr; Steps = 0; Error = null; Running = true; LastDialog = -1;
@@ -373,6 +375,7 @@ namespace PrKit.Events
             Trace.Add("entry", $"{at:X6} case {k} -> event {ev}");
             if (ev <= 0) { Stop("no event"); return; }
             if (!Package.Events.TryGetValue(ev, out var a)) { Fail($"event {ev} isn't in the package"); return; }
+            Event = ev;
             Write(en, k);
             Pc = a;
         }
