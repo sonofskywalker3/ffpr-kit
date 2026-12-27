@@ -87,6 +87,8 @@ For FF6, `PrKit.Ff6.SnesEsperEquip` owns the common `SetMagicStone` patch, finds
 
 `PrKit.KnownPlaces` lists the places of a mod's rooms there (FF IV). The game's rooms set their place's flag in their load scripts; a mod's rooms have none. `Load(file)` reads the flags of each area (`map_menu.json`, written by the porter), and `Tick()`, once a frame, sets those of the area the party has just come to. It installs no hooks.
 
+`PrKit.DetailPage` is a window over the game's menus that tells all about one thing: a title, two columns of numbers, rows of facts, notes, a last line and a text. `Open(from, page)` draws it in the game's own frame, `Tick()`, once a frame, closes it on any button. `Apply(harmony)` keeps the menu behind from reading buttons while it is open and from the press that closes it (`MenuKeys.ApplyModal`). `PrKit.Ff4.DetailMenus.Install(harmony, file)` opens it in FF IV's menus with Select: gear in Items and in the Equipment list, spells in Magic. It adds "Details" to the button hints there. What the pages say is the port's file (`detail_pages.json`; its shape is in the class's comment). Harness: `detailpage`.
+
 ### FF6 command usability
 
 `SnesCommandAvailability.Register` observes the FF6 engine's `IsAvailable` result. Return null to abstain. The highest-priority decision wins, and a denial wins at equal priority. Every policy sees the same incoming value. Source-built plugins share a dispatcher and policy order for each site. Use `RegisterRelease` for `IsCommandRelease`, which controls whether a command is listed.
