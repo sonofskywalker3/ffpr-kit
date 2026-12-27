@@ -56,6 +56,10 @@ static class Program
         Test("Track: the reward command and the line shown tell the record", TrackChecks.RewardCommand);
         Test("Track: chests by their treasure flags, and every address", TrackChecks.Chests);
         Test("event package: a room's cut objects and moved parts", EventPackageRooms);
+        Test("event package: the people a port put in", PeopleChecks.Reads);
+        Test("event package: who stands for whoever is away", PeopleChecks.WhoIsAway);
+        Test("event actors: what each action takes, together and one after the other", ActorChecks.Times);
+        Test("event actors: jumps and turns by the game's numbers", ActorChecks.Numbers);
         Test("where Teleport returns to on a world map, and its place in the save", WorldReturnSpot);
         Test("event VM: the bits the game clears itself at a step and a map load", EventVmOwnClears);
         Test("event VM: an offer, a table by who is fit, amounts, words, a trigger's own writes", EventVmCommands);

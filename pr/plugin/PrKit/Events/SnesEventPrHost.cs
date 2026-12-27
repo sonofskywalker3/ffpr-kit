@@ -64,6 +64,7 @@ namespace PrKit.Events
             catch (Exception e) { Log?.Invoke($"error building the PR script: {e.Message}"); script.Clear(); return; }
             LastScript = script.Dump();
             script.Clear();
+            plan = null; planOp = null; partyReady = false;
             Scripts++;
             Log?.Invoke($"pr script {Scripts}: {LastScript}");
             ICallbacks cb = null;
@@ -117,6 +118,8 @@ namespace PrKit.Events
 
         public void Reset()
         {
+            SnesActors.Reset();
+            plan = null; planOp = null; partyReady = false;
             eventState = false;
             settling = 0;
             script.Clear();
@@ -238,7 +241,7 @@ namespace PrKit.Events
                         return w;
                     }
                 case "actor":
-                    Actor(vm, ins);
+                    if (vm.Dialect.ActorFrames > 0) Act(vm, ins); else Actor(vm, ins);
                     if (p.Returns.TryGetValue(ins.Addr, out var ways)) steppedOff = ways;
                     if (ins.Wait) Mark(ins);
                     return null;
@@ -258,6 +261,7 @@ namespace PrKit.Events
                         int frames = ins.Args.TryGetValue("frames", out var f) ? f
                             : ins.Args.TryGetValue("quarters", out var q) ? q * 15
                             : n.StartsWith("wait_") && int.TryParse(n.Substring(5), out var named) ? named : 0;
+                        if (plan != null && script.Last == planOp) { plan.Wait(frames); return null; }
                         script.Add("Wait", r: new[] { Math.Round(frames / vm.Dialect.FrameRate, 3) });
                         return null;
                     }
@@ -402,6 +406,11 @@ namespace PrKit.Events
                         script.Add("ScreenEffect", new object[] { 3, 1 }, r: new[] { half });
                         return null;
                     }
+                case "party_look":
+                    // another member walks for the party: the package's own words for it, once the party has its figure
+                    ReadyParty(null);
+                    if (!Splice(vm, ins)) Note(ins.Prim);
+                    return null;
                 case "actor_event":
                     // an object's talk event changes until the room loads again (the SNES keeps it in the map's RAM copy):
                     // the router runs the new event when that object is talked to
@@ -778,6 +787,7 @@ namespace PrKit.Events
             string seen = Array.FindLast(ins.Actions, a => a.Name == "show" || a.Name == "hide").Name;
             if (seen != null) SnesEventRouter.SentOff(e, seen == "hide");
             if (!SnesEventRouter.Stage(e, ins.Actions.Any(a => a.Name == "show"), dx, dy)) return;
+            if (dx != 0 || dy != 0) SnesPeople.Moved(e);
             var body = new List<PrScriptBuilder.Op>();
             foreach (var a in ins.Actions)
             {
@@ -801,6 +811,37 @@ namespace PrKit.Events
                 // poses, speeds, jumps: later
             }
             script.Puppet(e, body, ins.Wait, $"SNES object {ins.Object:X2}");
+        }
+
+        // --- a dialect whose commands name one action each, in the SNES game's own time ("actors": SnesActorPlan) ----------
+
+        SnesActorPlan plan;                 // what gathers, and the script's op that plays it (SnesActors)
+        PrScriptBuilder.Op planOp;
+        bool partyReady;                    // the script has the party's figure
+
+        void Act(SnesEventVm vm, SnesEventInstr ins)
+        {
+            if (plan == null || script.Last != planOp)
+            {
+                plan = new SnesActorPlan();
+                script.Add("SysCall", s: new[] { $"{SnesActors.Command} {SnesActors.New(plan)}" });
+                planOp = script.Last;
+            }
+            int time = ins.Actions.Max(a => a.Frames);
+            int e = time == 0 ? NoEntity : Entity(vm, ins.Object);
+            if (e == SnesActorPlan.Party) ReadyParty(planOp);
+            plan.Add(e == NoEntity ? Array.Empty<SnesAct>() : ins.Actions.Where(a => a.Name != "walk_anim_toggle")
+                         .Select(a => new SnesAct { Entity = e, Name = a.Name, Args = a.Args, Frames = a.Frames, Still = a.Still }), time, ins.Wait);
+        }
+
+        // the game puts the party's figure in the player's place for a script that plays it: an empty part does (before an op
+        // that is there already, or as the next)
+        void ReadyParty(PrScriptBuilder.Op op)
+        {
+            if (partyReady) return;
+            partyReady = true;
+            void Add() => script.Puppet(SnesActorPlan.Party, new List<PrScriptBuilder.Op> { PrScriptBuilder.Make("Nop") }, true, "the party's figure");
+            if (op == null) Add(); else script.Before(op, Add);
         }
 
         // how far an object's actions move it
