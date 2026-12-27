@@ -309,6 +309,11 @@ class Game:
         return [[v for k, v in sorted(s.items(), key=lambda kv: int(kv[0][4:])) if v != 255]
                 for s in self.img.read("shopProperties")]
 
+    def world_squares(self):
+        """The battle group of every 32 x 32 square of the worlds: 64 over the ground, 16 under it, 4 on the moon."""
+        at = self.rip.to_file(self.layout.place["worldBattle"])
+        return self.data[at:at + 84]
+
     def chests(self):
         """{(map 0-383, index): {"x", "y", "type", "switch", "item" or "gp", "battle"}} from the map triggers. As the field
         code has it (field/field.asm 0083FD, trigger.asm 0098D3): a map owns as many chests as its number in the treasure

@@ -4,7 +4,11 @@ namespace PrKit
     // What FF IV's build adds to the kit's port hosts (FeatureHost.StartPortHosts).
     public sealed partial class FeatureHost
     {
-        partial void RegisterGameAi() => Ff4.SnesAiFf4.Register();
+        partial void RegisterGameAi()
+        {
+            Ff4.SnesAiFf4.Register();
+            Ff4.EggCount.Enable(Harmony);
+        }
     }
 }
 #endif

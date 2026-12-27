@@ -53,9 +53,39 @@ class WholeVanilla(unittest.TestCase):
         self.assertEqual(self.other("armor", "defense", "evasion_rate", "ability_defense", "ability_evasion_rate", "strength", "agility",
                                     "vitality", "parts_group_id", "magnetic_force", "wear_condition_group_id", "resistance_species"), [])
 
+    def test_hands_are_the_remasters(self):
+        """The hands a character may use and the trait to use both: the ROM's two bits, for all fourteen."""
+        rows, known = self.port.gd.table("character_status").rows, {}
+        for r in self.port.gd.table("ability_random_group").rows.values():
+            known.setdefault(r["group_id"], set()).add(int(r["ability_id"]))
+        for slot, c in enumerate(self.port.mod.characters()):
+            row, p = rows[self.port.idm.character(slot)], c["props"]
+            self.assertEqual(int(row["dominant_arm"]), p["rightHanded"] + 2 * p["leftHanded"], slot)
+            self.assertEqual(self.port.TWO_WEAPONS in known.get(row["ability_random_group_id"], ()), int(row["dominant_arm"]) == 3, slot)
+
     def test_world_battles_are_the_remasters(self):
         sets = [f"monster_set{k}{x}" for k in range(1, 9) for x in ("", "_rate")]
         self.assertLessEqual(len(self.other("monster_set", *sets)), 1)      # (one square is the ROM's own)
+
+    def test_monsters_live_where_the_remaster_says(self):
+        """The bestiary's points, made from the ROM: for nine monsters in ten the places the PR's own have."""
+        import ff4_habitats as HB
+        p, homes = self.port, HB.habitats(self.port, range(224))
+        name = lambda a: p.places.area_name(a) if a else "the world"  # noqa: E731
+        points, pr = p.gd.table("habitat_point").rows, {}
+        for g in p.gd.table("habitat_point_group").rows.values():
+            pr.setdefault(int(g["group_id"]), set()).update(
+                (int(g["asset_group_id"]), name(int(points[i]["area_id"])))
+                for i in range(int(g["base_id"]), int(g["base_id"]) + int(g["point_max"])) if i in points)
+        book = {int(r["monster_id"]): int(r["habitat_point_group_id"]) for r in reversed(list(p.gd.table("picture_book")))}
+        mine = {p.idm.monster(s): {(w, name(q[0])) for w, qs in at.items() for q in qs} for s, at in homes.items()}
+        rows = [r for r in mine if r in book]
+        same = [r for r in rows if mine[r] == pr.get(book[r], set())]
+        self.assertGreater(len(rows), 190)
+        self.assertGreater(len(same), 0.9 * len(rows))
+        for at in homes.values():
+            for w, qs in at.items():
+                self.assertTrue(1 <= len(qs) <= HB.MOST and all(0 < v < HB.WIDE[w] * HB.CELL + 32 for _, x, y in qs for v in (x, y)), qs)
 
     def test_an_unchanged_battle_keeps_the_remasters_places(self):
         base, mine, same = self.port.gd.table("monster_party").rows, self.port.mm.table("monster_party"), 0

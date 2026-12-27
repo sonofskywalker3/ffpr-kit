@@ -556,6 +556,8 @@ class WholePort(Port):
     FIST = 127                                          # and of a hand that strikes bare
     START_SPELLS = 100                                  # + the character row: the ability_random_group of what it knows at first
 
+    TWO_WEAPONS = 210                                   # the trait of who holds a weapon in each hand
+
     def port_characters(self):
         """Each character record whole: level, HP, MP, stats, EXP, what it holds (an empty place holds the PR's "nothing") and
         the spells it knows from the start (a group of ability_random_group, as the PR keeps them)."""
@@ -582,7 +584,12 @@ class WholePort(Port):
                     cid = self.BARE[k]
                 t.set(row, f"content_id{k}", cid)
             # what the PR gives a character besides spells (its command's helper) stays
-            mine = [a for a in known.get(int(t[row]["ability_random_group_id"]), ()) if ability[a]["ability_group_id"] == "0"]
+            mine = [a for a in known.get(int(t[row]["ability_random_group_id"]), ()) if ability[a]["ability_group_id"] == "0" and a != self.TWO_WEAPONS]
+            # a hand that may not hold what the record puts there is left out of the character's gear for good, and every
+            # screen that adds the hands up stops with an error: who fights with both needs the arm and the trait
+            t.set(row, "dominant_arm", p["rightHanded"] + 2 * p["leftHanded"])
+            if p["rightHanded"] and p["leftHanded"]:
+                mine.append(self.TWO_WEAPONS)
             for k in lists[p["class"]]:
                 if k is not None:
                     mine += [self.learned_ids[kinds[k], s] for s in spells[k]["initial"] if s not in (0, 255)]
@@ -1017,8 +1024,7 @@ class WholePort(Port):
         rooms tied to the maps pointed at them."""
         import ff4_events as EV
         L, G = self.mod.layout, self.mod.battle_groups()
-        at = self.mod.img.rip.to_file(L.place["worldBattle"])
-        squares = self.mod.img.data[at:at + 84]
+        squares = self.mod.world_squares()
         area, sets = self.mm.table("encount_area"), self.mm.table("monster_set")
         grid = {int(r["encount_area_grid_number"]): i for i, r in area.rows.items()}
         for k in range(80):                             # 8x8 over the ground, 4x4 under it: the PR has a set for each
@@ -1088,15 +1094,15 @@ class WholePort(Port):
 
     # --- the bestiary ---------------------------------------------------------------------------
     NOWHERE = 9007                                      # a habitat group without points, as some of the PR's own
+    HOMES = 1000                                        # + a monster's slot: its habitat groups
 
     def port_bestiary(self):
         """One entry a monster the mod's own bestiary lists (`bestiary`, all without it) that is in one of its battles, in the
         ROM's order. An entry is a picture_book row on a line (group) of picture_book_group. A defeated monster with an entry on
         no line stops the battle's end (PictureBookUtility.GetGroupCounts), and Magicite can't take rows out: the PR's entries
-        left over go to the monsters in their eggs, counted with their own kind, then to a second row of an entry there is (only
-        its first is read)."""
+        left over go to the monsters in their eggs, counted with their own kind (one beaten in the shell too: PrKit's EggCount),
+        then to a second row of an entry there is (only its first is read)."""
         t, groups = self.mm.table("picture_book"), self.mm.table("picture_book_group")
-        row_of = {int(r["monster_id"]): dict(r) for r in reversed(list(self.gd.table("picture_book")))}
         met = {m["snes"] for b in self.battles.values() for m in b["monsters"]}
         slots = [s for s in self.bestiary if s in met]
         ids, line = sorted(t.rows), {int(r["picture_book_id"]): i for i, r in groups.rows.items()}
@@ -1104,11 +1110,11 @@ class WholePort(Port):
         rows = [(s, n, self.monster_row(s), 2 if s in eggs else 1) for n, s in enumerate(slots, 1)]
         rows += [(s, slots.index(s) + 1, self.eggs[s], 2) for s in eggs]
         rows += [rows[k % len(slots)] for k in range(len(ids) - len(rows))]
+        homes = self.home_groups(slots)
         for n, (slot, at, mon, kind) in enumerate(rows):
-            old = row_of.get(mon) if not self.monster_specs.get(slot) else None
             i = ids[n] if n < len(ids) else t.add({}, copy_of=ids[0])
             for k, v in {"monster_id": mon, "scenario_number": 0, "overwrite_asset_id": 0, "status_display": 1,
-                         "habitat_point_group_id": old["habitat_point_group_id"] if old else self.NOWHERE,
+                         "habitat_point_group_id": homes.get(slot, self.NOWHERE),
                          "battle_backgroud_id": self.ground_of(slot)}.items():
                 t.set(i, k, v)
             g = line.get(i) or groups.add({"picture_book_id": i}, copy_of=min(groups.rows))
@@ -1116,6 +1122,17 @@ class WholePort(Port):
                 groups.set(g, k, v)
         self.report["tables"]["picture_book"] = len(slots)
         self.log(f"picture_book: {len(slots)} monsters")
+
+    def home_groups(self, slots):
+        """{slot: its habitat_point_group}: a row a world with the points where it is met (ff4_habitats)."""
+        import ff4_habitats as HB
+        t, groups, out = self.mm.table("habitat_point"), self.mm.table("habitat_point_group"), {}
+        for slot, worlds in HB.habitats(self, slots).items():
+            for world, points in worlds.items():
+                gid = out[slot] = self.HOMES + slot
+                rows = [t.add({"area_id": a, "group_id": gid, "pos_x": x, "pos_y": y}) for a, x, y in points]
+                groups.add({"group_id": gid, "point_max": len(rows), "base_id": rows[0], "asset_group_id": world})
+        return out
 
     def ground_of(self, slot):
         """The background of the first battle a monster is in."""
