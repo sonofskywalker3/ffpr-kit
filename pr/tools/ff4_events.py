@@ -67,10 +67,12 @@ DLG_MAP = 0x10000
 MAP_BANK = 256                 # maps 256 and up: the second NPC, battle and layout bank
 WORLD = {0xFB: 0, 0xFC: 1, 0xFD: 2}    # map bytes for the overworld, underground, moon
 WORLD_MAP = 0x1FB              # SNES map of the overworld (world n: WORLD_MAP + n), as the alignment numbers them
-MAP_COUNT = 383                # rooms with properties
+ROOM_CELLS = 32                # a room's width and height
+MAP_COUNT = 384                # rooms with properties (the last is empty in the original; a mod can have one there)
 MAP_PROPS = 0x159C84           # their properties, 13 bytes each: 3 = the NPC list, 7 = the song, 10 bit 7 = the second
 MAP_PROP_SIZE = 13             # NPC bank, 12 = the first of its chests in the chest numbers
 MOON_SIZE = 64                 # cells across the third world
+PARTY_STEPS = {0xC0: (0, -1), 0xC1: (1, 0), 0xC2: (0, 1), 0xC3: (-1, 0)}       # an event's steps of the party
 NPC_SLOTS = 12                 # the objects an event can name (00-BF)
 NPC_SPRITES = 0x12F000         # each NPC id's sprite (LoadNPCGfx)
 EVENT_TEXT2 = 0x13A700, 0x13A500       # event dialogue 2: its text and its pointers
@@ -536,7 +538,8 @@ class Rom:
         out = {}
         for asset, base in (("mapTriggers1", 0), ("mapTriggers2", MAP_BANK)):
             for k, (s, e) in enumerate(self.records(asset)):
-                out[base + k] = self._trigger_rows(s, e, base)
+                rows = self._trigger_rows(s, e, base)       # (the last map's list has no next one to end it: what follows isn't rows)
+                out[base + k] = rows if all(max(r[:2]) < ROOM_CELLS for r in rows) else []
         for w, (s, e) in enumerate(self.world_records()):
             out[WORLD_MAP + w] = self._trigger_rows(s, e, MAP_BANK if w else 0)
         return out
@@ -662,6 +665,42 @@ def warp_commands(rom):
     """[(event, SNES map, x, y)]: every warp command of every event."""
     return [(e, *at) for e in range(1, len(rom.events)) for pos, op, n in walk(rom.code, rom.events[e], rom.dl)
             if (at := warp_at(rom.code, pos, op, n))]
+
+
+def steps_off(rom):
+    """{event: addresses}: the party's steps that take it off the edge of the room the event warped it to, where the event leaves
+    it there. The game then takes the party back to the cell the warp took it from (trigger.asm, CheckTriggerSub)."""
+    out = {}
+    for e in range(1, len(rom.events)):
+        at, steps = None, []
+        for pos, op, n in walk(rom.code, rom.events[e], rom.dl):
+            if to := warp_at(rom.code, pos, op, n):
+                at, steps = None if is_world(to[0]) else to[1:], []
+            elif at and op in PARTY_STEPS:
+                at = at[0] + PARTY_STEPS[op][0], at[1] + PARTY_STEPS[op][1]
+                if not (0 <= at[0] < ROOM_CELLS and 0 <= at[1] < ROOM_CELLS):
+                    steps.append(pos)
+        if at and steps and not (0 <= at[0] < ROOM_CELLS and 0 <= at[1] < ROOM_CELLS):
+            out[e] = steps
+    return out
+
+
+def returns(rom, maps, added, closed):
+    """The package's "returns": {a step off the room's edge: {the SNES map its event began on: [PR map, point]}}, the point by the
+    trigger that starts the event (the party stands before a person it talks to)."""
+    tiles, people = rom.triggers_scripts(), rom.npc_scripts()
+    off, out = steps_off(rom), {}
+    began = [(m, x, y, tiles[a]) for m, rows in rom.map_triggers().items() for x, y, kind, a, _b, _c in rows
+             if kind == "event" and a < len(tiles)] + \
+            [(m, x, y + 1, people[s]) for m, rows in rom.npcs().items() for _slot, s, x, y in rows if s < len(people)]
+    for m, x, y, cases in began:
+        for _conds, e in cases[0]:
+            rows = maps.get(str(m), {}).get("rooms", [])
+            if e in off and not any(str(m) in out.get(str(pos), {}) for pos in off[e]) \
+                    and (w := FE.landing(rows, m, x, y, added, closed=(x, y) in closed(m))):
+                for pos in off[e]:
+                    out.setdefault(str(pos), {})[str(m)] = w[:2]
+    return out
 
 
 def quiet_on_arrival(conds):
@@ -807,6 +846,20 @@ def door_scripts(room):
     return list(out.values())
 
 
+def closed_cells(data, vanilla=None):
+    """map -> {(x, y)}: the cells of an SNES map nobody walks on; a world's: none."""
+    from ff4_maps import MAPS, Maps
+    maps = Maps(data, vanilla)
+
+    def closed(m):
+        if m >= MAPS:
+            return frozenset()
+        tileset, bg1, _bg2, _p = maps.map(m)
+        props = maps.tile_props(tileset)
+        return frozenset((x, y) for y, row in enumerate(bg1) for x, v in enumerate(row) if not props[v & 0x7F][0] & 7)
+    return lru_cache(maxsize=None)(closed)
+
+
 def secret_doors(maps, layouts, props):
     """Give each room row of the package the doors D5 can open in it: "doors": [[SNES x, y, script, flag category, flag]],
     each on a door tile of the mod's own map. -> how many."""
@@ -905,7 +958,7 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     if vrom is not None:
         tally["people_gone"] = NS.left_behind(rom, vrom, maps, owned)
     # warps and PR ops, per command
-    warps, ops, added_points, scene_lists = {}, {}, {}, rom.scene_lists()
+    warps, ops, added_points, scene_lists, closed = {}, {}, {}, rom.scene_lists(), closed_cells(data, vanilla)
 
     def teach(k, spells_, comment):
         who = ",".join(map(str, (spell_lists or {}).get(k, ())))
@@ -919,7 +972,8 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
             rows = maps.get(str(dest), {}).get("rooms", [])[:1 if is_world(dest) else None]
             if rows:
                 x, y = wrapped(dest, x, y, rows[0])
-            w = FE.landing(rows, dest, x, y, added_points, None if is_world(dest) else rom.code[pos + 2] >> 6) or warp(dest, x, y)
+            w = FE.landing(rows, dest, x, y, added_points, None if is_world(dest) else rom.code[pos + 2] >> 6,
+                           closed=(x, y) in closed(dest)) or warp(dest, x, y)
             if w:
                 warps[str(pos)] = w
         elif op == 0xD9:
@@ -953,6 +1007,8 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
              "init_bits": {"first": 0, "hex": rom.init_bits().hex()}}
     if whole and (start := FE.start(rom.code, rom.events, dl, warps, NEW_GAME_EVENT)):
         extra["start"] = start
+    if back := returns(rom, maps, added_points, closed):
+        extra["returns"] = back
     if added_points:
         extra["added_points"] = C.points_document(added_points)
     extra["world_arrivals"] = FE.world_arrivals(maps, extra.get("added_points", {}))

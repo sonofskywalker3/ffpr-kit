@@ -221,6 +221,9 @@ namespace PrKit.Events
         // warps back to the parent map (their addresses) land by the SNES map the event runs in: that map's parent arrival
         public readonly HashSet<int> ParentWarps = new HashSet<int>();
         public readonly Dictionary<int, (int PrMap, int Point, int SnesMap)> Parents = new Dictionary<int, (int, int, int)>();
+        // a party step that ends off the room's edge (its command's address): once the event is over the SNES game takes the
+        // party back to where the event's warp took it from -> that SNES map's PR map and point by the event's own trigger
+        public readonly Dictionary<int, Dictionary<int, (int PrMap, int Point)>> Returns = new Dictionary<int, Dictionary<int, (int, int)>>();
 
         // world map (SNES) -> its arrival points: the SNES cell each stands on, its PR map and point (WorldReturn)
         public readonly Dictionary<int, List<(int X, int Y, int PrMap, int Point)>> WorldArrivals = new Dictionary<int, List<(int, int, int, int)>>();
@@ -464,6 +467,10 @@ namespace PrKit.Events
             if (e.TryGetProperty("warps", out var wp))
                 foreach (var x in wp.EnumerateObject())
                     p.Warps[int.Parse(x.Name)] = (x.Value[0].GetInt32(), x.Value[1].GetInt32(), x.Value[2].GetInt32());
+            if (e.TryGetProperty("returns", out var rt))
+                foreach (var x in rt.EnumerateObject())
+                    p.Returns[int.Parse(x.Name)] = x.Value.EnumerateObject()
+                        .ToDictionary(v => int.Parse(v.Name), v => (v.Value[0].GetInt32(), v.Value[1].GetInt32()));
             if (e.TryGetProperty("parents", out var pa) && pa.ValueKind == JsonValueKind.Object)
             {
                 if (pa.TryGetProperty("warps", out var pw))

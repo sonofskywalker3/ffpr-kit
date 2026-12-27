@@ -62,6 +62,7 @@ static class Program
         Test("event VM: where 'no' goes on, a lost battle, a black screen, operands by the map", EventVmFf4);
         Test("event VM: tells which events begin", EventVmBegan);
         Test("event package: what the party must ride for a step trigger", EventPackageRiding);
+        Test("event package: the way back after a step off a room", EventPackageReturns);
         Test("event package: a battle group's second formation", EventPackageRareBattle);
         Test("event package: the SNES map a door leads to, by its cell and the story", EventPackageLeadsTo);
         Test("seed runs: the clock, its record and how it ends", RunChecks.Clock);
@@ -760,6 +761,22 @@ static class Program
         Eq("1.show map 1.hide", Run("F40111FE05010100" + "11FF", 5, false).Done.Replace("npc_bit_set ", ""), "the next map reads the switch");
         Eq("12.hide map 12.hide 12.show map", Run("C0FE05010100C1FE05010100FF", 5, false).Done, "the party's figure stays hidden");
         Eq("fade_out fade_in fade_out", Run("FD01FD02DAFF", 5, false).Done, "one that ends lit");
+    }
+
+    // a step off the room's edge: the way back by the SNES map the event began on; the state's map sets follow the party
+    static void EventPackageReturns()
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse("""
+            {"code": "", "returns": {"30": {"7": [470, 3], "9": [471, 1]}}, "map_sets": {"second": [300], "second_kept": []}}
+            """);
+        var p = PrKit.Events.SnesEventPackage.Parse(doc.RootElement);
+        Eq("(470, 3) (471, 1) 1", $"{p.Returns[30][7]} {p.Returns[30][9]} {p.Returns.Count}", "a room for each map the event begins on");
+        using var dd = System.Text.Json.JsonDocument.Parse("""{"game": "t", "bit_count": 16, "ops": {}}""");
+        var d = PrKit.Events.SnesEventDialect.Parse(dd.RootElement);
+        var vm = new PrKit.Events.SnesEventVm(d, p, new PrKit.Events.SnesEventState(d.BitCount, d.WordCount), new LosingHost()) { SnesMap = 300 };
+        vm.State.OnMap[5] = true;
+        vm.Moved(7);
+        Eq("7 0", $"{vm.SnesMap} {vm.State.OnMap.Count}", "the party on the map it came from, whose people are read again");
     }
 
     static void EventPackageRiding()

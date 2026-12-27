@@ -101,6 +101,9 @@ namespace PrKit.Events
             OpeningMap = null;
             afterWarp.Clear();
             Landing = null;
+            left = null;
+            steppedOff = null;
+            returning = null;
             playing = false;
             battleError = null;
             nameKept = null;
@@ -214,6 +217,7 @@ namespace PrKit.Events
                     }
                 case "actor":
                     Actor(vm, ins);
+                    if (p.Returns.TryGetValue(ins.Addr, out var ways)) steppedOff = ways;
                     if (ins.Wait) Mark(ins);
                     return null;
                 case "actor_wait": script.Add("FinishPuppet"); Mark(ins); return null;
@@ -528,6 +532,15 @@ namespace PrKit.Events
                 Log?.Invoke($"warp: SNES map {w.SnesMap} -> PR map {w.PrMap} point {w.Point} (already on the opening map)");
                 return null;
             }
+            left = null;
+            steppedOff = null;
+            return ToMap(vm, w, $"SNES {ins.Name} {ins.Addr:X6}", ins.Arg("parent") == 0, () => Arrive(vm, ins, w));
+        }
+
+        // the PR map change to a package's arrival, once what gathered has played; then arrived() in the new room.
+        // keep: Teleport's world spot stays the one noted before
+        SnesEventWait ToMap(SnesEventVm vm, (int PrMap, int Point, int SnesMap) w, string why, bool keep, Action arrived)
+        {
             int stage = 0, frame = 0, from = -1;
             bool off = false;
             return new SnesEventWait(() =>
@@ -538,11 +551,13 @@ namespace PrKit.Events
                     case 0:
                         Pump();
                         if (!Idle) return false;
+                        if (left == null && SnesEventRunner.PlayerCell() is { } stood && FieldMaps.Active is { } room)
+                            left = (room.MapId, vm.SnesMap, stood, Quantity(vm, "facing") ?? 2);
                         // off what the party rides first, as the remaster's own scenes do before a map change
                         if (!off && Quantity(vm, "riding") is int ridden && ridden > 0 && vm.Package.RideOff.TryGetValue(ridden, out var down))
                         {
                             off = true;
-                            script.AddRaw(down.Main, down.Blocks, $"SNES {ins.Name} {ins.Addr:X6}: off vehicle {ridden}");
+                            script.AddRaw(down.Main, down.Blocks, $"{why}: off vehicle {ridden}");
                             return false;
                         }
                         var ep = Object.FindObjectOfType<MainGame>()?.eventProcedure;
@@ -551,7 +566,7 @@ namespace PrKit.Events
                         var ld = new LoadData();
                         ld.NextMapData(w.PrMap, w.Point, ViewType.Normal);
                         SnesRoomSong.Leaving(w.SnesMap);
-                        if (ins.Arg("parent") == 0) WorldReturn.Keep();
+                        if (keep) WorldReturn.Keep();
                         ep.EventGotoMap(ld, false, false);
                         Log?.Invoke($"warp: SNES map {w.SnesMap} -> PR map {w.PrMap} point {w.Point}");
                         stage = 1; frame = 0;
@@ -560,10 +575,52 @@ namespace PrKit.Events
                         var now = FieldMaps.Active;
                         bool there = now != null && now.Value.MapId == w.PrMap && now.Value.Revision != from;
                         if (!there || MapScripts.Busy) return frame > 1800;
-                        Arrive(vm, ins, w);
+                        arrived();
                         return true;
                 }
             });
+        }
+
+        // where the event's last warp took the party from: the PR room, its SNES map, the cell and the way it faced
+        (int PrMap, int SnesMap, (int X, int Y) Cell, int Facing)? left;
+        Dictionary<int, (int PrMap, int Point)> steppedOff;     // the event walked the party off the room's edge: its ways back
+        SnesEventWait returning;
+        public bool Returning => returning != null;
+
+        // An event that ends with the party off the room's edge: the SNES game takes it back to the very cell the event's
+        // warp took it from, turned round. The way back lands by the event's trigger; the party is put on its own cell from
+        // there. -> whether nothing is left to do
+        public bool Returned(SnesEventVm vm)
+        {
+            if (returning == null)
+            {
+                if (left is not { } at || steppedOff == null || !steppedOff.TryGetValue(at.SnesMap, out var to)) return true;
+                Log?.Invoke($"the party left the room by its edge: back to SNES map {at.SnesMap}");
+                Landing = null;
+                bool placed = false;
+                var go = ToMap(vm, (to.PrMap, to.Point, at.SnesMap), "the way back", true, () =>
+                {
+                    vm.Moved(at.SnesMap);
+                    Room = vm.Package.ByPrMap(to.PrMap, at.SnesMap)?.Pr;
+                    SnesEventRouter.Arrived(to.PrMap, at.SnesMap);
+                    SnesEventRouter.Settle();
+                    SnesRoomSong.Entered(at.SnesMap, true);
+                    var ops = new List<PrScriptBuilder.Op>();
+                    if (at.PrMap == to.PrMap) ops.Add(PrScriptBuilder.Make("SetPos", new object[] { at.Cell.X, at.Cell.Y }));
+                    ops.Add(PrScriptBuilder.Make("LookAt", new object[] { at.Facing ^ 2 }));
+                    script.Puppet(-1001, ops, true, "the party back where it stood");
+                });
+                returning = new SnesEventWait(() =>
+                {
+                    if (!placed) { placed = go.Poll(); return false; }
+                    Pump();
+                    return Idle;
+                });
+            }
+            if (!returning.Poll()) return false;
+            returning = null;
+            steppedOff = null;
+            return true;
         }
 
         // test runs: a SysCall that records where everyone stands once the script gets past it (SnesEventRunner.Positions),

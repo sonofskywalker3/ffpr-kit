@@ -42,10 +42,11 @@ namespace PrKit.Events
                 if (Vm.Running) Vm.Tick();
                 else if (finishing && Host.Idle)
                 {
+                    if (Host.PositionMarks && !Host.Returning) Vm.Trace.Add("pos", "end " + Positions());
+                    if (!Host.Returned(Vm)) return;
                     finishing = false;
                     Host.EndEventState();
                     SnesEventPrHost.AfterEvent?.Invoke();
-                    if (Host.PositionMarks) Vm.Trace.Add("pos", "end " + Positions());
                     Kit.Info($"[snesev] done: {Vm.Steps} instructions, {Host.Scripts} PR scripts" + (Vm.Error != null ? $", error {Vm.Error}" : ""));
                     SnesEventRouter.EventDone(Vm.Error == null ? Host.Landing : null);
                 }

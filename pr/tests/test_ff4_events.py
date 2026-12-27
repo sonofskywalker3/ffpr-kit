@@ -43,6 +43,16 @@ class WalkTest(unittest.TestCase):
     def test_skip_past_an_end(self):
         self.assertEqual(self.ops([0xFC, 5, 1, 0xFF, 0xF2, 8, 0xFF]), [(0, 0xFC), (3, 0xFF), (4, 0xF2), (6, 0xFF)])
 
+    def test_steps_off_the_room(self):
+        # event 1 (a warp to room 5's (31, 31), a step down) leaves the party off the room; 2 steps back in; 3 goes on to a world
+        warp, down, up, end = [0xFE, 5, 31, 31, 0], [0xC2], [0xC0], [0xFF]
+        code, events = [], [0]
+        for body in (warp + down, warp + down + up, warp + down + [0xFE, 0xFB, 1, 1, 0]):
+            events.append(len(code))
+            code += body + end
+        rom = type("Rom", (), {"code": bytes(code), "events": events, "dl": self.dl})
+        self.assertEqual(EV.steps_off(rom), {1: [5]})
+
     def test_dialect_rows(self):
         ops = self.dl["ops"]
         self.assertEqual((ops["F8"]["no_after"], ops["F8"]["no_from"]), (0xFF, 1))
@@ -87,7 +97,7 @@ class OriginalGameTest(unittest.TestCase):
 
     def test_people_by_the_rooms_list(self):
         r = self.r
-        self.assertEqual(sum(map(len, r.npcs().values())), 1595)
+        self.assertEqual(sum(len(rows) for m, rows in r.npcs().items() if m < EV.MAP_COUNT - 1), 1595)
         # room 0ED's properties name the second bank, below room 256
         self.assertIn(0xED, r.second_bank())
         self.assertTrue(all(n >= 256 for _s, n, _x, _y in r.npcs()[0xED]))
@@ -100,7 +110,7 @@ class OriginalGameTest(unittest.TestCase):
         self.assertTrue(same)
         self.assertTrue(all(r.map_triggers()[m] == [] for m in same))
         # the property that numbers a room's chests agrees with its rows, but for rooms whose chests the game never opens
-        off = [m for m in range(EV.MAP_COUNT - 1) if r.chest_rows(m) != sum(t[2] == "chest" for t in r.map_triggers().get(m, []))]
+        off = [m for m in range(EV.MAP_COUNT - 2) if r.chest_rows(m) != sum(t[2] == "chest" for t in r.map_triggers().get(m, []))]
         self.assertLessEqual(len(off), 11)
 
     def test_a_cell_past_the_moon_s_edge(self):
