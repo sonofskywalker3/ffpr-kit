@@ -50,7 +50,7 @@ namespace PrKit
 
         sealed class Fight
         {
-            public int N, Party, Acts, ActsThen, Down, All, Hp = -1;
+            public int N, Party, Acts, ActsThen, Raises, Down, All, Hp = -1;
             public string End = "None", Phase = "", Case = "";
             public float Began, Game, StillNow, Still, Said, HurtAt;
             public bool Over, Held, NoBlows;
@@ -73,7 +73,7 @@ namespace PrKit
         const float Between = 4f;           // ... between two of those attacks in a battle fought without blows, once somebody else has acted
         const float Alone = 20f;            // ... and when nobody has: each attack takes the front of the queue, and a monster that is down
                                             // falls (or takes its next form) in a turn of its own
-        const int Misses = 3;               // so many of those attacks, and the rest of the battle is fought without blows
+        const int Misses = 3;               // so many of those attacks, or monsters raised, and the rest of the battle is fought without blows
         static bool on, auto, flee, registered;
         static int count;
         static string caseName = "";
@@ -208,7 +208,7 @@ namespace PrKit
                 string key = $"{u.UniqueId}:{id}";
                 bool alive = (u.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 0) > 0;
                 if (!alive) f.Dead.Add(key);
-                else if (f.Dead.Remove(key)) f.Raised[key] = f.Game;
+                else if (f.Dead.Remove(key)) { f.Raised[key] = f.Game; if (++f.Raises >= Misses) f.NoBlows = true; }
                 bool raising = f.Raised.TryGetValue(key, out float at) && f.Game - at < RaiseShown;
                 Count(f.Unseen, key, alive && !look.Drawn && !raising);
                 Count(f.Outside, key, alive && look.Drawn && !look.Inside);

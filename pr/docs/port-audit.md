@@ -346,7 +346,7 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
   the game. An event the game doesn't come back from (the last fight, its ending) is the last of its launch, played to
   the end of the battle. When the party's blows have hurt nobody for 40 s of the game (three images of a monster, where
   only a hit on all three counts), it makes one attack on everybody; the record's `all` counts them. After three of
-  those (Omega dodges nearly every blow), and in a battle a monster begins again (`Restart`: Omniscient, at any blow of
+  those (Omega dodges nearly every blow), after three monsters raised by another (Purobolos), and in a battle a monster begins again (`Restart`: Omniscient, at any blow of
   a weapon), the party fights on with that attack alone. It leaves the monsters room for a turn between two of
   them: one that is down falls, or takes its next form, in a turn of its own (the Sandworm's holes).
 - **Where a case starts**: from its trigger as the walker does, except that a step trigger whose object is an NPC's too
