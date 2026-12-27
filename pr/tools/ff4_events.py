@@ -17,8 +17,10 @@ tools/event_vm_data.py gives it FF6:
             entities, warps to PR arrival points, formations -> PR parties, and PR ops for commands the host has
             no primitive for (party joins and leaves: the PR's own SysCalls).
 
-FF IV's event state: event switches 0-255 are VM bits 0-255; NPC switches (NPC ids 0-511: maps 256 and up use
-the second 256) are bits 256-767. A map's NPC slot n is event object n.
+FF IV's event state: event switches 0-255 are VM bits 0-255; NPC switches (NPC ids 0-511) are bits 256-767. A map's
+NPC slot n is event object n. NPC lists, NPC scripts and NPC switches come in two banks of 256: the second is for maps
+256 and up and for the maps whose own properties say so (Rom.second_bank); a world map keeps the bank of the room the
+party left. Battles have their two banks by the map's number alone.
 
 Dialogue ids (the dialect's operand adjustments make them): event dialogue 1 = 0-511 (F0, F1 = 256+, F8), event
 dialogue 2 = 0x1000+, battle = 0x8000+, map dialogue = 0x10000 + map * 256 + n (EF; EE indexes the talking NPC's
@@ -61,6 +63,14 @@ DLG_BATTLE = 0x8000
 DLG_MAP = 0x10000
 MAP_BANK = 256                 # maps 256 and up: the second NPC, battle and layout bank
 WORLD = {0xFB: 0, 0xFC: 1, 0xFD: 2}    # map bytes for the overworld, underground, moon
+WORLD_MAP = 0x1FB              # SNES map of the overworld (world n: WORLD_MAP + n), as the alignment numbers them
+MAP_COUNT = 383                # rooms with properties
+MAP_PROPS = 0x159C84           # their properties, 13 bytes each: 3 = the NPC list, 7 = the song, 10 bit 7 = the second
+MAP_PROP_SIZE = 13             # NPC bank, 12 = the first of its chests in the chest numbers
+MOON_SIZE = 64                 # cells across the third world
+NPC_SLOTS = 12                 # the objects an event can name (00-BF)
+EVENT_TEXT2 = 0x13A700, 0x13A500       # event dialogue 2: its text and its pointers
+NEW_GAME = 0x12F200, 64, 0x12F240, 32  # a new game's NPC switches and event switches: address, bytes
 
 
 # --- dialect -------------------------------------------------------------------------------------------------------
@@ -108,8 +118,8 @@ OPS = {
     0xF1: ("line_hi", "message", [_a("dlg", add=256)]),
     0xF2: ("bit_set", "event_bit", [_a("bit")]),
     0xF3: ("bit_clear", "event_bit", [_a("bit")]),
-    0xF4: ("npc_bit_set", "event_bit", [_a("bit", add=NPC_BIT, map_bank=[MAP_BANK, 256])]),
-    0xF5: ("npc_bit_clear", "event_bit", [_a("bit", add=NPC_BIT, map_bank=[MAP_BANK, 256])]),
+    0xF4: ("npc_bit_set", "event_bit", [_a("bit", add=NPC_BIT, map_set=["second_bank", 256])]),
+    0xF5: ("npc_bit_clear", "event_bit", [_a("bit", add=NPC_BIT, map_set=["second_bank", 256])]),
     0xF6: ("line2", "message", [_a("dlg", add=DLG_EVENT2)]),
     0xF7: ("item_select", "unsupported", [_a("item")]),
     0xF8: ("ask", "ask", [_a("dlg", add=256)]),
@@ -118,14 +128,22 @@ OPS = {
     0xFB: ("sound", "sound", [_a("sound")]),
     0xFC: ("fc", "unsupported", [_a("value")]),
     0xFD: ("cinematic", "unsupported", [_a("cinematic")]),
-    0xFE: ("map", "warp", [_a("map", at=1, plus=[[4, 0x80, 256]]), _a("x", at=2, mask=0x3F), _a("dir", at=2, mask=0xC0, shift=6),
-                           _a("y", at=3), _a("vehicle", at=4, mask=0x1F), _a("flags", at=4, mask=0x60)]),
+    0xFE: ("map", "warp", [_a("map", at=1, plus=[[4, 0x80, 256]], means={str(k): 0x100 + k for k in WORLD}),
+                           _a("x", at=2, mask=0x3F, whole_if=[1, min(WORLD)]), _a("dir", at=2, mask=0xC0, shift=6),
+                           _a("y", at=3), _a("vehicle", at=4, mask=0x1F), _a("dark", at=4, mask=0x20, shift=5),
+                           _a("flags", at=4, mask=0x60)]),
     0xFF: ("end", "end", []),
 }
 
+# More of a command's row. "no_after": a yes/no line answered "no" goes on after the next byte of this value ("no_from"
+# bytes past the command), whatever command that byte belongs to (FindEventTerminator)
+ROW_EXTRA = {0xF8: {"no_after": 0xFF, "no_from": 1}}
+
 # Rows for commands a mod adds (its own handler in the command table), by the handler's shape (extensions()):
 #  skip_if  the handler reads its operand byte, tests that event switch and moves the script pointer ($09D3): skip
-#           `skip` bytes when switch (b & 7F) is clear (b < 80) or set (b >= 80). A known mod's FC is one.
+#           `skip` bytes when switch (b & 7F) is clear (b < 80) or set (b >= 80). A known mod's FC is one; it ends the
+#           event instead when the last fight was lost ("lost_ends").
+EXT_EXTRA = {"skip_if": {"lost_ends": True}}
 EXT_ROWS = {
     "skip_if": ("skip_if", "skip_if", [_a("bit", at=1, mask=0x7F), _a("set", at=1, mask=0x80, shift=7), _a("skip", at=2)], 3),
 }
@@ -172,10 +190,11 @@ def dialect(ext=None):
         if code == 0xFF:
             size = 1
         ops[f"{code:02X}"] = {"name": name, "flow": "end" if prim == "end" else "next", "cls": "", "prim": prim,
-                              "size": size, "args": args}
+                              "size": size, "args": args, **ROW_EXTRA.get(code, {})}
     for code, kind in sorted((ext or {}).items()):
         name, prim, args, size = EXT_ROWS[kind]
-        ops[f"{code:02X}"] = {"name": name, "flow": "next", "cls": "mod", "prim": prim, "size": size, "args": args}
+        ops[f"{code:02X}"] = {"name": name, "flow": "next", "cls": "mod", "prim": prim, "size": size, "args": args,
+                              **EXT_EXTRA.get(kind, {})}
     return {
         "game": "ff4", "version": VERSION,
         "address_bank": 0, "dialog_mask": 0xFFFFFF,
@@ -184,6 +203,11 @@ def dialect(ext=None):
         "frame_rate": 60.0988,
         # no object queues; the party is object 12 (C0-CF), NPC slots 0-11
         "queue": {"first": -1, "last": -1, "party_first": 12, "camera": -1, "npc_first": 0},
+        # the overworld keeps the NPC bank of the room the party left; the other worlds have the second
+        "map_set_keeps": [WORLD_MAP],
+        # a trigger fires once the party has stood on a cell without one since the last ($D6): an event a step started
+        # doesn't start the trigger its warp lands on, a talk's does
+        "trigger_rearms": True,
         "actions": {"dirs": DIRS},
         "byte_actions": {"first": 0x00, "last": 0xCF, "obj_shift": 4, "action_mask": 0x0F,
                          "tables": {"default": NPC_ACTIONS, "12": PARTY_ACTIONS}},
@@ -213,6 +237,23 @@ def size_at(code, pos, dl):
     return row["size"]
 
 
+def no_target(code, pos):
+    """Where the event goes on after "no" to the yes/no line (F8) at pos, or None: past the next FF, looked for from the
+    second byte after the command (field/event.asm FindEventTerminator)."""
+    x = ROW_EXTRA[0xF8]
+    j = code.find(bytes([x["no_after"]]), pos + 2 + x["no_from"])
+    return j + 1 if j >= 0 else None
+
+
+def branch_reach(code, pos, op, n):
+    """The furthest address a branching command can go on at, or None: "no" to a yes/no line, and a mod's skip_if."""
+    if op == 0xF8:
+        return no_target(code, pos)
+    if op == 0xFC and n == 3:
+        return pos + 3 + code[pos + 2]
+    return None
+
+
 walk = FE.walk
 
 
@@ -223,7 +264,7 @@ def is_actor(op):
 def cases(raw, npc=False):
     """A trigger or NPC script -> ([(conds [(bit, set)], event)], the NPC's own texts). FF IV's ExecTriggerScript /
     ExecNPCScript: a case is switch bytes (FE n: n set; n: n clear) then FF event; an NPC script's texts follow its
-    last case's event."""
+    last case's event (the last FF of the script)."""
     raw = bytes(raw)
     texts = []
     if npc and 0xFF in raw:
@@ -244,6 +285,18 @@ def cases(raw, npc=False):
             conds.append((c, False))
             i += 1
     return out, texts
+
+
+def can_fail(cs):
+    """Whether some state of the switches a case list reads makes every one of its cases fail."""
+    bits = sorted({b for conds, _e in cs for b, _set in conds})
+    if not cs or any(not conds for conds, _e in cs):
+        return False
+    for n in range(1 << len(bits)):
+        on = {b: bool(n >> k & 1) for k, b in enumerate(bits)}
+        if not any(all(on[b] == want for b, want in conds) for conds, _e in cs):
+            return True
+    return False
 
 
 # The tables an event run reads: (name, pointer table, data base, count). A mod may move any of them; where the
@@ -296,7 +349,7 @@ class Rom:
         self.g = F4.Game(data)
         self.img = self.g.img
         self.data = data = self.img.data
-        van = vanilla if vanilla is not None else data
+        self.van = van = vanilla if vanilla is not None else data
         self.ext, self.notes = extensions(data, van) if vanilla is not None else ({}, [])
         self.dl = dialect(self.ext)
         self.at = {}
@@ -321,67 +374,144 @@ class Rom:
         return self.data[off] | self.data[off + 1] << 8
 
     def records(self, name):
-        """[(start, end)] file offsets of a pointer table's records (each ends where the next distinct one starts)."""
+        """[(start, end)] file offsets of a pointer table's records, each up to where the next pointer goes, as the game
+        reads them: of two pointers to one place the first is an empty record. Where the next pointer goes back, a
+        record ends at the next start further on; the last one of the data ends with vanilla's asset, or (a mod wrote
+        past that) with its first case, the least a list can be."""
         ptr, base, count = self.at[name]
         b = lorom(base)
+        # (map triggers 1 and 2 are one table of the game's code, in two halves of the rip)
+        shared = [(p2, c2) for p2, b2, c2 in self.at.values() if b2 == base]
         starts = [b + self.word(lorom(ptr) + 2 * k) for k in range(count)]
-        # tables sharing the data (map triggers 1 and 2) end each other's records; an unmoved table ends at its asset's end
-        bounds = set(starts)
-        for other, (p2, b2, c2) in self.at.items():
-            if other != name and b2 == base:
-                bounds.update(b + self.word(lorom(p2) + 2 * k) for k in range(c2))
-        bank_end = (b // 0x8000 + 1) * 0x8000
-        if base == TABLES[name][1]:
-            names = [n for n, v in TABLES.items() if v[1] == base]
-            bank_end = min(bank_end, max(self.img.rip.span(n)[1] for n in names))
-        order = sorted(bounds)
-        nxt = {s: (order[i + 1] if i + 1 < len(order) else bank_end) for i, s in enumerate(order)}
-        return [(s, min(nxt[s], bank_end) if s < bank_end else s) for s in starts]
+        after = [b + self.word(lorom(p2)) for p2, _c in shared if p2 == ptr + 2 * count]
+        bounds = sorted({b + self.word(lorom(p2) + 2 * k) for p2, c2 in shared for k in range(c2)})
+        asset_end = max(self.img.rip.span(n)[1] for n, v in TABLES.items() if v[1] == base) if base == TABLES[name][1] else 0
+        out = []
+        for s, e in zip(starts, starts[1:] + (after or [None])):
+            if e is None or e < s:
+                e = next((x for x in bounds if x > s), None) or (asset_end if s < asset_end else self.data.find(b"\xff", s) + 2)
+            out.append((s, e))
+        return out
+
+    # --- maps ---
+
+    @lru_cache(maxsize=None)
+    def map_props(self):
+        """[13 bytes] of every room's properties, where the ROM's own loader reads them."""
+        a = lorom(relocated(self.data, self.van, MAP_PROPS))
+        return [bytes(self.data[a + MAP_PROP_SIZE * m:a + MAP_PROP_SIZE * (m + 1)]) for m in range(MAP_COUNT)]
+
+    @lru_cache(maxsize=None)
+    def second_bank(self):
+        """{SNES map}: the maps whose NPC list, scripts and switches are the second 256's: the maps from 256 up, the maps
+        with bit 7 of property byte 10, and the worlds below and above."""
+        return frozenset({m for m, p in enumerate(self.map_props()) if m >= MAP_BANK or p[10] & 0x80} | {WORLD_MAP + 1, WORLD_MAP + 2})
+
+    def chest_rows(self, m):
+        """How many of room m's trigger rows are chests: they come first, and the next room's first chest number says how
+        many there are (property byte 12)."""
+        props = self.map_props()
+        return (props[m + 1][12] - props[m][12]) & 0xFF if m + 1 < len(props) else 0
+
+    def _case_lists(self, name, npc=False):
+        """[(cases, texts)] of a table of case lists. A list whose cases can all fail runs what the game's loop then
+        reads as its event: the byte after the last case (an NPC's first text, or the next list's first byte)."""
+        out = []
+        for s, e in self.records(name):
+            if e <= s:              # an empty list: the game reads on into the next one
+                e = next((x for t, x in self.records(name) if t == s and x > s), s)
+            cs, texts = cases(self.data[s:e], npc=npc)
+            if can_fail(cs):
+                past = texts[0] if texts else self.data[e]
+                cs = cs + [([], past)]
+            out.append((cs, texts))
+        return out
 
     @lru_cache(maxsize=None)
     def triggers_scripts(self):
-        return [cases(self.data[s:e]) for s, e in self.records("triggerScript")]
+        return self._case_lists("triggerScript")
 
     @lru_cache(maxsize=None)
     def npc_scripts(self):
-        return [cases(self.data[s:e], npc=True) for s, e in self.records("npcScript")]
+        return self._case_lists("npcScript", npc=True)
 
     @lru_cache(maxsize=None)
-    def npcs(self):
-        """{map: [(slot, npc id 0-511, x, y)]} from the NPC properties (4-byte records; a 0 NPC byte ends a map's list)."""
-        out = {}
-        for m, (s, e) in enumerate(self.records("npcProperties")):
-            rows = []
-            for j in range(s, e - 3, 4):
-                if self.data[j] == 0:
-                    break
-                rows.append((len(rows), self.data[j] + (MAP_BANK if m >= MAP_BANK else 0), self.data[j + 1] & 0x3F, self.data[j + 2] & 0x3F))
+    def npc_rows(self):
+        """{room: [(slot, npc id 0-511, x, y, flags, looks)]} as InitNPCs reads them: the list its properties name, up to a 0
+        NPC byte. flags: the bits above the x, looks: the row's last byte."""
+        recs, out = self.records("npcProperties"), {}
+        for m, p in enumerate(self.map_props()):
+            bank = MAP_BANK if m in self.second_bank() else 0
+            rows, j = [], recs[p[3] + bank][0] if p[3] + bank < len(recs) else None
+            while j is not None and self.data[j] and len(rows) < NPC_SLOTS:
+                n, x, y, look = self.data[j:j + 4]
+                rows.append((len(rows), n + bank, x & 0x3F, y, x & 0xC0, look))
+                j += 4
             out[m] = rows
         return out
 
+    def npcs(self):
+        """{room: [(slot, npc id 0-511, x, y)]}."""
+        return {m: [r[:4] for r in rows] for m, rows in self.npc_rows().items()}
+
     @lru_cache(maxsize=None)
     def map_triggers(self):
-        """{map: [(x, y, kind, a, b, c)]}: kind "event" (a = trigger script), "chest", "exit" (a = map, b = x, c = y)."""
+        """{map: [(x, y, kind, a, b, c)]}: kind "event" (a = trigger script), "chest", "exit" (a = map, b = x, c = y).
+        The rooms, and the worlds (WORLD_MAP + n), whose triggers only a party on foot sets off."""
         out = {}
         for asset, base in (("mapTriggers1", 0), ("mapTriggers2", MAP_BANK)):
             for k, (s, e) in enumerate(self.records(asset)):
-                raw = self.data[s:e]
-                rows = []
-                for j in range(0, len(raw) - 4, 5):
-                    x, y, mm, b3, b4 = raw[j:j + 5]
-                    if mm == 0xFF:
-                        rows.append((x, y, "event", b3, 0, 0))
-                    elif mm == 0xFE:
-                        rows.append((x, y, "chest", b3, b4, 0))
-                    elif mm >= 0xFB:
-                        rows.append((x, y, "exit", 0x100 + mm, b3, b4))     # a world map: 0x1FB-0x1FD
-                    else:
-                        rows.append((x, y, "exit", mm + base, b3 & 0x3F, b4))
-                out[base + k] = rows
+                out[base + k] = self._trigger_rows(s, e, base)
+        for w, (s, e) in enumerate(self.world_records()):
+            out[WORLD_MAP + w] = self._trigger_rows(s, e, MAP_BANK if w else 0)
         return out
 
+    def _trigger_rows(self, s, e, bank):
+        rows = []
+        for j in range(s, e - 4, 5):
+            x, y, mm, b3, b4 = self.data[j:j + 5]
+            if mm == 0xFF:
+                rows.append((x, y, "event", b3, 0, 0))
+            elif mm == 0xFE:
+                rows.append((x, y, "chest", b3, b4, 0))
+            elif mm >= 0xFB:
+                rows.append((x, y, "exit", 0x100 + mm, b3, b4))     # a world map: 0x1FB-0x1FD
+            else:
+                rows.append((x, y, "exit", mm + bank, b3 & 0x3F, b4))
+        return rows
+
+    @lru_cache(maxsize=None)
+    def world_records(self):
+        """[(start, end)] of the three worlds' trigger lists. The code that reads them: lda $1700; asl; tax; lda f:ptrs,x
+        ... ldx $3d; lda f:rows,x; cmp $1706. The last list ends with its bank, or at a row off its world."""
+        at = self.data.find(bytes.fromhex("ad00170aaabf"), 0, 0x8000)
+        rows = self.data.find(bytes.fromhex("a63dbf"), at)
+        ptr, base = (lorom(int.from_bytes(self.data[i:i + 3], "little")) for i in (at + 6, rows + 3))
+        starts = [base + self.word(ptr + 2 * w) for w in range(len(WORLD))]
+        end, bank_end = starts[-1], (base // 0x8000 + 1) * 0x8000
+        while end + 5 <= bank_end and max(self.data[end:end + 2]) < MOON_SIZE and any(self.data[end:end + 5]):
+            end += 5
+        return list(zip(starts, starts[1:] + [end]))
+
+    def init_bits(self):
+        """The switches a new game starts with, as VM bits from 0: event switches, then NPC switches (InitEventSwitch,
+        InitNPCSwitch)."""
+        npc_at, npc_n, ev_at, ev_n = NEW_GAME
+        npc, ev = (lorom(relocated(self.data, self.van, a)) for a in (npc_at, ev_at))
+        return bytes(self.data[ev:ev + ev_n]) + bytes(self.data[npc:npc + npc_n])
+
     def dialogue(self):
-        return self.g.dialogue()
+        """{dialogue key: text}, event dialogue 2 from where the ROM's own code reads it."""
+        out = dict(self.g.dialogue())
+        base, ptr = (relocated(self.data, self.van, a) for a in EVENT_TEXT2)
+        if (base, ptr) != EVENT_TEXT2:
+            codec = self.img.codec(self.img.rip.spec("eventDialog2")["assembly"].get("encoding", "nullTerminated"))
+            for n in range(256):
+                s = e = lorom(base) + self.word(lorom(ptr) + 2 * n)
+                while (e := self.data.find(b"\0", e)) > s and self.data[e - 1] in (3, 4):
+                    e += 1          # (a parameter of the byte before it, not the end)
+                out["event2", n] = codec.decode(self.data[s:e])
+        return out
 
 
 def dialog_id(key):
@@ -477,7 +607,8 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
                                              comment=f"SNES party {'add' if op == 0xE7 else 'remove'} {c}")]}
     return FE.document(name, rom.code, rom.events, FE.entries(rom.triggers_scripts(), rom.npc_scripts()), dialog,
                        items, FE.packs({f: f for f in range(512)}, parties), maps, owned, ops, warps,
-                       FE.exits(rom, maps))
+                       FE.exits(rom, maps), map_sets={"second_bank": sorted(rom.second_bank())},
+                       init_bits={"first": 0, "hex": rom.init_bits().hex()})
 
 
 def coverage(data, vanilla=None):

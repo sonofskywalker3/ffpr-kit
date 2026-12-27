@@ -57,6 +57,7 @@ static class Program
         Test("where Teleport returns to on a world map, and its place in the save", WorldReturnSpot);
         Test("event VM: the bits the game clears itself at a step and a map load", EventVmOwnClears);
         Test("event VM: an offer, a table by who is fit, amounts, words, a trigger's own writes", EventVmCommands);
+        Test("event VM: where 'no' goes on, a lost battle, a black screen, operands by the map", EventVmFf4);
         Test("event VM: tells which events begin", EventVmBegan);
         Test("event package: what the party must ride for a step trigger", EventPackageRiding);
         Test("event package: a battle group's second formation", EventPackageRareBattle);
@@ -682,6 +683,68 @@ static class Program
         const string trigger = ", \"entries\": {\"500\": {\"cases\": [[[[\"word:0\", \"==\", [8]]], 0], [[[5, 0]], 1]], \"sets\": [[], [[9, 1]]]}}";
         Eq("entry 0001F4 case 1 -> event 1, bit +009, word 0 8, end return, gil=0", Text(Run("B108FF", 500, new Dictionary<string, int>(), Array.Empty<int>(), trigger)),
            "a trigger's own writes; a word kept");
+    }
+
+    // a host whose battles are lost when told so, and whose fades are kept
+    sealed class LosingHost : PrKit.Events.ISnesEventHost
+    {
+        public bool Lose;
+        public readonly List<string> Done = new List<string>();
+        public PrKit.Events.SnesEventWait Run(PrKit.Events.SnesEventVm vm, PrKit.Events.SnesEventInstr ins)
+        {
+            Done.Add(ins.Name);
+            return ins.Prim == "battle" ? new PrKit.Events.SnesEventWait(() => true) { Value = Lose ? 1 : 0 } : null;
+        }
+        public int CaseWord(PrKit.Events.SnesEventVm vm, PrKit.Events.SnesEventInstr ins) => 0;
+    }
+
+    // FF IV's rows, as tools/ff4_events.py writes them
+    static void EventVmFf4()
+    {
+        const string dialect = """
+            {"game": "t", "bit_count": 1024, "map_set_keeps": [507], "ops": {
+              "DA": {"name": "fade_toggle", "prim": "fade_toggle", "size": 1, "args": []},
+              "EC": {"name": "battle", "prim": "battle", "size": 2, "args": [["pack", "b"]]},
+              "F2": {"name": "bit_set", "prim": "event_bit", "size": 2, "args": [["bit", "b"]]},
+              "F4": {"name": "npc_bit_set", "prim": "event_bit", "size": 2, "args": [["bit", "b", {"add": 256, "map_set": ["second", 256]}]]},
+              "F8": {"name": "ask", "prim": "ask", "size": 2, "no_after": 255, "no_from": 1, "args": [["dlg", "b"]]},
+              "FC": {"name": "skip_if", "prim": "skip_if", "size": 3, "lost_ends": true,
+                     "args": [["bit", "b", {"at": 1, "mask": 127}], ["set", "b", {"at": 1, "mask": 128, "shift": 7}], ["skip", "b", {"at": 2}]]},
+              "FE": {"name": "map", "prim": "warp", "size": 5,
+                     "args": [["map", "b", {"at": 1, "plus": [[4, 128, 256]], "means": {"251": 507}}], ["x", "b", {"at": 2, "mask": 63, "whole_if": [1, 251]}],
+                              ["y", "b", {"at": 3}], ["dark", "b", {"at": 4, "mask": 32, "shift": 5}]]},
+              "FF": {"name": "end", "flow": "end", "prim": "end", "size": 1, "args": []}}}
+            """;
+        (string Trace, string Done) Run(string code, int map, bool lose, params int[] answers)
+        {
+            using var dd = System.Text.Json.JsonDocument.Parse(dialect);
+            using var pd = System.Text.Json.JsonDocument.Parse(
+                "{\"code\": \"" + Convert.ToBase64String(Convert.FromHexString(code)) + "\", \"events\": [0, 0], \"map_sets\": {\"second\": [88, 300]}}");
+            var d = PrKit.Events.SnesEventDialect.Parse(dd.RootElement);
+            var host = new LosingHost { Lose = lose };
+            var vm = new PrKit.Events.SnesEventVm(d, PrKit.Events.SnesEventPackage.Parse(pd.RootElement),
+                                                  new PrKit.Events.SnesEventState(d.BitCount, d.WordCount), host) { SnesMap = map };
+            foreach (int a in answers) vm.Answers.Enqueue(a);
+            vm.Start(0);
+            for (int i = 0; i < 100 && vm.Running; i++) vm.Tick();
+            if (vm.Running || vm.Error != null) throw new Exception("the event did not end: " + vm.Error);
+            return (string.Join(", ", vm.Trace.Lines.Where(l => !l.StartsWith("start "))), string.Join(" ", host.Done));
+        }
+        Eq("line 1, choice 0 of 2, bit +009, end end", Run("F801F209FFF208FF", 1, false, 0).Trace, "yes: the next command");
+        Eq("line 1, choice 1 of 2, bit +008, end end", Run("F801F209FFF208FF", 1, false, 1).Trace, "no: past the next end");
+        Eq("line 1, choice 1 of 2, bit +008, end end", Run("F801FFFF" + "F208FF", 1, false, 1).Trace, "the byte after the command isn't looked at");
+        Eq("skip 005 -> 000005, bit +008, end end", Run("FC0502F209F208FF", 1, false).Trace, "a skip while its switch is off");
+        Eq("battle 3, result won, bit +001, end end", Run("EC03FC8502F201FF", 1, false).Trace, "a battle won");
+        Eq("battle 3, result lost, end the battle was lost", Run("EC03FC8502F201FF", 1, true).Trace, "a battle lost");
+        // room 88 has the second bank, room 5 the first; the overworld keeps the last room's
+        Eq("bit +201, end end", Run("F401FF", 88, false).Trace, "the second bank");
+        Eq("bit +101, end end", Run("F401FF", 5, false).Trace, "the first bank");
+        Eq("warp 507 200 9, bit +201, end end", Run("FEFBC80900" + "F401FF", 88, false).Trace, "a world map after a room of the second bank");
+        Eq("warp 300 8 9, bit +201, end end", Run("FE2CC80980" + "F401FF", 5, false).Trace, "a room of the other half of the numbers");
+        // a black screen: faded out before the warp unless it is black already; a warp that arrives lit lights it
+        Eq("fade_out map fade_in end", Run("FE05010120DA" + "FF", 5, false).Done + " end", "arrives black, then the toggle lights it");
+        Eq("fade_out map", Run("DAFE05010120FF", 5, false).Done, "black already");
+        Eq("fade_out map fade_in fade_out", Run("DAFE05010100DAFF", 5, false).Done, "lit on arrival: the next toggle is a fade out");
     }
 
     static void EventPackageRiding()

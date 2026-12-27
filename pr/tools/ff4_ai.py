@@ -102,6 +102,23 @@ def pr_scripts():
     return out
 
 
+def users(game, monsters):
+    """{(SNES attack, PR ability): (monsters that use both, their share of the monsters that use either)} over vanilla's
+    monsters ({SNES monster: PR monster}): the SNES scripts beside the PR's own AI scripts."""
+    t, prs = tables(game.data, game.data), pr_scripts()
+    snes, pr = collections.defaultdict(set), collections.defaultdict(set)
+    for m in game.monsters():
+        pid = monsters.get(m.id)
+        if not prs.get(pid):
+            continue
+        for a in attacks_of(t, m.props["script"]) | attacks_of(t, m.props["counter"]):
+            if a < 0xC0:
+                snes[a].add(pid)
+        for a in prs[pid]:
+            pr[a].add(pid)
+    return {(a, b): (len(s & u), len(s & u) / len(s | u)) for a, s in snes.items() for b, u in pr.items() if s & u}
+
+
 def abilities(van=None, idm=None, verbose=False):
     """{SNES attack: PR ability}: the id map's spells, then votes from the vanilla PR AI scripts."""
     import ff4_idmap as M4

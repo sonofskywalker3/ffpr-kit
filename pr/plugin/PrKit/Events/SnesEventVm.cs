@@ -125,7 +125,8 @@ namespace PrKit.Events
         readonly Stack<Frame> stack = new Stack<Frame>();
         readonly HashSet<int> toggledOff = new HashSet<int>();   // objects a "toggle" action hid in this run
         public Action<int> Began;             // an event begins, by its number: a trigger's, or one another event calls
-        bool dark;                                               // a "fade_toggle" faded the screen out
+        bool dark;                                               // a "fade_toggle" or a warp left the screen black
+        bool lost;                                               // the run's last battle was lost
         SnesEventWait wait;
         SnesEventInstr waitFor;
 
@@ -148,7 +149,7 @@ namespace PrKit.Events
             Pc = addr; Steps = 0; Error = null; Running = true; LastDialog = -1;
             NpcList = Array.Empty<int>();
             toggledOff.Clear();
-            dark = false;
+            dark = lost = false;
             Trace.Add("start", $"{addr:X6} map {SnesMap}");
         }
 
@@ -323,6 +324,8 @@ namespace PrKit.Events
         int Adjust(SnesEventArg m, int v, int addr)
         {
             int raw = v;
+            if (m.Means != null && m.Means.TryGetValue(v, out int meant)) return meant;
+            if (m.WholeAt >= 0 && B(addr + m.WholeAt) >= m.WholeFrom) return v;
             if (m.Mask >= 0) v &= m.Mask;
             v >>= m.Shift;
             if (m.Signed > 0 && (v & 1 << (m.Signed - 1)) != 0) v -= 1 << m.Signed;
@@ -331,8 +334,19 @@ namespace PrKit.Events
             foreach (var (at, mask, add) in m.Plus)
                 if ((B(addr + at) & mask) != 0) v += add;
             if (m.MapBankFirst >= 0 && SnesMap >= m.MapBankFirst) v += m.MapBankAdd;
+            if (m.MapSet != null && Package.MapSets.TryGetValue(m.MapSet, out var maps) && maps.Contains(SetMap)) v += m.MapSetAdd;
             if (m.MapShift >= 0) v += Math.Max(0, SnesMap) << m.MapShift;
             return v + m.Add;
+        }
+
+        // the map whose properties hold: the one the script runs on, or on a map that keeps the last one's, that one
+        int SetMap
+        {
+            get
+            {
+                State.Entered(SnesMap, Dialect.MapSetKeeps);
+                return Array.IndexOf(Dialect.MapSetKeeps, SnesMap) >= 0 ? State.PropsMap : SnesMap;
+            }
         }
 
         // the end of the innermost block being run (a length-bounded repeat), or -1
@@ -564,6 +578,9 @@ namespace PrKit.Events
                 case "if_bits":
                     if (Cond(ins)) Pc = ins.Targets[0]; else Next(ins);
                     return;
+                case "skip_if" when lost && ins.Op?.LostEnds == true:
+                    Stop("the battle was lost");
+                    return;
                 case "skip_if":
                     // skip `skip` bytes past the command when the bit is as `set` says (a game whose events branch forward)
                     if (State.Bit(ins.Arg("bit")) == (ins.Arg("set") != 0)) { Trace.Add("skip", $"{ins.Arg("bit"):X3} -> {ins.Addr + ins.Size + ins.Arg("skip"):X6}"); Pc = ins.Addr + ins.Size + ins.Arg("skip"); }
@@ -695,9 +712,10 @@ namespace PrKit.Events
                         ins.Prim = "choice";
                         Next(ins);
                         ins.Targets.Add(Pc);
-                        // "no": past `no_skip` more bytes (a game whose yes branch is the next command), else the end
+                        // "no": past `no_skip` more bytes (a game whose yes branch is the next command), past the row's
+                        // no_after byte (a game whose "yes" goes on to its next end), else the end
                         int noSkip = ins.Arg("no_skip", 0);
-                        ins.Targets.Add(noSkip > 0 ? Pc + noSkip : -1);
+                        ins.Targets.Add(noSkip > 0 ? Pc + noSkip : ins.Op?.NoAfter >= 0 ? Past(Pc + ins.Op.NoFrom, ins.Op.NoAfter) : -1);
                         if (Answers.Count > 0) { Choose(ins, Answers.Dequeue()); return; }
                         var wa = Host.Run(this, ins);
                         if (wa != null) { wait = wa; waitFor = ins; }
@@ -723,7 +741,11 @@ namespace PrKit.Events
                 case "gil": Trace.Add("gil", (ins.Name.EndsWith("remove") ? "-" : "+") + ins.Arg("gil")); break;
                 case "esper": Trace.Add("esper", (ins.Name.EndsWith("remove") ? "-" : "+") + ins.Arg("esper")); break;
                 case "battle": Trace.Add("battle", ins.Arg("pack").ToString()); break;
-                case "warp": Trace.Add("warp", $"{ins.Arg("map")} {ins.Arg("x")} {ins.Arg("y")}"); break;
+                case "warp":
+                    Trace.Add("warp", $"{ins.Arg("map")} {ins.Arg("x")} {ins.Arg("y")}");
+                    // a warp that says how the screen is on arrival: black (the fade out comes first) or lit (After)
+                    if (ins.Arg("dark") != 0 && !dark) { Fade(false); dark = true; }
+                    break;
                 case "party_set": Trace.Add("party", $"set {ins.Arg("c1"):X2} {ins.Arg("c2"):X2} {ins.Arg("c3"):X2} {ins.Arg("c4"):X2}"); break;
                 case "party_char": Trace.Add("party", $"char {ins.Arg("char")} -> {ins.Arg("party")}"); break;
                 case "party_active": Trace.Add("party", $"active {ins.Arg("party")}"); break;
@@ -755,6 +777,21 @@ namespace PrKit.Events
             if (w2 != null) { wait = w2; waitFor = ins; }
             else After(ins, null);
         }
+
+        // the address past the next byte of this value from here on, or -1
+        int Past(int from, int value)
+        {
+            for (int at = from; ; at++)
+            {
+                int v = Package.Byte(at);
+                if (v < 0) return -1;
+                if (v == value) return at + 1;
+            }
+        }
+
+        // a fade of the VM's own, no command's
+        void Fade(bool fadeIn) =>
+            Host.Run(this, new SnesEventInstr { Prim = "fade", Op = new SnesEventOp { Name = fadeIn ? "fade_in" : "fade_out", Prim = "fade" } });
 
         void Told(int line)
         {
@@ -810,14 +847,17 @@ namespace PrKit.Events
                     break;
                 case "battle":
                     {
-                        bool lost = w != null && w.Value == 1;
+                        lost = w != null && w.Value == 1;
                         Trace.Add("result", lost ? "lost" : "won");
                         if (Dialect.BattleLostBit >= 0) State.SetBattleBit(Dialect.BattleLostBit, lost);
                         break;
                     }
                 case "warp":
+                    State.Entered(SnesMap, Dialect.MapSetKeeps);
                     SnesMap = ins.Arg("map");
+                    State.Entered(SnesMap, Dialect.MapSetKeeps);
                     Cleared(Dialect.LoadClears);
+                    if (dark && ins.Args.TryGetValue("dark", out int black) && black == 0) { Fade(true); dark = false; }
                     break;
             }
         }

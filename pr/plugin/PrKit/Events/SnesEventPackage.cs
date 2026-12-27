@@ -198,6 +198,8 @@ namespace PrKit.Events
             Sounds = new Dictionary<int, int>(), Ambience = new Dictionary<int, int>(), Characters = new Dictionary<int, int>();
         public readonly Dictionary<int, Pack> Packs = new Dictionary<int, Pack>();
         public readonly Dictionary<int, Room> Maps = new Dictionary<int, Room>();
+        // named sets of SNES maps the dialect's operands go by ("map_set": the maps whose NPCs are numbered in a second bank)
+        public readonly Dictionary<string, HashSet<int>> MapSets = new Dictionary<string, HashSet<int>>();
         public readonly HashSet<int> Owned = new HashSet<int>();                 // SNES maps whose triggers the VM runs
         public readonly Dictionary<int, Ops> PrOps = new Dictionary<int, Ops>(); // command address -> PR ops
         // "ride_off": the transportation the party rides as an event warps it -> the PR ops that take it off first
@@ -424,6 +426,8 @@ namespace PrKit.Events
                         }
                     p.Maps[int.Parse(x.Name)] = room;
                 }
+            if (e.TryGetProperty("map_sets", out var sets))
+                foreach (var x in sets.EnumerateObject()) p.MapSets[x.Name] = x.Value.EnumerateArray().Select(v => v.GetInt32()).ToHashSet();
             if (e.TryGetProperty("owned", out var ow))
                 foreach (var v in ow.EnumerateArray()) p.Owned.Add(v.GetInt32());
             if (e.TryGetProperty("exits", out var ex))
