@@ -168,22 +168,24 @@ def says_no(ev, event):
 
 def by_cell(seed, c):
     """The case's target; a step trigger whose object is an NPC's too (the floor before one who asks first): its cell, or
-    the walker talks to the NPC instead."""
+    the walker talks to the NPC instead. Not where the NPC himself starts the event (he may stand on that very cell)."""
     if not c["target"].startswith("e") or not c.get("at"):
         return c["target"]
     who = [int(e) for e in c["target"][1:].split("/")]
+    entries = seed.pkg.get("entries", {})
+    his = lambda t: t[0] == "npc" and any(way[-1] in c.get("events", ()) for way in entries.get(str(t[3]), {}).get("cases", ()))
     for r in seed.pkg["maps"].get(str(c["snes_map"]), {}).get("rooms", ()):
         mine = [t for t in r.get("triggers") or () if r["id"] == c["map"] and t[6] in who]
-        if {t[0] for t in mine} == {"tile", "npc"} and any(t[0] == "tile" and list(t[1:3]) == list(c["at"]) for t in mine):
+        if {t[0] for t in mine} == {"tile", "npc"} and not any(map(his, mine)) and any(t[0] == "tile" and list(t[1:3]) == list(c["at"]) for t in mine):
             return f"c{c['at'][0] + r['dx']},{c['at'][1] + r['dy']}"
     return c["target"]
 
 
-def cases(seed, jobs=None, every=False, known=(), after=None):
+def cases(seed, jobs=None, every=False, known=(), after=None, draws=None):
     """([case], [event no trigger starts]). every: each event, also those that do what another one does. known: the
     line-ups (signature) other ports' runs fought already: only what isn't among them. after: {event: (first, answers)}:
     an event that only starts under a party already standing there, once the event `first` is over, its questions answered
-    so (the choices' numbers)."""
+    so (the choices' numbers). draws: {event: numbers}: what its random draws give for the fight to come."""
     ev = Events(seed)
     jobs = compare.jobs(seed) if jobs is None else jobs
     packs = seed.pkg["packs"]
@@ -208,6 +210,8 @@ def cases(seed, jobs=None, every=False, known=(), after=None):
             c["no"] = True
         if aboard(seed, ev, e):
             c["aboard"] = True
+        if draws and e in draws:
+            c["draw"] = ",".join(map(str, draws[e]))
         if after and e in after:
             begins, answers = after[e]
             lead = next(iter(walker.cases(seed, [finding("snes", "asked", f"event:{begins}", "high", "its beginning", event=begins)], {}, jobs)), None)
@@ -297,7 +301,7 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
             if c.get("after"):
                 head.append(f"snesev answer {c['answers']}")
             # (a fight on a clock starts after the event is done, when the time is up)
-            steps = [*head, asks[c["id"]]["steps"][0] + " fight=own" + (" then" if c.get("after") else "") + (f" stand={c['stand']}" if c.get("stand") else ""), done, *([over] if c.get("clock") else []), *AFTER,
+            steps = [*head, asks[c["id"]]["steps"][0] + " fight=own" + (" then" if c.get("after") else "") + (f" stand={c['stand']}" if c.get("stand") else "") + (f" draw={c['draw']}" if c.get("draw") else ""), done, *([over] if c.get("clock") else []), *AFTER,
                      *(ASHORE if c.get("aboard") else [])]
         return {"id": c["id"], "from": f"{c['kind']}: {c['key']}", "steps": steps, "fail": walker.FAIL, "turbo": turbo,
                 "pass": [r"\[fight\] \{.*\"case\":\"%s\".*\"over\":true" % c["id"]]}
@@ -503,12 +507,12 @@ def table(rows):
 
 
 def run(profile, workshop, machine, image_of, cache, party, only=None, wanted=None, dll=None, dry=False, ends=None,
-        every=False, whole=1, per_launch=60, read=None, say=print, turbo=4, way="win", beside=(), after=None):
+        every=False, whole=1, per_launch=60, read=None, say=print, turbo=4, way="win", beside=(), after=None, draws=None):
     """Every port's battles, port by port: the first `whole` ports in full, a later one only the line-ups no earlier one
     had. party: the steps that make the party. ends(seed, ev, event): the game doesn't come back from this event.
     wanted: case keys (or their beginnings) to play, nothing else. read: run logs to judge again instead of playing.
     way: how the battles are to end (batch): "win", "flee" (only those the party may run from), "lose". beside: ports
-    whose battles were played before: every port here plays only the line-ups they don't have. after: see cases."""
+    whose battles were played before: every port here plays only the line-ups they don't have. after, draws: see cases."""
     from . import gate
     work = os.path.join(profile.work, "fights")
     os.makedirs(work, exist_ok=True)
@@ -524,7 +528,7 @@ def run(profile, workshop, machine, image_of, cache, party, only=None, wanted=No
         port = profile.open(folder)
         ev = Events(port)
         jobs = compare.jobs(port)
-        todo, lost = cases(port, jobs, every, known if at >= whole else (), after)
+        todo, lost = cases(port, jobs, every, known if at >= whole else (), after, draws)
         for e in lost:
             say(f"fights: {port.name}: event {e} fights, and no trigger the runner can play starts it")
         known |= {signature(port, p) for c in todo for p in c["parties"]}

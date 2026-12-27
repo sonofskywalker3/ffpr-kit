@@ -345,8 +345,11 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
   not walls; `snesev steps X Y` tells from which sides the walls let the party onto a cell (the game's own route
   search), and the walker steps onto a trigger from such a side. `hold=N` keeps the direction pressed for N frames, as
   a player's thumb does: the party has to stay with the scene.
+- **A fight left to chance** (the Gil Cave's turtle: a step in eight): `draws=` in the mod's script gives the event's
+  random draws in order, and the walker's word `draw=N,N` hands them to the event VM. A boss who must be talked to and
+  also owns the step before him (an NPC trigger of that object itself) is talked to.
 - **What is a fault** (`fights.judge`): another party or other monsters than the port's; a living monster undrawn or
-  off the picture for 3 s; an end other than a win; the event's end against the SNES's record of it
+  off the picture for 3 s (one just raised has 12 s: its HP is back before the raise is shown); an end other than a win; the event's end against the SNES's record of it
   (`walker.against_snes`); a reward that came more than once; a party that can't walk afterwards, or can't leave the
   cell it stepped on.
 - **What a picture can't show**: a boss's stats. `--data` runs the column audit (`tools/audit/ff5.py`) over the seeds'

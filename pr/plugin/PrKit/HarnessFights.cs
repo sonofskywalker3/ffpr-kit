@@ -33,7 +33,8 @@ namespace PrKit
     //   phases, scripts      the battle's phases and battle scripts, in the order seen
     //   forms                one per change in who is on the field: at (seconds), party (monster_party id), monsters
     //                        [{id, u, hp, max, x, y, w, h, drawn}]: x and y 0-1 across and up the picture, w and h its size
-    //   unseen               {"unit:monster id": the longest time a living one stood undrawn while the battle ran}
+    //   unseen               {"unit:monster id": the longest time a living one stood undrawn while the battle ran} (not
+    //                        the first 12 s after it was raised)
     //   outside              {"unit:monster id": the longest time a living one was drawn outside the picture} (not the
     //                        way in of one that slides into it: the last battle's second form takes 7 s)
     //   still                the longest time nobody acted
@@ -58,7 +59,8 @@ namespace PrKit
             public string Who = "";
             public float ChangedAt = -1f;
             public readonly Dictionary<string, Watch> Unseen = new Dictionary<string, Watch>(), Outside = new Dictionary<string, Watch>();
-            public readonly HashSet<string> Arrived = new HashSet<string>();
+            public readonly HashSet<string> Arrived = new HashSet<string>(), Dead = new HashSet<string>();
+            public readonly Dictionary<string, float> Raised = new Dictionary<string, float>();
             public int Exp = -1, Ap = -1, Gil = -1;
             public readonly List<int[]> Drops = new List<int[]>();
             public float Secs;
@@ -67,6 +69,7 @@ namespace PrKit
         const float FormSettle = 1f;        // game seconds a new line-up has to appear before it is written down
         const float Unhurt = 20f;           // game seconds of blows that hurt nobody before the party hits everybody
         const float SlideIn = 12f;          // ... a monster may take to slide into the picture the first time
+        const float RaiseShown = 12f;       // ... a monster raised in battle may stand undrawn (its HP is back before its raise is shown)
         const float Between = 4f;           // ... between two of those attacks in a battle fought without blows
         const int Misses = 3;               // so many of those attacks, and the rest of the battle is fought without blows
         static bool on, auto, flee, registered;
@@ -200,10 +203,14 @@ namespace PrKit
             foreach (var (u, look) in seen)
             {
                 int id = u.MonsterMaster?.Id ?? 0;
+                string key = $"{u.UniqueId}:{id}";
                 bool alive = (u.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 0) > 0;
-                Count(f.Unseen, $"{u.UniqueId}:{id}", alive && !look.Drawn);
-                Count(f.Outside, $"{u.UniqueId}:{id}", alive && look.Drawn && !look.Inside);
-                if (look.Inside && f.Arrived.Add($"{u.UniqueId}:{id}") && f.Outside[$"{u.UniqueId}:{id}"] is { Worst: <= SlideIn } way) way.Worst = 0f;
+                if (!alive) f.Dead.Add(key);
+                else if (f.Dead.Remove(key)) f.Raised[key] = f.Game;
+                bool raising = f.Raised.TryGetValue(key, out float at) && f.Game - at < RaiseShown;
+                Count(f.Unseen, key, alive && !look.Drawn && !raising);
+                Count(f.Outside, key, alive && look.Drawn && !look.Inside);
+                if (look.Inside && f.Arrived.Add(key) && f.Outside[key] is { Worst: <= SlideIn } way) way.Worst = 0f;
             }
             if (f.ChangedAt >= 0f && f.Game - f.ChangedAt >= FormSettle && units.Length > 0)
             {
