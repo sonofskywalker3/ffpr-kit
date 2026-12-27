@@ -76,6 +76,7 @@ namespace PrKit.Events
 
         // The events run so far since the player last had the party, each the trigger under the last one's landing
         static readonly HashSet<int> landed = new HashSet<int>();
+        static bool byStep;     // a step trigger started the event that runs (or ran last)
 
         // An event ended whose warp put the party on a step trigger, and it still stands there: the SNES checks the cell
         // it arrives on as any other, so the trigger's event goes on with the scene (the Fork Tower's: each half of the
@@ -84,7 +85,9 @@ namespace PrKit.Events
         // one such chain.
         public static void EventDone((int SnesMap, int X, int Y, (int X, int Y) Cell)? at)
         {
-            if (!On || at == null) { landed.Clear(); return; }
+            bool stepped = byStep;
+            byStep = false;
+            if (!On || at == null || stepped && SnesEventRunner.Dialect.TriggerRearms) { landed.Clear(); return; }
             try
             {
                 var here = Here();
@@ -98,6 +101,7 @@ namespace PrKit.Events
                 Routed++;
                 LastRoute = $"map {MapScripts.MapId}: landed on ({at.Value.X},{at.Value.Y}) -> SNES map {here.Value.SnesMap} event {entry:X6}";
                 Kit.Info("[snesev] route " + LastRoute);
+                byStep = true;
                 SnesEventRunner.Run(entry, here.Value.SnesMap, here.Value.Pr);
             }
             catch (Exception e) { Hooks.WarnOnce("snesev-landing", e); }
@@ -146,6 +150,7 @@ namespace PrKit.Events
                 WaitToShow(here.Value.Pr, here.Value.Pr.Triggers.Find(t => t.Kind == "tile" && t.X == x && t.Y == y && !t.Pass)?.EntityId ?? -1, ev);
                 LastRoute = $"map {MapScripts.MapId}: {how} on ({x},{y}) -> SNES map {here.Value.SnesMap} event {entry:X6}";
                 Kit.Info("[snesev] route " + LastRoute);
+                byStep = true;
                 SnesEventRunner.Run(entry, here.Value.SnesMap, here.Value.Pr);
                 return true;
             }
@@ -207,6 +212,7 @@ namespace PrKit.Events
             {
                 choiceRevision = f.Value.Revision;
                 choice = Choose(p, f.Value.MapId);
+                if (choice is { } room) SnesEventRunner.State?.Entered(room.SnesMap, SnesEventRunner.Dialect.MapSetKeeps);
             }
             return choice;
         }
@@ -453,6 +459,7 @@ namespace PrKit.Events
                 Kit.Info("[snesev] route " + LastRoute);
                 // the event changes the map's tiles: the room shows it with the PR's own script, once the event is over
                 WaitToShow(here.Value.Pr, eid, EventOf(ev, here.Value.SnesMap));
+                byStep = pick.Kind == "tile";
                 SnesEventRunner.Run(ev, here.Value.SnesMap, here.Value.Pr);
                 return false;
             }

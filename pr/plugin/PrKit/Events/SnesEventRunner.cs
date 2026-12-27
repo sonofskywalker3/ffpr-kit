@@ -46,7 +46,7 @@ namespace PrKit.Events
                     SnesEventPrHost.AfterEvent?.Invoke();
                     if (Host.PositionMarks) Vm.Trace.Add("pos", "end " + Positions());
                     Kit.Info($"[snesev] done: {Vm.Steps} instructions, {Host.Scripts} PR scripts" + (Vm.Error != null ? $", error {Vm.Error}" : ""));
-                    if (Vm.Error == null) SnesEventRouter.EventDone(Host.Landing);
+                    SnesEventRouter.EventDone(Vm.Error == null ? Host.Landing : null);
                 }
             }
             catch (Exception e)
