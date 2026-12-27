@@ -910,7 +910,9 @@ class MapPort:
             base = f"{RES}/{room.folder}/{room.name}"
             docs = {part: room.docs[part] for part in room.touched if part in room.docs}
             for name, doc in {**docs, **room.scripts}.items():
-                self.mm.asset(room.group, f"{base}/{name}.json", json.dumps(doc, ensure_ascii=False, separators=(",", ":")))
+                text, theirs = json.dumps(doc, ensure_ascii=False, separators=(",", ":")), os.path.join(room.source or "", name + ".json")
+                if room.new or not os.path.exists(theirs) or open(theirs, encoding="utf-8").read() != text:     # (never the game's own file)
+                    self.mm.asset(room.group, f"{base}/{name}.json", text)
             if not docs:
                 continue
             folder = folders[room.name] = os.path.join(shelf, room.name)
