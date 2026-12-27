@@ -161,6 +161,26 @@ namespace PrKit.Ff6
                    $"step {veldtSteps} {(veldtRight ? "right" : "left")} ({press})";
         }
 
+        // A naming screen the tests skip (headless runs can't type). The game's own does this before it opens, for someone
+        // it doesn't know yet (Current.OpenChangeSingleName): known from now on, not to be had for a party, without gear.
+        // Without it a scene that later calls them stops with an error, and Gau never shows up on the Veldt. CALL is the
+        // script's system call, NAMING and the name.
+        public const string Naming = "名前入力：";
+        static readonly string[] People = { "ティナ", "ロック", "カイエン", "シャドウ", "エドガー", "マッシュ", "セリス", "ストラゴス", "リルム",
+                                            "セッツァー", "モグ", "ガウ", "ゴゴ", "ウーマロ" };   // by status id, 1 Terra .. 14 Umaro
+
+        public static string SkipNaming(string call)
+        {
+            int status = call != null && call.StartsWith(Naming) ? Array.IndexOf(People, call.Substring(Naming.Length)) + 1 : 0;
+            if (status < 1) return "nobody known by that name";
+            foreach (var c in UserDataManager.Instance().GetOwnedCharactersClone(true))
+                if (c != null && c.characterStatusId == status) return $"{status} is known already";
+            Last.Interpreter.Instructions.External.Corps.UnlockCharacter(status);
+            Last.Interpreter.Instructions.External.Corps.SetEnableCorps(Last.Interpreter.Instructions.SystemCall.Current.GetCharacterIdFromStatusId(status), false);
+            Last.Interpreter.Instructions.External.Character.RemoveEquippedItem(status);
+            return $"{status} is known now";
+        }
+
         // A new game has met nobody, so its Veldt draws nothing ("no party here"): every fight of its list, as after
         // meeting each party elsewhere.
         static string VeldtOpen(string[] args)
