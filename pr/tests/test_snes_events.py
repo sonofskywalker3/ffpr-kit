@@ -551,6 +551,61 @@ class EventPorting(unittest.TestCase):
         self.assertEqual([o["sValues"][0] for o in self.ops("F6 82 10 A0 FE", "SysCall")[0]][-1], "KIT:sound_volume 255 0")
         self.assertEqual(self.ops("F6 82 00 FF FE", "SysCall")[1], [])
 
+    def fades(self, raw, *also):
+        """[(red, green, blue, strength, seconds)] of a scene's ColorFades (other commands named by `also`: name, seconds)."""
+        got, names = self.ops(raw + " FE", "ColorFade", *also)
+        return [(*o["iValues"][:4], o["rValues"][0]) if n == "ColorFade" else (n, o["rValues"][0]) for o, n in zip(got, names)]
+
+    def test_the_rooms_colors_are_one_overlay(self):
+        # 31 steps down: black, one fade of 31 frames; 31 steps back up: no overlay. White and back the same way
+        self.assertEqual(self.fades("B0 1F 50 9F B1 91 B0 1F 50 DF B1"), [(0, 0, 0, 255, .517), (0, 0, 0, 0, .517)])
+        self.assertEqual(self.fades("B0 1F 50 3F B4 01 B1 50 7F 50 FF"),
+                         [(255, 255, 255, 255, 1.033), (*self.fades("B0 1F 50 3F B1 50 7F")[1][:4], 0), (0, 0, 0, 0, 0)])
+        # at once: black, white, dimmed
+        (r, g, b, dim, _), = self.fades("50 BF")
+        self.assertEqual((self.fades("50 BC 50 5F"), (r, g, b), 40 < dim < 90),
+                         ([(0, 0, 0, 255, 0), (255, 255, 255, 255, 0)], (0, 0, 0), True))
+        # an evening: red and green a few steps down, blue as it was; five steps more are darker
+        (r, g, b, a, _), (r2, g2, b2, a2, _) = self.fades("B0 05 50 9B B1 B0 05 50 9B B1")
+        self.assertTrue(r == g == r2 == g2 == 0 and b > 40 and 40 < a < a2 < 160, (r, g, b, a, a2))
+        # three steps of green and blue down leave it reddish
+        (r, g, b, a, _), = self.fades("B0 03 50 8F B1")
+        self.assertTrue(g == b == 0 and r > 40 and 20 < a < 80, (r, g, b, a))
+
+    def test_a_few_colors_or_the_people_show_nothing(self):
+        # three colors of one palette, the people, a palette's worth: the loop's time passes, nothing covers the room
+        for raw in ("B0 1F 51 9F 05 07 B4 01 B1", "B0 1F 52 9F B4 01 B1", "B0 1F 53 9F 60 6F B4 01 B1"):
+            self.assertEqual(self.fades(raw, "Wait"), [("Wait", 1.033)])
+        self.assertEqual(self.fades("51 BC 60 6F 53 BC 40 4F 52 FF"), [])
+        # but range after range adds up to the room, and all of it goes back at once
+        self.assertEqual(self.fades("51 BC 04 1F 51 BC 20 4F 51 BC 50 6F 51 FF 00 00"), [(0, 0, 0, 255, 0), (0, 0, 0, 0, 0)])
+        # another palette in the place of most of the black ones: the room has colors again
+        self.assertEqual(self.fades("50 BC 60 00 01 60 01 01 60 02 01 60 03 01")[-1], (0, 0, 0, 0, 0))
+
+    def test_colors_over_calls_and_branches(self):
+        # a called fade (its loop, then the way back in another): the caller goes on from what it left
+        got = self.scene("B2 30 00 00 B0 1F 50 DF B1 FE", data={0x30: "B0 1F 50 9F B1 FE"}.items())
+        self.assertEqual([o[1][:4] for o in got[0] if o[0] == "ColorFade"], [[0, 0, 0, 0]])
+        self.assertEqual([o["operands"]["iValues"][:4] for _, b in got[1].blocks for o in b if o["mnemonic"] == "ColorFade"], [[0, 0, 0, 255]])
+        # a branch goes on from the colors it left the other way at: dark, then a step darker is still dark
+        got = self.scene("50 BC C0 01 80 20 00 00 50 FF FE", data={0x20: "51 DF 05 07 50 9F FE"}.items())[0]
+        self.assertEqual([o[1][:4] for o in got if o[0] == "ColorFade"], [[0, 0, 0, 255], [0, 0, 0, 0]])
+        # to and fro in one loop: each turn shows
+        self.assertEqual([f[3] > 0 for f in self.fades("B0 02 50 BC 91 50 FF B1")], [True, False] * 2)
+
+    def test_colored_light(self):
+        # 56 / 57 grow by themselves (the event doesn't wait), the second one takes the first back; 61 07 is gray: the
+        # overlay can't show it; 61 03 is yellow
+        first, second = self.fades("56 9A 56 00")
+        self.assertTrue(first[2] > first[0] and first[3] > 60 and first[4] < 0 and second[:4] == (0, 0, 0, 0), (first, second))
+        self.assertEqual(self.fades("57 E3 54")[1], (0, 0, 0, 0, 0))
+        self.assertEqual(self.fades("61 07 04 FF"), [])
+        (r, g, b, a, _), = self.fades("61 03 04 77")
+        self.assertTrue(r == g and r > 40 and b == 0 and a > 80, (r, g, b, a))
+        # 55: a flash in its own color
+        got = self.ops("55 80 55 20 55 E0 55 00 FE", "Flash")[0]
+        self.assertEqual([o["iValues"][:4] for o in got], [[0, 0, 255, 200], [255, 0, 0, 200], [255, 255, 255, 255]])
+
     def test_battle_switches_and_what_has_no_form(self):
         # a switch nothing tests is off in the PR anyway; one it keeps as a battle script's rule is left, with the reason
         import event_translate as T

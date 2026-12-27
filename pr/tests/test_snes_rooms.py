@@ -241,5 +241,22 @@ class AtlasVariants(unittest.TestCase):
         self.assertTrue(same(tip, None) and same(None, tip), "a rail's last pixels")
 
 
+@unittest.skipUnless(HAVE, "needs the PR extract")
+class Copies(unittest.TestCase):
+    def test_a_copy_uses_the_games_own_roofs(self):
+        import json
+
+        import snes_rooms as R
+        with tempfile.TemporaryDirectory() as out:
+            rows = {}
+            assets = R.clone_map(out, "Map_20081_3", "Map_20081_99", 899, 1899, [], rows=rows)
+            folder = os.path.join(out, "map_20081", *R.RES.split("/"), "Map_20081")
+            with open(os.path.join(folder, "package.json"), encoding="utf-8") as f:
+                entry = next(m for m in json.load(f)["map"] if m["name"] == "Map_20081_99")
+            self.assertEqual((entry["hidden_passage"], entry["tilemap"]), ("Map_20081_3/hidden_passage", "Map_20081_99/tilemap"))
+            self.assertNotIn("hidden_passage.json", os.listdir(os.path.join(folder, "Map_20081_99")))
+            self.assertFalse([a for a in assets if "hidden_passage" in a[0]])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -35,7 +35,6 @@ import functools
 import hashlib
 import json
 import os
-import shutil
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1540,7 +1539,7 @@ def _map_script(src, like, name):
     return sc
 
 
-ROOM_EXTRAS = ("hidden_passage",)   # a package entry's files a copy of its map takes along: the roofs one walks under
+ROOM_EXTRAS = ("hidden_passage",)   # a package entry's files a copy of its map uses too: the roofs one walks under
 STEP = "109"    # map.csv subtract_steps: what a step takes off the counter in most rooms with battles
 
 
@@ -1553,8 +1552,9 @@ def counts_steps(row):
 
 
 def _register(out, group, name, map_id, script_id, like, sc, map_row, extras=(), rows=None):
-    """A new map's package.json entry, keys and master rows. extras: ROOM_EXTRAS files already written beside its
-    tilemap. rows: a dict that takes the {table: [row]} instead of the csv files under out/master/."""
+    """A new map's package.json entry, keys and master rows. extras: the ROOM_EXTRAS files of the map it copies
+    (`like`, of the same group), which its entry names where they are: they are the game's, and no mod ships them.
+    rows: a dict that takes the {table: [row]} instead of the csv files under out/master/."""
     sc_name = f"sc_map_{name[4:].lower()}"
     folder_name = name.rsplit("_", 1)[0]
     dest = os.path.join(out, group, *RES.split("/"), folder_name, name)
@@ -1569,14 +1569,13 @@ def _register(out, group, name, map_id, script_id, like, sc, map_row, extras=(),
         "name": name, "tilemap": f"{name}/tilemap", "collision": f"{name}/collision",
         "entity_default": f"{name}/entity_default", "entity": [],
         "script": [{"name": sc_name, "asset": f"{name}/{sc_name}"}], "route_instruction": [],
-        **{x: f"{name}/{x}" for x in extras}}]
+        **{x: f"{like}/{x}" for x in extras}}]
     with open(pkg_out, "w", encoding="utf-8") as f:
         f.write(json.dumps(pkg, ensure_ascii=False))
     folder = f"{RES}/{folder_name}"
     assets = [(f"{name}/tilemap", f"{folder}/{name}/tilemap"), (f"{name}/collision", f"{folder}/{name}/collision"),
               (f"{name}/entity_default", f"{folder}/{name}/entity_default"),
               (f"{name}/{sc_name}", f"{folder}/{name}/{sc_name}"), ("package", f"{folder}/package")]
-    assets += [(f"{name}/{x}", f"{folder}/{name}/{x}") for x in extras]
     add_keys(out, group, "new_maps", assets)
     maps = P.Table("map")
     row = dict(maps[int(next(r["id"] for r in maps if r["map_name"] == like))])
@@ -1738,8 +1737,6 @@ def clone_map(out, src_pr, name, map_id, script_id, objects, map_row=None, patch
         with open(os.path.join(dest, fname), "w", encoding="utf-8") as f:
             json.dump(doc, f, ensure_ascii=False)
     extras = [x for x in ROOM_EXTRAS if os.path.exists(os.path.join(src, x + ".json"))]
-    for x in extras:
-        shutil.copyfile(os.path.join(src, x + ".json"), os.path.join(dest, x + ".json"))
     return _register(out, group, name, map_id, script_id, src_pr, _map_script(src, src_pr, name), map_row, extras, rows)
 
 
