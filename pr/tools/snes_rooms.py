@@ -599,6 +599,7 @@ class Vanilla:
         self._all = None
         self._disk = None     # the learned Tiles kept on disk (_load), and whether this process added any
         self._dirty = False
+        self._apart = None    # what _learn_apart learned (a test run's: keep.py)
 
     # The learned Tiles depend only on the vanilla ROM, the vanilla folder, the snes_maps pairs and this code, and
     # learning them took most of a minute in every process that converts a room (the mod's port: the Kaiser room;
@@ -699,8 +700,10 @@ class Vanilla:
         if not keep.on() or bytes(self.us) != bytes(S.rom_bytes(P.VANILLA_ROM)):
             return self._recorded(learn_it)
         import pickle
-        b, reg = keep.apart("room_tiles", (what, hashlib.sha1(bytes(self.us)).hexdigest(), vcache.stamp()),
-                            "snes_rooms", "_learn_apart", what)
+        if self._apart is None:      # (all of it at once: the pairs' samples are most of the work, and tiers share them)
+            self._apart = keep.apart("room_tiles", (hashlib.sha1(bytes(self.us)).hexdigest(), vcache.stamp()),
+                                     "snes_rooms", "_learn_apart")
+        b, reg = self._apart[what]
         self._replay(reg)
         return pickle.loads(b), reg
 
@@ -754,19 +757,21 @@ class Vanilla:
         return self._all
 
 
-def _learn_apart(what):
-    """The Tiles of one tier or of every room, pickled, and the tileset entries learning them registered (_recorded)."""
+def _learn_apart():
+    """{("tier", key) or ("every",): the Tiles of that tier or of every room, pickled, and the tileset entries learning
+    them registered (_recorded)}."""
     import pickle
     v = Vanilla()
-    maps = v.by_key.get(what[1], []) if what[0] == "tier" else list(v.pairs)
-
-    def learn_it():
-        t = Tiles()
-        for m in maps:
-            learn(v.us, v.pairs[m], into=t)
-        return t
-    t, reg = v._recorded(learn_it)
-    return pickle.dumps(t, protocol=pickle.HIGHEST_PROTOCOL), reg
+    out = {}
+    for what, maps in [(("every",), list(v.pairs))] + [(("tier", key), maps) for key, maps in v.by_key.items()]:
+        def learn_it(maps=maps):
+            t = Tiles()
+            for m in maps:
+                learn(v.us, v.pairs[m], into=t)
+            return t
+        t, reg = v._recorded(learn_it)
+        out[what] = pickle.dumps(t, protocol=pickle.HIGHEST_PROTOCOL), reg
+    return out
 
 
 _vanilla = None
@@ -1907,6 +1912,24 @@ def stack_gids(tilesets, stack):
     return tuple(out)
 
 
+@functools.lru_cache(16)
+def _showing(bg1, bg2, two, drawn1, drawn2):
+    """The SNES cells by (BG1, BG2) and by BG1 as a map loads, where what the PR drew (`two`: drawn1, drawn2) agrees."""
+    def line(layer, sy, n):
+        """Row sy of a layer, n long: None where it has no tile."""
+        row = layer[sy][:min(n, len(layer[0]))] if layer and sy < len(layer) else ()
+        return row + (None,) * (n - len(row))
+    pairs, ones = collections.defaultdict(list), collections.defaultdict(list)
+    for sy, row in enumerate(bg1):
+        n = len(row)
+        for sx, (t1, t2, d1, d2) in enumerate(zip(row, line(bg2, sy, n), line(drawn1, sy, n), line(drawn2, sy, n))):
+            if not two or (d1 == t1 and d2 == t2):
+                pairs[(t1, t2)].append((sx, sy))
+            if not two or d1 == t1:
+                ones[t1].append((sx, sy))
+    return pairs, ones
+
+
 def tile_plan(cells, offset, bg1, bg2, props, x, y, w, h, tiles, drawn=None, model=None, tilesets=None, writes=None,
               exits=()):
     """An SNES tile change (event commands 73/74: x, y | layer << 6, w, h, w*h tiles) drawn on a PR map, as cells
@@ -1945,19 +1968,10 @@ def tile_plan(cells, offset, bg1, bg2, props, x, y, w, h, tiles, drawn=None, mod
     writes = writes or {}
     out, passab, mdl = [], False, None
 
-    @functools.lru_cache(None)
     def shows():
-        """The SNES cells by (BG1, BG2) and by BG1 as the map loads, where `drawn` agrees."""
-        pairs, ones = collections.defaultdict(list), collections.defaultdict(list)
+        rows = lambda layer: tuple(map(tuple, layer)) if layer else None
         two = drawn if drawn is not None and drawn[0] is not None else None
-        for sy, row in enumerate(bg1):
-            for sx, t1 in enumerate(row):
-                pair = (t1, at(bg2, sx, sy))
-                if two is None or (at(two[0], sx, sy), at(two[1], sx, sy)) == pair:
-                    pairs[pair].append((sx, sy))
-                if two is None or at(two[0], sx, sy) == t1:
-                    ones[t1].append((sx, sy))
-        return pairs, ones
+        return _showing(rows(bg1), rows(bg2), two is not None, *(map(rows, two[:2]) if two else (None, None)))
 
     @functools.lru_cache(None)
     def unseen():
