@@ -282,7 +282,7 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
     doc = walker.batch(name, port_dir, dll, from_trigger, bits, per_launch=max(1, len(from_trigger)), saves=saves, seconds=seconds)
     start = doc["runs"][0]["requests"][0] if doc["runs"] else None
     if not start:
-        raise SystemExit("fights: no case starts from a trigger")
+        raise SystemExit("fights: none of these starts from a trigger, which a launch needs: name a short event fight beside them")
     asks = {r["id"]: r for r in doc["runs"][0]["requests"][1:]}
     own = {"win": ["keepalive fit", "fights on auto"], "flee": ["keepalive fit", "fights on auto", "fights flee on"],
            "lose": ["keepalive off", "fights on"]}[way] + ["fights random off"]
