@@ -314,6 +314,9 @@ namespace PrKit
             IdleCheck();
             MeasureClock();
             KeepAliveTick();
+#if FF4_BUILD || FF5_BUILD || FF6_BUILD
+            HarnessFights.Update();
+#endif
             FilmTick();
             int f = Time.frameCount;
             if (pending != null)
@@ -548,6 +551,7 @@ namespace PrKit
 #if FF4_BUILD || FF5_BUILD || FF6_BUILD
             HarnessAtb.Register();
             HarnessFixture.Register();
+            HarnessFights.Register();
             WeaponProcProbe.Register();
 #endif
             Add("autobattle", a => a.Length > 0 && a[0] == "off" ? AutoBattleOff() : AutoBattle(), "autobattle [off]: this battle in Active mode on " +
@@ -597,8 +601,9 @@ namespace PrKit
             Add("enemyhp", EnemyHp, "enemyhp <hp> [unique]: set the battle's enemies' HP (one by its unique id), so a real hit finishes them");
             Register("shot", Shot, "shot <file.png> [width [height]] [layers] [world]: the game's picture to a PNG, drawn from its cameras, and a plugin's own screen over it " +
                 "('layers': each off-screen layer too; 'world': no canvases, only what the cameras that are on see) (a windowless run with graphics: probe_headless.ps1 -Graphics)");
-            Add("film", Film, "film <count> <every> <sheet.png> [width] [when <regex>]: count pictures, one each `every` frames, on one sheet " +
-                "(10 across): from now, or from the battle log line that matches. No arguments: how far it is (\"filmed\" once written)");
+            Add("film", Film, "film <count> <every> <sheet.png> [width] [when|each <regex>] | film end: count pictures, one each `every` frames, on one sheet " +
+                "(10 across): from now, or from the battle log line that matches (when), or one after each line that matches (each); end: the sheet with what it has. No arguments: how far it is (\"filmed\" once written)");
+            Add("fadeinfo", _ => FadeInfo(), "fadeinfo: the screen fade a script waits for (its picture, colour, alpha, canvas)");
             Add("shotinfo", _ => ShotInfo(), "shotinfo: the screen, every camera (target, viewport), image showing a texture and root canvas (mode, camera): what shot draws");
             Add("quit", _ => { TestRun.Quit("harness: quit"); return "quitting"; }, "quit: end the run");
         }
@@ -1775,6 +1780,21 @@ namespace PrKit
             return png;
         }
 
+        // the screen fade (FadeOut, FadeIn and Flash of a script end once the renderer's alpha is the picture's, or 0)
+        static string FadeInfo()
+        {
+            var f = Il2CppSystem.Fade.FadeManager.Instance;
+            if (f == null) return "fade: none";
+            var i = f.fadeImage;
+            var r = f.canvasRenderer;
+            var root = i?.canvas?.rootCanvas;
+            string Of(Color c) => $"{c.r:0.##},{c.g:0.##},{c.b:0.##},{c.a:0.######}";
+            return $"fade: on {f.isActiveAndEnabled} picture {(i == null ? "none" : $"on {i.isActiveAndEnabled} colour {Of(i.color)}")} " +
+                   $"renderer {(r == null ? "none" : $"{Of(r.GetColor())} alpha {r.GetAlpha():0.######}{(i != null && i.canvasRenderer != null && i.canvasRenderer.Pointer != r.Pointer ? " NOT the picture's" : "")}")} " +
+                   $"target {Of(f.targetColor)} out {f.IsStateFadeOut()} in {f.IsStateFadeIn()} finished {f.IsFadeFinish()}/{f.ColorFadeIsFinished()} " +
+                   $"canvas {(root == null ? "none" : $"{root.name} {root.renderMode} on {root.isActiveAndEnabled}")}, time scale {Time.timeScale}, frame {Time.unscaledDeltaTime:0.####} s";
+        }
+
         static string ShotInfo()
         {
             var sb = new StringBuilder($"screen {Screen.width}x{Screen.height}");
@@ -1824,7 +1844,8 @@ namespace PrKit
         // flakes); checked every 15 frames, living members only (a KO stays a KO)
         static bool keepAlive, keepFit;
 
-        // the statuses that stop a member acting or aiming, KO among them
+        // the statuses that stop a member acting or aiming, KO among them (with these go all the game counts as fallen,
+        // Condition.GameOverTarget: Omega sends the party out of the battle one by one)
         static readonly Last.Defaine.ConditionType[] Disabling =
         {
             Last.Defaine.ConditionType.UnableFight, Last.Defaine.ConditionType.Mineralization, Last.Defaine.ConditionType.SlowlyMineralization,
@@ -1839,10 +1860,11 @@ namespace PrKit
         {
             var p = u?.BattleUnitDataInfo?.Parameter;
             if (p == null) return false;
-            var has = new HashSet<Last.Defaine.ConditionType>();
-            if (p.CurrentConditionList != null) foreach (var c in p.CurrentConditionList) if (c != null) has.Add((Last.Defaine.ConditionType)c.ConditionType);
+            HashSet<Last.Defaine.ConditionType> has = new HashSet<Last.Defaine.ConditionType>(), fallen = new HashSet<Last.Defaine.ConditionType>();
+            if (p.CurrentConditionList != null) foreach (var c in p.CurrentConditionList) if (c != null)
+                    { has.Add((Last.Defaine.ConditionType)c.ConditionType); if (c.GameOverTarget != 0) fallen.Add((Last.Defaine.ConditionType)c.ConditionType); }
             bool changed = false;
-            foreach (var t in Disabling) if (has.Contains(t)) { cc.InterruptRemoveCondition(u, t); changed = true; }
+            foreach (var t in Disabling.Union(fallen)) if (has.Contains(t)) { cc.InterruptRemoveCondition(u, t); changed = true; }
             if (p.CurrentHP < p.ConfirmedMaxHp()) { p.CurrentHP = p.ConfirmedMaxHp(); changed = true; }
             return changed;
         }
@@ -2116,6 +2138,9 @@ namespace PrKit
 #endif
         {
             if (!Active) return;
+#if FF4_BUILD || FF5_BUILD || FF6_BUILD
+            HarnessFights.Acted();
+#endif
             try
             {
                 var battle = BattlePlugManager.Instance();
