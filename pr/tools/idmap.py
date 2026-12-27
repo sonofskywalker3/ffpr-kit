@@ -124,6 +124,12 @@ def esper_content(snes_esper):
 SPELL_OVERRIDES = {}
 
 
+# The attacks that only Edgar's tools make on the SNES (Bio Blast, Flash), by the PR item that makes them: the PR has no
+# ability for either. A mod that gives one to anything else (a dance's step, a Rage, a monster's script) names an ability
+# id of its own for it in the profile's spell_relocations; port_spells builds the row from the tool.
+TOOL_ATTACKS = {125: 31, 126: 32}
+
+
 def spell(snes_id):
     """SNES spell/skill id (0-255) -> PR ability id, or None if the PR has no counterpart."""
     if snes_id in SPELL_OVERRIDES:

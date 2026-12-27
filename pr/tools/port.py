@@ -1495,7 +1495,7 @@ def _main(profile):
         changed.setdefault(name, set()).update(ids)
     import port_dances
     if getattr(profile, "dance_descriptions", False):
-        log(f"dances: {port_dances.describe_steps(mod, messages)} dance descriptions list their steps")
+        log(f"dances: {port_dances.describe_steps(mod, messages, tables)} dance descriptions list their steps")
     if hasattr(profile, "rage_descriptions") or getattr(profile, "rage_second_attack", False):
         # each Rage's two attacks in its description (after port_rages: the fallback reads its rows);
         # rage_second_attack: only the second, a special with what it does (a mod's Rage menu)
