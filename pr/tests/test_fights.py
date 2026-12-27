@@ -167,7 +167,7 @@ class Fights(unittest.TestCase):
     def test_a_fight_behind_a_no(self):
         with mock.patch.dict(Ev.CMDS, {200: [("ask", 0), ("call", 300), ("end", 0), ("battle", 2)], 100: [("ask", 0), ("call", 101), ("end", 0)]}):
             c = self.cases()
-        self.assertEqual([k for k, x in c.items() if x.get("no")], ["event:200", "event:200:second"])
+        self.assertEqual([k for k, x in c.items() if x.get("answers") == [1]], ["event:200", "event:200:second"])
         steps = fights.batch("f", "port", "dll", [c["event:200"]], {}, [], "C:/shots")["runs"][0]["requests"][1]["steps"]
         self.assertEqual(steps[steps.index("snesev answer 1") + 1].split()[:3], ["snesev", "walk", "start"])
 
@@ -176,7 +176,7 @@ class Fights(unittest.TestCase):
         effects = lambda ev, e: SimpleNamespace(battles=Ev.BATTLES[e], rewards=[], warps=[], party=[], vehicles=[], bits=flags.get(e, []), pr_ops=[], lines=[])
         conditions = lambda *a: [dict(c, target=f"e{c['events'][0]}", set=["+7", "-8"] if c["events"] == [200] else ["+9", "+5"]) for c in played(*a)]
         with mock.patch.object(Ev, "effects", effects), mock.patch.object(fights.walker, "cases", conditions):
-            c = self.cases(after={200: (300, "0 0")})["event:200"]
+            c = self.cases(after={200: (300, (0, 0))})["event:200"]
         self.assertEqual((c["target"], c["events"], c["set"]), ("e300", [200], ["-7", "-8", "+9", "+5"]))
         steps = fights.batch("f", "port", "dll", [c], {}, [], "C:/shots")["runs"][0]["requests"][1]["steps"]
         self.assertTrue(steps[steps.index("snesev answer 0 0") + 1].endswith("set=-7,-8,+9,+5 fight=own then"))

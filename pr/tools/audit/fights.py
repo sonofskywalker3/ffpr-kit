@@ -179,6 +179,12 @@ def by_cell(seed, c):
     return c["target"]
 
 
+def play_of(case):
+    """How the SNES plays a case's own event (snes_ff5.Play), for its record: what the party answers in the event before
+    it isn't this one's."""
+    return compare.snes.Play(case["events"][0], () if case.get("after") else tuple(case.get("answers") or ()))
+
+
 def cases(seed, jobs=None, every=False, known=(), after=None):
     """([case], [event no trigger starts]). every: each event, also those that do what another one does. known: the
     line-ups (signature) other ports' runs fought already: only what isn't among them. after: {event: (first, answers)}:
@@ -205,7 +211,7 @@ def cases(seed, jobs=None, every=False, known=(), after=None):
         if on_a_clock(ev, e):
             c["clock"] = True
         if says_no(ev, e):
-            c["no"] = True
+            c["answers"] = [1]
         if aboard(seed, ev, e):
             c["aboard"] = True
         if after and e in after:
@@ -215,7 +221,7 @@ def cases(seed, jobs=None, every=False, known=(), after=None):
                 writes = dict(ev.effects(begins).bits)          # (what it is about to write isn't written yet)
                 flags = {s[1:]: "+-"[writes[int(s[1:])]] if int(s[1:]) in writes else s[0] for s in [*(c.get("set") or ()), *(lead.get("set") or ())]}
                 c.update({k: lead[k] for k in ("map", "point", "snes_map", "at", "face", "gil") if k in lead},
-                         set=[v + k for k, v in flags.items()], target=by_cell(seed, lead), after=begins, answers=answers)
+                         set=[v + k for k, v in flags.items()], target=by_cell(seed, lead), after=begins, answers=list(answers))
         first[shape] = c
         out.append(c)
         if any(r and r.get("rare") and r["rare"]["party"] != r["party"] for r in rows):
@@ -275,11 +281,16 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
            "lose": ["keepalive off", "fights on"]}[way]
     start["steps"] = [*start["steps"][:-1], *party, "fast on", *own, start["steps"][-1]]
 
+    def start_of(c):
+        return next(s for s in asks[c["id"]]["steps"] if s.startswith("snesev walk start "))
+
     def request(c):
         sheet = f"{shots}/{c['id']}.png".replace("\\", "/")
         film = f"film 12 40 {sheet} 480 each fight \\d+ form"
         # (`case` also ends what a case that never came to its end left running, its battle written down as "Held")
         head = [f"fights case {c['id']}", f"fights second {'on' if c['second'] else 'off'}", film]
+        if c.get("answers"):
+            head.append(f"snesev answer {' '.join(map(str, c['answers']))}")
         # (the game's last battle is the longest of all)
         over = rf'until "case":"{c["id"]}".*"over":true {(3 if c["id"] in last else 1) * seconds} check fights every 1'
         # (longer than the walker's own limit for each of its phases: a walk still under way is in the next case's way)
@@ -287,17 +298,13 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
         if c["kind"] == "party":
             steps = [*head, f"battle {c['parties'][0]}", over, "until scene field; map 60 every 0.5 repeat press action", *AFTER]
         elif way == "lose":
-            steps = [*head, asks[c["id"]]["steps"][0] + " fight=own", over, "film end", *LOST]
+            steps = [*head, start_of(c) + " fight=own", over, "film end", *LOST]
         elif c["id"] in last:
-            steps = [*head, asks[c["id"]]["steps"][0] + " fight=own", over, "film end"]
+            steps = [*head, start_of(c) + " fight=own", over, "film end"]
         else:
-            if c.get("no"):
-                head.append("snesev answer 1")
-            if c.get("after"):
-                head.append(f"snesev answer {c['answers']}")
             # (a fight on a clock starts after the event is done, when the time is up)
-            steps = [*head, asks[c["id"]]["steps"][0] + " fight=own" + (" then" if c.get("after") else ""), done, *([over] if c.get("clock") else []), *AFTER,
-                     *(ASHORE if c.get("aboard") else [])]
+            steps = [*head, start_of(c) + " fight=own" + (" then" if c.get("after") else ""), done, *([over] if c.get("clock") else []), *AFTER,
+                     *(["snesev answer"] if c.get("answers") else []), *(ASHORE if c.get("aboard") else [])]
         return {"id": c["id"], "from": f"{c['kind']}: {c['key']}", "steps": steps, "fail": walker.FAIL, "turbo": turbo,
                 "pass": [r"\[fight\] \{.*\"case\":\"%s\".*\"over\":true" % c["id"]]}
     part, parts = [], []
@@ -439,7 +446,7 @@ def judge(seed, case, seen, records, reads, way="win", last=False):
 def against(seed, case, g, fights, records, reads):
     """The event's own end set against the SNES's record of it, and each reward counted."""
     e = case["events"][0]
-    ev, rec = Events(seed), records.get(e)
+    ev, rec = Events(seed), records.get(play_of(case))
     rewards = walker.rewards_of(seed, e)
     items = seed.pkg.get("items") or {}
     out = []
@@ -533,14 +540,15 @@ def run(profile, workshop, machine, image_of, cache, party, only=None, wanted=No
             say(f"fights: {port.name}: nothing to fight")
             continue
         last = {c["id"] for c in todo if c["events"] and ends and ends(port, ev, c["events"][0])}
-        need = {c["events"][0]: jobs[c["events"][0]] for c in todo if c["events"] and c["events"][0] in jobs}
+        need = {play_of(c): jobs[c["events"][0]] for c in todo if c["events"] and c["events"][0] in jobs}
         records, marker = {}, 0
         image = image_of(port) if need else None
         if need and image:
             records, marker = compare.snes_records(port, image, need, cache, say=say)
-            for e, rec in records.items():
-                rec["map"] = need[e][0]
-        bits = {c["id"]: walker.start_bits(records, marker, c["events"]) for c in todo if c["events"]}
+            for p, rec in records.items():
+                rec["map"] = need[p][0]
+        bits = {c["id"]: walker.start_bits({c["events"][0]: records[play_of(c)]} if play_of(c) in records else {}, marker, c["events"])
+                for c in todo if c["events"]}
         kinds = collections.Counter(c["kind"] for c in todo)
         say(f"fights: {port.name}: {len(todo)} fight(s) ({', '.join(f'{k} {n}' for k, n in sorted(kinds.items()))})")
         name = f"fights-{port.name}" + ("" if way == "win" else "-" + way)
