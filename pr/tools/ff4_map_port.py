@@ -22,6 +22,7 @@ import tempfile
 import ff4_events as E
 import ff4_map_check as FC
 import ff4_maps as FM
+import ff4_people as FP
 import ff4_rooms as FR
 import ff4_ways as FW
 import ff4_worlds as WD
@@ -99,6 +100,7 @@ class RoomFile:
         self.docs, self.scripts, self.touched = {}, {}, set()
         self.levels = None              # {"Ground"/"Bottom"/"Upper": open cells}, when a room of ours says so
         self._objects = None            # objects()'s, kept up by add, set and remove
+        self.cleared = False            # without the remaster's story: none of its layers (ff4_people.clear)
 
     def doc(self, part, change=True):
         if part not in self.docs:
@@ -977,6 +979,7 @@ class MapPort:
             self.doors(m)
         self.menu = MapMenu(self, self.log)
         self.menu.run()
+        FP.clear(self)              # (the remaster's people and story: ff4_events puts the mod's in)
         self.write()
         for line in self.notes:
             self.log("  rooms: " + line)
@@ -1006,7 +1009,7 @@ class MapPort:
             if room.new:
                 os.makedirs(folder)
             else:
-                shutil.copytree(room.source, folder)
+                shutil.copytree(room.source, folder, ignore=shutil.ignore_patterns("ev_*") if room.cleared else None)
             for name, doc in {**docs, **room.scripts}.items():
                 with open(os.path.join(folder, name + ".json"), "w", encoding="utf-8") as f:
                     json.dump(doc, f, ensure_ascii=False)

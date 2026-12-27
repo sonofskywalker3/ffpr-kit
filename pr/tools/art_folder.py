@@ -110,6 +110,16 @@ class ArtFolder:
         """A key the game lacks (group + key -> address): ArtSwap adds it to the game's asset list."""
         self.art.setdefault("keys", {}).setdefault(group, {})[key] = address
 
+    def figure(self, group, like, grade=None, frames=None):
+        """A field figure as a group of its own (ArtNewGroups) that moves as one of the game's (`like`: its group): that one in
+        other colors (grade: color_grade's text), or with pictures of its own ({frame: (width, height, rgba)})."""
+        import pr_images
+        self.art.setdefault("new_groups", {})[group] = {"like": like, "atlas": group.upper(), **({"grade": grade} if grade else {})}
+        for name, (w, h, rgba) in (frames or {}).items():
+            fn = f"{group}_{name}.png".lower()
+            self.png(fn, pr_images.png(w, h, rgba))
+            self.art["atlases"].setdefault(group.upper(), {})[name] = {"png": fn, "rect": [0, 0, w, h], "pivot": [0.5, 0]}
+
     def sheet(self, texture, w, h, rgba):
         """A scene's own sheet, whole and in the game's size: the plugin's SheetArt overwrites the texture of that name."""
         import pr_images

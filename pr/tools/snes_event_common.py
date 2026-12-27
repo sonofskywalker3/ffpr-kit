@@ -354,14 +354,20 @@ class AddedPeople:
     def __len__(self):
         return sum(map(len, self.rows.values()))
 
-    def add(self, m, slot, script, x, y, room, ents, trig, look, show_bit):
-        """An object for NPC `slot` of SNES map m, whose cell in the room is SNES (x, y) + the room's offset. room: (PR map
-        id, room name, dx, dy). show_bit -1: an actor of a scene, nobody talks to it."""
+    def row(self, m, slot, x, y, room, look, show_bit, **more):
+        """An object that nobody talks to and no event moves. more: what the game's port says of it beside its cell and
+        look (SnesPort.added_npcs and PrKit SnesPeople read it). Returns its entity id."""
         pid, rname, dx, dy = room
         rows = self.rows.setdefault((pid, rname), [])
         eid = ADDED_ENTITY_FIRST + len(rows)
         rows.append({"room": rname, "snes_map": m, "npc": slot, "x": x + dx, "y": y + dy, "look": look, "show_bit": show_bit,
-                     "entity": eid})
+                     "entity": eid, **more})
+        return eid
+
+    def add(self, m, slot, script, x, y, room, ents, trig, look, show_bit, **more):
+        """An object for NPC `slot` of SNES map m, whose cell in the room is SNES (x, y) + the room's offset. room: (PR map
+        id, room name, dx, dy). show_bit -1: an actor of a scene, nobody talks to it."""
+        eid = self.row(m, slot, x, y, room, look, show_bit, **more)
         ents[f"{slot:02X}"] = eid
         if show_bit >= 0:
             trig.append(["npc", x, y, self.npc_base + script, -1, -1, eid])

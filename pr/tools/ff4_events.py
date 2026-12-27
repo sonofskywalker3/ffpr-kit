@@ -103,13 +103,13 @@ OPS = {
     0xD4: ("fat_chocobo", "unsupported", []),
     0xD5: ("secret_door", "open_door", []),
     0xD6: ("jolt", "shake", [_a("frames", at=0, mask=0, add=2)]),       # (two frames, the picture up half the time)
-    0xD7: ("speed_toggle", "nop", []),
+    0xD7: ("speed_toggle", "party_hurry", []),
     0xD8: ("song_fade_out", "song_stop", [_a("fade_frames", at=0, mask=0, add=SONG_FADE)]),
     0xD9: ("namingway", "naming", []),
     0xDA: ("fade_toggle", "fade_toggle", []),
     0xDB: ("status_toggle", "party_status", [_a("status")]),
     0xDC: ("inn", "offer", [_a("price")]),
-    0xDD: ("char_graphics", "unsupported", [_a("gfx")]),
+    0xDD: ("char_graphics", "party_look", [_a("gfx")]),
     0xDE: ("hp_restore", "party_restore", [_a("amount", mul=10)]),
     0xDF: ("mp_restore", "party_restore", [_a("amount", mul=10)]),
     0xE0: ("item_add", "item", [_a("item")]),
@@ -181,6 +181,9 @@ DIRS = ["up", "right", "down", "left"]
 NPC_ACTIONS = [["move", 0, 1], ["move", 1, 1], ["move", 2, 1], ["move", 3, 1],
                ["face_up"], ["face_right"], ["face_down"], ["face_left"],
                ["toggle"], ["jump"], ["spin"], ["spin_fast"], ["pose", 5], ["pose", 4], ["pose", 6], ["pose", 7]]
+# frames: an action of an NPC of the slowest pace, a step of the party, one after D7; the poses' looks in the remaster
+ACTORS = {"npc": 64, "party": 16, "party_fast": 8,
+          "poses": {"4": ["HandUp", 0], "5": ["HandUp", 1], "6": ["LookDown", 0], "7": ["Down", 0]}}
 PARTY_ACTIONS = [["move", 0, 1], ["move", 1, 1], ["move", 2, 1], ["move", 3, 1],
                  ["face_up"], ["face_right"], ["face_down"], ["face_left"],
                  ["hide"], ["show"], ["pose", 5], ["pose", 4], ["pose", 6], ["pose", 7],
@@ -243,6 +246,7 @@ def dialect(ext=None):
         "actions": {"dirs": DIRS},
         "byte_actions": {"first": 0x00, "last": 0xCF, "obj_shift": 4, "action_mask": 0x0F,
                          "tables": {"default": NPC_ACTIONS, "12": PARTY_ACTIONS}},
+        "actors": ACTORS,
         "ops": ops,
     }
 
@@ -791,6 +795,16 @@ CHAR_NAMES = {0: "セシル", 1: "カイン", 2: "リディア", 3: "テラ", 4:
               16: "リディア", 17: "エッジ", 18: "フースーヤ", 19: "カイン", 20: "ゴルベーザ"}
 
 
+def walkers(slots):
+    """package()'s `walkers`. slots: [(the character number a character slot starts with, its PR character id)]. One the party
+    has under another number (someone who comes back) is found by the name."""
+    out = {}
+    for number, name in CHAR_NAMES.items():
+        own = [pid for k, pid in slots if k == number + 1]
+        out[number + 1] = own + [pid for k, pid in slots if CHAR_NAMES.get(k - 1) == name and pid not in own]
+    return out
+
+
 def reach(rom, starts):
     """{event id} -> [(pos, op, size)] for the given event ids."""
     return {e: walk(rom.code, rom.events[e], rom.dl) for e in starts if 0 < e < len(rom.events)}
@@ -902,7 +916,8 @@ def line_play(text):
 
 
 def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key=None, texts=None, parties=None,
-            items=None, songs=None, sounds=None, ambience=None, spells=None, spell_lists=None, shops=None):
+            items=None, songs=None, sounds=None, ambience=None, spells=None, spell_lists=None, shops=None, people=None,
+            walkers=None):
     """The VM package (a dict) for FF IV ROM bytes `data`.
     vanilla: the vanilla ROM's bytes (owned maps = those the mod changed; own="all" owns every map and the new game, a list
     owns those);
@@ -910,7 +925,9 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     texts: fn(SNES text) -> PR text; parties: the PR monster_party ids that exist (formation f -> party f + 1);
     items: {SNES item id: PR content id}; songs / sounds: {SNES song / sound: PR bgm / SE} (tools/ff4_song_map.py),
     ambience: {SNES song: the PR SE its place's ambient channel plays}; spells: fn(spell list, SNES spell) -> PR ability, spell_lists:
-    {spell list: the PR characters it is}, shops: {SNES shop: PR product group}."""
+    {spell list: the PR characters it is}, shops: {SNES shop: PR product group};
+    people: ff4_people.People: the port's rooms have none of the remaster's people, and every NPC gets an object of its own;
+    walkers: {a character's number in the party commands (E7, DD): the PR characters it can be, the likeliest first}."""
     rom = Rom(data, vanilla)
     dl, tally = rom.dl, Counter()
     # dialogue
@@ -927,7 +944,7 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
         dialog[str(n)] = FE.ask_row(row) if n in asks else row
     entries = FE.entries(rom.triggers_scripts(), rom.npc_scripts())
     # maps and rooms
-    maps = FE.maps(rom, al=FE.rooms_in_use(rom), cut=NS.cut_objects(rom), empty=FE.reached(rom))
+    maps = FE.maps(rom, al=FE.rooms_in_use(rom), cut=NS.cut_objects(rom), empty=FE.reached(rom), npc=people and (lambda *_npc: True))
     for m, props in enumerate(rom.map_props()):         # the song a map starts when the party walks into it
         if str(m) in maps and not is_world(m):         # (a world's is the PR's own, by the vehicle)
             maps[str(m)]["song"] = props[7]
@@ -955,6 +972,9 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
         # (which of the remaster's story layouts a port can show: none of its flags is ever set)
         met = FE.layouts([])
         left = FE.unanswered(maps, owned, entries, same, lambda entry: set(), met)
+        if people:
+            tally.update(people.place(maps, added, room_size))
+            left = {m: {k: [r for r in rows if r[0] != "npc"] for k, rows in by_room.items()} for m, by_room in left.items()}
         tally.update(FE.answer(maps, left, lambda m, r: room_size(r["name"]), room_objects, add, met=met))
     if vrom is not None:
         tally["people_gone"] = NS.left_behind(rom, vrom, maps, owned)
@@ -977,6 +997,9 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
                            closed=(x, y) in closed(dest)) or warp(dest, x, y)
             if w:
                 warps[str(pos)] = w
+        elif op == 0xDD and n == 2:
+            if who := (walkers or {}).get(rom.code[pos + 1]):
+                ops[str(pos)] = {"ops": [_op("SysCall", s=["KIT:walks " + " ".join(map(str, who))], comment="who walks for the party")]}
         elif op == 0xD9:
             ops[str(pos)] = {"ops": [_op("SysCall", s=[NAMING], comment="SNES naming")]}
         elif op == 0xDC and n == 2:
@@ -1016,6 +1039,8 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     extra["native_flags"] = [[0, flag, switch] for switch, flag in (*ff4_worlds.STORY.values(), *ff4_worlds.BOOK.values())]
     if added:
         extra["added"] = added.document()
+    if people:
+        extra["people"] = people.document()
     if ambience:
         extra["ambience"] = {str(k): v for k, v in ambience.items()}
     return FE.document(name, rom.code, rom.events, entries, dialog, items, FE.packs({f: f for f in range(512)}, parties), maps,
