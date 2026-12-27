@@ -32,6 +32,8 @@ ITEM_CONTENT, CONTENT = 3000, 3000              # content rows: an item's 3000 +
 LEARNED = {"white": 1200, "black": 1400, "summon": 1600, "ninja": 1800, "tools": 2200}   # + the attack slot
 CASTS = 2000                                    # + the weapon's id: what it casts when used in battle
 EGGS = 1300                                     # + a monster's slot: it in its egg
+SHOP_TITLES = {(2,): "MSG_SYSTEM_236", (3,): "MSG_SYSTEM_237", (2, 3): "MSG_SYSTEM_400"}        # by what it sells (content types)
+ITEM_SHOP, PUB = "MSG_SYSTEM_238", "MSG_SYSTEM_401"
 SHOPS = 1000                                    # + a shop's number: its product group, when the PR has none
 SCAN = 18                                       # the magic effect that shows a monster's data
 F4_MAPS = 383
@@ -1097,8 +1099,16 @@ class WholePort(Port):
                     t.add(vals)
             for i in rows[len(contents):]:              # a row of no shop
                 t.set(i, "group_id", 0)
+            groups.set(g, "mes_id_name", self.shop_title(contents, groups.rows[g]["mes_id_name"]))
         self.report["tables"]["product"] = len(self.shop_groups)
         self.log(f"product: {len(self.shop_groups)} shops written whole ({sum(g >= SHOPS for g in self.shop_groups.values())} on new groups)")
+
+    def shop_title(self, contents, title):
+        """What a shop's window is headed with, by what it sells: weapons, armor, both, or items; a shop of the remaster's that
+        still sells such things keeps its own (the pubs)."""
+        table = self.mm.table("content").rows
+        types = tuple(sorted({int(table[c]["type_id"]) for c in contents if c}))
+        return SHOP_TITLES.get(types) or (PUB if title == PUB else ITEM_SHOP)
 
     # --- the bestiary ---------------------------------------------------------------------------
     NOWHERE = 9007                                      # a habitat group without points, as some of the PR's own

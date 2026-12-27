@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PR = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PR, "tools"))
 import ff4_map_check as FC  # noqa: E402
+import ff4_map_menu as MM  # noqa: E402
 import ff4_map_port as MP  # noqa: E402
 import ff4_rooms as FR  # noqa: E402
 import ff4_worlds as WD  # noqa: E402
@@ -133,7 +134,6 @@ class CheckTest(unittest.TestCase):
         self.assertNotIn((1, 1, 0), room.reach([(1, 0, 0)], shut={(1, 0)}))
 
 
-@unittest.skipUnless(os.path.exists(VANILLA) and os.path.isdir(MP.E.GAME_DIR), "needs FF II's ROM and the game's files")
 class Table:
     def __init__(self, rows):
         self.rows = rows
@@ -218,6 +218,35 @@ class WorldsTest(unittest.TestCase):
                                "pictures": {"world1": {"was": [6, 2], "is": [6, 2], "runs": [[0, 1, 3, 1, 2, 1], [1, 3, 3, 0, 0, 0]]}}})
 
 
+class MapMenuTest(unittest.TestCase):
+    def test_ways_side_by_side_are_one_place(self):
+        ways = [((10, 10), 4), ((11, 10), 4), ((10, 14), 4), ((12, 12), 5), ((13, 13), 4)]
+        self.assertEqual(MM.clusters(ways), [(4, [(10, 10), (11, 10), (13, 13)]), (4, [(10, 14)]), (5, [(12, 12)])])
+
+    def test_the_known_places_list(self):
+        menu = MM.MapMenu.__new__(MM.MapMenu)
+        menu.visited = {60: [180], 4: [133]}
+        with tempfile.TemporaryDirectory() as tmp:
+            menu.write(tmp)
+            with open(os.path.join(tmp, "map_menu.json"), encoding="utf-8") as f:
+                self.assertEqual(json.load(f), {"visited": {"4": [133], "60": [180]}})
+
+
+class UnchangedFileTest(unittest.TestCase):
+    def test_a_file_left_as_it_was_is_known(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "damage.json"), "w", encoding="utf-8") as f:
+                json.dump({"a": [1]}, f)
+            room = MP.RoomFile("Map_1_1", 1, "map_1", tmp)
+            doc = room.doc("damage")
+            self.assertTrue(room.as_was("damage"))
+            doc["a"].append(2)
+            self.assertFalse(room.as_was("damage"))
+            room.docs["tilemap"] = {}
+            self.assertFalse(room.as_was("tilemap"))        # (the game has no such file)
+
+
+@unittest.skipUnless(os.path.exists(VANILLA) and os.path.isdir(MP.E.GAME_DIR), "needs FF II's ROM and the game's files")
 class VanillaTest(unittest.TestCase):
     def test_vanilla_as_a_mod_keeps_the_games_rooms(self):
         import port_ff4
@@ -227,6 +256,14 @@ class VanillaTest(unittest.TestCase):
             p = port_ff4.Port(van, "VanillaTest", van, out=out, combat="snes")
             mp = MP.MapPort(p)
             plan = mp.plan()
+            mp.place = collections.defaultdict(list, {m: [tuple(r[:4]) for r in rows] for m, rows in MP.E.alignment().items()})
+            was = {t: {i: dict(r) for i, r in p.mm.table(t).rows.items()} for t in ("gps_point", "shop_sign", "treasure_box")}
+            menu = MM.MapMenu(mp, lambda line: None)
+            menu.run()
+            for t in ("gps_point", "shop_sign"):
+                self.assertEqual(was[t], p.mm.table(t).rows, t)
+            self.assertLessEqual(sum(r != was["treasure_box"][i] for i, r in p.mm.table("treasure_box").rows.items()), 5)
+        self.assertEqual((menu.visited[4], menu.visited[60]), ([133], [180]))       # (Baron's and the Giant's, as their rooms' scripts set)
         kept = {m for m, rows in MP.E.alignment().items() if any(MP.E.room_size(r[1])[0] for r in rows)}
         self.assertEqual(collections.Counter(how for m, (how, _r, _c) in plan.items() if m in kept), {"same": len(set(plan) & kept)})
         self.assertEqual({how for m, (how, _r, _c) in plan.items() if m not in kept}, {"build"})

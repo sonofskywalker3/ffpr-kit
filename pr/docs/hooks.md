@@ -78,6 +78,8 @@ For FF6, `PrKit.Ff6.SnesEsperEquip` owns the common `SetMagicStone` patch, finds
 
 `PrKit.WorldPictures` shows a mod's changed world maps on the corner minimap and on the map menu. The game's pictures are drawings of its maps, cell for cell: `Load(file)` reads which cell of the game's picture each cell of the mod's world looks like (`world_pictures.json`, written by the porter with the worlds) and `Tick()`, once a frame, swaps the picture that is shown for one put together that way. No picture ships. It installs no hooks and works with the high contrast minimap.
 
+`PrKit.KnownPlaces` lists the places of a mod's rooms there (FF IV). The game's rooms set their place's flag in their load scripts; a mod's rooms have none. `Load(file)` reads the flags of each area (`map_menu.json`, written by the porter), and `Tick()`, once a frame, sets those of the area the party has just come to. It installs no hooks.
+
 ### FF6 command usability
 
 `SnesCommandAvailability.Register` observes the FF6 engine's `IsAvailable` result. Return null to abstain. The highest-priority decision wins, and a denial wins at equal priority. Every policy sees the same incoming value. Source-built plugins share a dispatcher and policy order for each site. Use `RegisterRelease` for `IsCommandRelease`, which controls whether a command is listed.

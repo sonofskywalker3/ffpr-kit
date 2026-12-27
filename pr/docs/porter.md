@@ -219,6 +219,11 @@ changes nothing (`tests/test_ff4_rooms.py`).
    tile whose rules changed gets the terrain with these rules, one of the game's or a spare number (`foot_information`,
    `transportation_group`, `landing_group`). The map menu's pictures come from the game's own at run time: `world_pictures.json`
    lists which cell looks like which (the kit's `WorldPictures`).
+8. **The map menu** (`tools/ff4_map_menu.py`, after the rooms). Its places (`gps_point`) follow the mod's ways in from the worlds:
+   a place whose way is gone goes, a new way or place gets a point and a flag past the remaster's own. Chests count for the place
+   their room is in, shop signs come from what the events of a place's rooms sell. `map_menu.json` says which flag makes a place
+   known (the kit's `KnownPlaces`): the game sets it in a room's load script, which a mod's rooms don't have.
+9. **One sheet a room.** The game draws a room from one tile sheet; `one_sheet.lower` puts a mixed room on one, last of all.
 
 ## Maps (`tools/mod_maps.py`, 2026-12-09)
 
