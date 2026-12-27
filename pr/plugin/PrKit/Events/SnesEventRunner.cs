@@ -494,6 +494,8 @@ namespace PrKit.Events
                             var fc = FieldMaps.Controller;
                             return fc?.entityList == null ? "error: not on the field" : Objects(fc);
                         }
+                    case "people":
+                        return Package == null ? "error: snesev load first" : SnesPeople.Check(Package, MapScripts.MapId);
                     case "routed":
                         return $"routed {SnesEventRouter.Routed}: {SnesEventRouter.LastRoute}";
                     case "here":

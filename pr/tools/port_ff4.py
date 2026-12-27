@@ -49,9 +49,10 @@ class Port(SnesPort):
 
     def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, read_font=True, combat=None, font=None,
                  attack_looks=None, weapon_likes=None, party_art=None, phrases=None, words=(), places=None, rooms=(),
-                 messages=None, classes=None, credits=(), battle=None):
+                 messages=None, classes=None, credits=(), battle=None, people=None):
         super().__init__(name, "ff4", gd, idmap or M4.load(), out, combat)
         self.battle = battle             # the mod's own battle rules (ff4_battle.py)
+        self.people = people or {}       # what the mod's code does with its people (ff4_people.People's rule, own, looks)
         self.van = F4.Game(vanilla_data if vanilla_data is not None else open(F4.vanilla_rom_path(), "rb").read())
         self.mod = F4.Game(mod_data, font=font)
         self.added_items = {}            # SNES item -> the SNES item its new PR row was copied from
@@ -440,6 +441,12 @@ class Port(SnesPort):
         import ff4_party_art
         ff4_art.write(self, getattr(self, "pictures", None))
         ff4_party_art.write(self, getattr(self, "fighters", None))
+        if getattr(self, "figures", None):          # people in colors the remaster has nobody in (ff4_people)
+            from art_folder import ArtFolder
+            art = ArtFolder(os.path.join(self.out, "art"), standalone_battle=True)
+            for group, (like, grade, frames) in self.figures.items():
+                art.figure(group, like, grade, frames)
+            art.save()
 
     def port_formations(self):
         van, mod = self.van.formations(), self.mod.formations()
@@ -896,13 +903,18 @@ class Port(SnesPort):
             for k in lists:
                 if k is not None:
                     who.setdefault(k, set()).update({slots.get(cls)} - {None})
+        import ff4_people as FP
+        import ff4_ways as FW
+        people = FP.People(mod, FW.World(mod, van), van, **self.people)
         pkg = EV.package(mod, self.name, vanilla=van, own="all",
                          dialog_key=lambda key: dialogue_key(self.name, key), texts=self.composer.compose, parties=parties, items=items,
                          songs=songs, sounds=sounds, ambience=SM.AMBIENCE,
-                         spells=self.learned_ability, spell_lists={k: sorted(v) for k, v in who.items()}, shops=self.shop_ids())
+                         spells=self.learned_ability, spell_lists={k: sorted(v) for k, v in who.items()}, shops=self.shop_ids(),
+                         people=people)
+        self.figures = people.write_rows(self.mm.table("mapobject"))
         rom = EV.Rom(mod, van)
         pkg["dialect"] = "event_dialect.json"
-        self.added_npcs(pkg["added"])
+        self.added_npcs(pkg["added"], pkg["people"])
         self.added_points(pkg["added_points"])
         t = self.mm.table("monster_party")
         scripted = [i for i, r in t.rows.items() if r["script_name"] not in ("", "0")]
@@ -920,6 +932,7 @@ class Port(SnesPort):
         trig = sum(len(r["triggers"]) for m in pkg["maps"].values() for r in m["rooms"])
         self.report["events"] = {"owned_maps": len(pkg["owned"]), "events": len(pkg["events"]), "entries": len(pkg["entries"]),
                                  "routed_triggers": trig, "warps": len(pkg["warps"]), **pkg["notes"]}
+        self.log("people: " + ", ".join(f"{n} {k}" for k, n in people.tally.items()) + f"; {len(self.figures)} repainted figures")
         self.log(f"events: {len(pkg['owned'])} SNES maps on the VM, {trig} routed triggers, {len(pkg['warps'])} warps; "
                  f"moved {rom.moved}; {rom.notes}")
 

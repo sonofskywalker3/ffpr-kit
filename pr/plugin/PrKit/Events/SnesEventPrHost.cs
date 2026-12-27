@@ -679,6 +679,7 @@ namespace PrKit.Events
             string seen = Array.FindLast(ins.Actions, a => a.Name == "show" || a.Name == "hide").Name;
             if (seen != null) SnesEventRouter.SentOff(e, seen == "hide");
             if (!SnesEventRouter.Stage(e, ins.Actions.Any(a => a.Name == "show"), dx, dy)) return;
+            if (dx != 0 || dy != 0) SnesPeople.Moved(e);
             var body = new List<PrScriptBuilder.Op>();
             foreach (var a in ins.Actions)
             {

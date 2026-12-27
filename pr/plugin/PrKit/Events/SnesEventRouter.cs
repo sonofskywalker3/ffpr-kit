@@ -51,6 +51,7 @@ namespace PrKit.Events
         public static void Enable(Harmony h)
         {
             On = true;
+            SnesPeople.Enable(h);
             if (patched) return;
             patched = true;
             foreach (var (name, what) in new[] { ("RequestEntityAction", "talk"), ("ReuqestAction", "step") })
@@ -281,16 +282,18 @@ namespace PrKit.Events
             var fc = FieldMaps.Controller;
             if (fc?.entityList == null) return;
             int snes = Current()?.SnesMap ?? -1, first = SnesEventRunner.Dialect?.NpcFirst ?? -1;
+            SnesPeople.Entered(FieldMaps.Active?.Revision ?? -1, p, prMap, snes);
             var there = OnField(true);
             foreach (var e in fc.entityList)
             {
                 var id = e?.Property?.EntityId ?? 0;
                 var a = list.Find(x => x.Entity == id);
-                if (a == null || a.ShowBit < 0 || staged.Contains(id) || sentOff.Contains(id)) continue;   // (shown and hidden by the event)
-                bool show = a.SnesMap == snes && (SnesEventRunner.State == null || SnesEventRunner.State.Stands(first + a.Npc, a.ShowBit)) && !Doubled(p, prMap, a, there);
+                if (a == null || a.ShowBit < 0 || a.Follows > 0 || staged.Contains(id) || sentOff.Contains(id)) continue;   // (shown and hidden by the event)
+                bool show = a.SnesMap == snes && SnesPeople.Is(a) && (SnesEventRunner.State == null || SnesEventRunner.State.Stands(first + a.Npc, a.ShowBit)) && !Doubled(p, prMap, a, there);
                 var go = e.gameObject;
                 if (go != null && go.activeSelf != show) go.SetActive(show);
             }
+            SnesPeople.Follow(list, fc);
         }
 
         // the objects that weren't on the field and an event of this room visit brought on: its own from then on
@@ -586,8 +589,10 @@ namespace PrKit.Events
                 // (the SNES calls it from inside the warp when the warp's flags ask; not modelled yet)
                 entranceDue = !SnesEventRunner.Busy;
                 changedFrame = UnityEngine.Time.frameCount;
+                addedFrame = 0;         // (nobody who isn't here is seen as the room comes on)
             }
             ShowAdded(f.Value.MapId);
+            SnesPeople.Update(SnesEventRunner.Package, f.Value.MapId);
             ShowRoomChange(f.Value.Revision);
             Walked();
             if (stepPoll) PollStep(f.Value.Revision);

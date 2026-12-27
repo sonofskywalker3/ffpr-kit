@@ -846,7 +846,7 @@ def line_play(text):
 
 
 def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key=None, texts=None, parties=None,
-            items=None, songs=None, sounds=None, ambience=None, spells=None, spell_lists=None, shops=None):
+            items=None, songs=None, sounds=None, ambience=None, spells=None, spell_lists=None, shops=None, people=None):
     """The VM package (a dict) for FF IV ROM bytes `data`.
     vanilla: the vanilla ROM's bytes (owned maps = those the mod changed; own="all" owns every map and the new game, a list
     owns those);
@@ -854,7 +854,8 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     texts: fn(SNES text) -> PR text; parties: the PR monster_party ids that exist (formation f -> party f + 1);
     items: {SNES item id: PR content id}; songs / sounds: {SNES song / sound: PR bgm / SE} (tools/ff4_song_map.py),
     ambience: {SNES song: the PR SE its place's ambient channel plays}; spells: fn(spell list, SNES spell) -> PR ability, spell_lists:
-    {spell list: the PR characters it is}, shops: {SNES shop: PR product group}."""
+    {spell list: the PR characters it is}, shops: {SNES shop: PR product group};
+    people: ff4_people.People: the port's rooms have none of the remaster's people, and every NPC gets an object of its own."""
     rom = Rom(data, vanilla)
     dl, tally = rom.dl, Counter()
     # dialogue
@@ -871,7 +872,7 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
         dialog[str(n)] = FE.ask_row(row) if n in asks else row
     entries = FE.entries(rom.triggers_scripts(), rom.npc_scripts())
     # maps and rooms
-    maps = FE.maps(rom, al=FE.rooms_in_use(rom), cut=NS.cut_objects(rom), empty=FE.reached(rom))
+    maps = FE.maps(rom, al=FE.rooms_in_use(rom), cut=NS.cut_objects(rom), empty=FE.reached(rom), npc=people and (lambda *_npc: True))
     for m, props in enumerate(rom.map_props()):         # the song a map starts when the party walks into it
         if str(m) in maps and not is_world(m):         # (a world's is the PR's own, by the vehicle)
             maps[str(m)]["song"] = props[7]
@@ -899,6 +900,9 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
         # (which of the remaster's story layouts a port can show: none of its flags is ever set)
         met = FE.layouts([])
         left = FE.unanswered(maps, owned, entries, same, lambda entry: set(), met)
+        if people:
+            tally.update(people.place(maps, added, room_size))
+            left = {m: {k: [r for r in rows if r[0] != "npc"] for k, rows in by_room.items()} for m, by_room in left.items()}
         tally.update(FE.answer(maps, left, lambda m, r: room_size(r["name"]), room_objects, add, met=met))
     if vrom is not None:
         tally["people_gone"] = NS.left_behind(rom, vrom, maps, owned)
@@ -956,6 +960,8 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     extra["world_arrivals"] = FE.world_arrivals(maps, extra.get("added_points", {}))
     if added:
         extra["added"] = added.document()
+    if people:
+        extra["people"] = people.document()
     if ambience:
         extra["ambience"] = {str(k): v for k, v in ambience.items()}
     return FE.document(name, rom.code, rom.events, entries, dialog, items, FE.packs({f: f for f in range(512)}, parties), maps,

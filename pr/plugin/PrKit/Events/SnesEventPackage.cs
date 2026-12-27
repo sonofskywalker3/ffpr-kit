@@ -39,7 +39,31 @@ namespace PrKit.Events
         public readonly Dictionary<int, ItemEvent> ItemEvents = new Dictionary<int, ItemEvent>();
         // NPC objects the port added to a host room (package "added", by PR map): a map no PR room stands for borrows
         // another's room; its NPCs show only while that room stands for their SNES map and their show bit is set
-        public sealed class AddedNpc { public int SnesMap, Npc, ShowBit, Entity; }
+        // (a game whose port places all its people says more of them, for SnesPeople: Rank and Away: one look of an NPC who is
+        // the Rank-th of those who are away, shown while that one is `People` row Away, -1 nobody; Follows: a picture that is
+        // there while that entity is, or with Tiles the room's own at X, Y, played to its end while it is; Pose: the animation it holds; Ground, Speed: a wanderer's cells and pace)
+        public sealed class AddedNpc
+        {
+            public int SnesMap, Npc, ShowBit, Entity, Rank = -1, Away = -1, Follows, Ground = -1, Speed, X, Y;
+            public bool Tiles, Unseen;
+            public string Pose;
+        }
+        // package "people": the event flag of each one who can be away, in the order the game counts them, and the wanderers'
+        // grounds: the cells of a PR room, rows of bits from its corner
+        public int[] Away = Array.Empty<int>();
+        public sealed class Ground
+        {
+            public int X, Y; public long[] Rows = Array.Empty<long>();
+            public bool Has(int x, int y) => y >= Y && y < Y + Rows.Length && x >= X && x < X + 63 && (Rows[y - Y] >> (x - X) & 1) != 0;
+        }
+        public readonly List<Ground> Grounds = new List<Ground>();
+        // which of those who can be away the rank-th one away is: its place in Away; -1: fewer are
+        public int BodyOf(int rank, SnesEventState s)
+        {
+            for (int k = 0; k < Away.Length; k++)
+                if (s != null && s.Bit(Away[k]) && rank-- == 0) return k;
+            return -1;
+        }
         public readonly Dictionary<int, List<AddedNpc>> Added = new Dictionary<int, List<AddedNpc>>();
         public bool IsAdded(int prMap, int entity) => Added.TryGetValue(prMap, out var l) && l.Exists(a => a.Entity == entity);
         // one PR room an SNES map is drawn as: PR cell = SNES cell + (Dx, Dy); Entities: SNES object -> PR entity
@@ -498,10 +522,24 @@ namespace PrKit.Events
                 {
                     var l = new List<AddedNpc>();
                     foreach (var v in x.Value.EnumerateArray())
+                    {
+                        int Int(string k, int none) => v.TryGetProperty(k, out var i) ? i.GetInt32() : none;
                         l.Add(new AddedNpc { SnesMap = v.GetProperty("snes_map").GetInt32(), Npc = v.GetProperty("npc").GetInt32(),
-                                             ShowBit = v.GetProperty("show_bit").GetInt32(), Entity = v.GetProperty("entity").GetInt32() });
+                                             ShowBit = v.GetProperty("show_bit").GetInt32(), Entity = v.GetProperty("entity").GetInt32(),
+                                             Rank = Int("rank", -1), Away = Int("away", -1), Follows = Int("follows", 0), Ground = Int("ground", -1),
+                                             Speed = Int("speed", 0), X = Int("x", 0), Y = Int("y", 0),
+                                             Tiles = v.TryGetProperty("body", out var body) && body.GetString() == "tiles", Unseen = body.ValueKind == JsonValueKind.String && body.GetString() == "spot",
+                                             Pose = v.TryGetProperty("pose", out var pose) ? pose.GetString() : null });
+                    }
                     p.Added[int.Parse(x.Name)] = l;
                 }
+            if (e.TryGetProperty("people", out var pe) && pe.ValueKind == JsonValueKind.Object)
+            {
+                if (pe.TryGetProperty("away", out var aw)) p.Away = aw.EnumerateArray().Select(v => v.GetInt32()).ToArray();
+                if (pe.TryGetProperty("grounds", out var gs))
+                    foreach (var area in gs.EnumerateArray())
+                        p.Grounds.Add(new Ground { X = area[0].GetInt32(), Y = area[1].GetInt32(), Rows = area[2].EnumerateArray().Select(v => v.GetInt64()).ToArray() });
+            }
             if (e.TryGetProperty("item_events", out var ie) && ie.ValueKind == JsonValueKind.Object)
                 foreach (var x in ie.EnumerateObject())
                 {
