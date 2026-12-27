@@ -33,6 +33,11 @@ class Plan(unittest.TestCase):
         self.assertEqual(owner, {1: 601, 2: SP.COPY_BASE})
         self.assertEqual(writes, {SP.COPY_BASE: (602, POISON, [2])})
 
+    def test_a_special_the_pr_lacks_is_built_on_the_commonest_one(self):
+        self.assertEqual(SP.plain_special({601: [1, 4], 602: [2], 603: [5, 6]}), 601)
+        with mock.patch.object(SP, "pr_specials", return_value={1: 601, 2: 602, 3: 602}):
+            self.assertEqual(SP.plain_special(), 602)
+
 
 if __name__ == "__main__":
     unittest.main()

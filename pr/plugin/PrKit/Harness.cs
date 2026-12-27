@@ -546,6 +546,7 @@ namespace PrKit
             HarnessHookTime.Register();
             HarnessSounds.Register();
 #if FF4_BUILD || FF5_BUILD || FF6_BUILD
+            HarnessAtb.Register();
             HarnessFixture.Register();
             WeaponProcProbe.Register();
 #endif

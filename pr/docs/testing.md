@@ -519,6 +519,8 @@ launch ~30 s to the title, then a fixed 25 s, New Game, the warp: ~90 s before a
 - A room's NPCs on story layers / hidden behind flags: `story_layers.py ROOM LAYER [ENTITY_ID]` gives the flags and
   party members; `story flags CAT:I=V ...`, `story join ID`, `story leave ID` set them, `story undo` puts flags and
   party back (start each request with it). Scripts name entities by their `entity_id` property, not the map object id.
+- `atb [seconds]` measures how fast each fighter's turn gauge fills ("atb: p0 Speed 33 14.60 a second over 1.9 s | e0 ..."),
+  from the game's own gauges.
 - `sounds` names the song that plays now and the songs, ambient sounds and sound effects the game started since the
   last `sounds` ("sounds: bgm 42 plays; started: se 133, se 157"; the first call only puts the hooks in). Each start is
   a log line too.

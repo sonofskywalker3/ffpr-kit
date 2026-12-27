@@ -21,6 +21,8 @@ import glob
 
 import ai_compile as AC
 import ai_corpus
+import ff6snes as S
+import port_misses
 import port_specials
 import prdata as P
 import snes_ai as A
@@ -1178,6 +1180,9 @@ def snes_ai_data(van, mod, ab, vmo, scripts, mp=None, resolver=None, battle_line
         battle = battle_ability(ab, vdoc)
         out["battle"][e] = battle
         out["special"][e] = port_specials.special_of(van, mod, e, battle) or battle
+        if out["special"][e] == battle and any(port_specials.SPECIAL in args for part in A.script(mod, e)
+                                               for name, args in part if name in ("attack", "random")):
+            port_misses.REC.add_unknown("specials", {f"monster {e} (byte {S.enemies(mod)[e].raw[31]:02x}): a plain Fight": 1})
     cues = set()
     for e in monster_ids():   # (a mod's own monsters: their scripts join the data in port_monster_ext.snes_ai_extend)
         for op, args in (op for section in A.script(mod, e) for op in section):
