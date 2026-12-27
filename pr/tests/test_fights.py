@@ -79,7 +79,7 @@ class Ev:
     ops = {"end": {"flow": "end"}}
 
     def cmds(self, e):
-        return [SimpleNamespace(op=op, value=v) for op, v in self.CMDS.get(e, [])]
+        return [SimpleNamespace(op=op, value=v, pos=1000 * e + k) for k, (op, v) in enumerate(self.CMDS.get(e, []))]
 
     def prim(self, c):
         return c.op
@@ -147,6 +147,22 @@ class Fights(unittest.TestCase):
         steps = fights.batch("f", "port", "dll", [c], {}, [], "C:/shots")["runs"][0]["requests"][1]["steps"]
         walk = next(i for i, s in enumerate(steps) if s.startswith("until walk"))
         self.assertIn('"over":true', steps[walk + 1])
+
+    def test_a_countdown_the_event_stops_itself_starts_no_fight(self):
+        start, stop = [{"m": "SysCall", "s": ["KIT:timer_start 0 1800 0 snesev:9"]}], [{"m": "SysCall", "s": ["KIT:timer_reset 0"]}]
+        with mock.patch.dict(Ev.CMDS, {200: [("call", 300), ("wait", 0)], 300: [("unsupported", 400)], 400: [("battle", 2)]}):
+            self.seed.pkg["pr_ops"] = {"300000": start}
+            self.assertIn("event:200", self.cases())
+            self.seed.pkg["pr_ops"]["200001"] = stop
+            self.assertNotIn("event:200", self.cases())
+
+    def test_the_party_leaves_the_ship_it_ended_on_and_goes_last(self):
+        self.seed.pkg["pr_ops"] = {"200000": [{"m": "SysCall", "s": ["乗り物に乗る：飛空艇"]}]}
+        todo = sorted(self.cases().values(), key=lambda c: c["key"] != "event:200")
+        requests = fights.batch("f", "port", "dll", todo, {}, [], "C:/shots")["runs"][0]["requests"]
+        self.assertTrue([r["from"] for r in requests[-2:]] and all("event:200" in r["from"] for r in requests[-2:]))
+        self.assertEqual(requests[-1]["steps"][-2], "fixture dismount")
+        self.assertNotIn("fixture dismount", requests[1]["steps"])
 
     def test_a_fight_behind_a_no(self):
         with mock.patch.dict(Ev.CMDS, {200: [("ask", 0), ("call", 300), ("end", 0), ("battle", 2)], 100: [("ask", 0), ("call", 101), ("end", 0)]}):

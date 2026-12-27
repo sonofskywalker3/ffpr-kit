@@ -101,9 +101,38 @@ def battle_events(seed, ev):
     start = (seed.pkg.get("start") or {}).get("event")
     for e in {x for entry in ev.roots() for x in ev.entry_events(entry)} | ({start} if start else set()):
         packs = list(dict.fromkeys(ev.effects(e).battles))
-        if packs:
+        if packs and not (on_a_clock(ev, e) and stops_its_clock(seed, ev, e)):
             out[e] = packs
     return out
+
+
+def in_order(ev, event, done=()):
+    """The event's commands as they come, each call's in its place."""
+    for c in ev.cmds(event):
+        yield c
+        to = ev.arg(c, "event") if ev.prim(c) == "call" else None
+        if to and to not in done:
+            yield from in_order(ev, to, (*done, event))
+
+
+def pr_ops(seed, c):
+    """The remaster's operations a command stands for, as text."""
+    return json.dumps((seed.pkg.get("pr_ops") or {}).get(str(c.pos)) or "", ensure_ascii=False)
+
+
+def stops_its_clock(seed, ev, event):
+    """Whether the event itself stops the timer it started, so what the timer would run never does."""
+    runs = None
+    for c in in_order(ev, event):
+        ops = pr_ops(seed, c)
+        if "KIT:timer_" in ops:
+            runs = "KIT:timer_start" in ops
+    return runs is False
+
+
+def aboard(seed, ev, event):
+    """Whether the event leaves the party aboard a ship or a chocobo (the remaster's call that boards one)."""
+    return any("乗り物に乗る" in pr_ops(seed, c) for c in in_order(ev, event))
 
 
 def on_a_clock(ev, event):
@@ -175,6 +204,8 @@ def cases(seed, jobs=None, every=False, known=()):
             c["clock"] = True
         if says_no(ev, e):
             c["no"] = True
+        if aboard(seed, ev, e):
+            c["aboard"] = True
         first[shape] = c
         out.append(c)
         if any(r and r.get("rare") and r["rare"]["party"] != r["party"] for r in rows):
@@ -205,6 +236,7 @@ def cases(seed, jobs=None, every=False, known=()):
 # --- the batch -------------------------------------------------------------------------------------------------------
 
 AFTER = ["film end", "fights step"]
+ASHORE = ["fixture dismount", "sleep 2"]        # no warp to the next case ever ends for a party in the air
 WAYS = {"win": "Win", "flee": "Escape", "lose": "Lose"}      # how a case is to end
 # after a lost battle: the game over, back at the title, and a New Game whose own first event runs
 LOST = ["until title window 120 every 1 repeat press action", "sleep 3", *walker.START[2:8]]
@@ -252,11 +284,12 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
             if c.get("no"):
                 head.append("snesev answer 1")
             # (a fight on a clock starts after the event is done, when the time is up)
-            steps = [*head, asks[c["id"]]["steps"][0] + " fight=own", done, *([over] if c.get("clock") else []), *AFTER]
+            steps = [*head, asks[c["id"]]["steps"][0] + " fight=own", done, *([over] if c.get("clock") else []), *AFTER,
+                     *(ASHORE if c.get("aboard") else [])]
         return {"id": c["id"], "from": f"{c['kind']}: {c['key']}", "steps": steps, "fail": walker.FAIL, "turbo": turbo,
                 "pass": [r"\[fight\] \{.*\"case\":\"%s\".*\"over\":true" % c["id"]]}
     part, parts = [], []
-    for c in todo:
+    for c in sorted(todo, key=lambda c: bool(c.get("aboard"))):     # (should one stay aboard, the fewest cases stand behind it)
         if c["id"] in last:
             continue
         part.append(c)
@@ -429,7 +462,7 @@ def row_of(seed, case, seen, bad, notes):
             "result": "fault" if bad else "good" if fights else "not played", "faults": bad, "notes": notes, "signatures": [list(signature(seed, p)) for p in case["parties"]]}
 
 
-def in_order(row):
+def place(row):
     """A result's place in the table: the events by number, the boxes by room, then the battles of the port's own."""
     kind, _, rest = row["key"].partition(":")
     return ("event", "box", "party").index(kind), [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", rest)]
@@ -438,7 +471,7 @@ def in_order(row):
 def table(rows):
     """The results as a Markdown table, an event battle to a line."""
     out = ["| Fight | Where | Monsters | Line-ups after the first | Fought | Result |", "|---|---|---|---|---|---|"]
-    for r in sorted(rows, key=in_order):
+    for r in sorted(rows, key=place):
         kind, _, rest = r["key"].partition(":")
         what = {"event": f"event {rest.split(':')[0]}" + (", rarer formation" if rest.endswith("second") else ""),
                 "box": "monster in a box", "party": f"party {rest}"}[kind]
