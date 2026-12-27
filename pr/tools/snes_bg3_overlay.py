@@ -211,24 +211,27 @@ def map_px(sy, sx, scroll, game, W, H):
     return (sy + scroll[1] + oy) % H, (sx + scroll[0] + ox) % W
 
 
-def _kept(what, rom, fn, log):
-    """fn(log)'s answer about a ROM shown by the SNES, with the lines it logged: from an earlier test run when this ROM was
-    seen by the same code (keep.py; the emulator starts dozens of times for one mod)."""
+def _kept(name, log, fn, rom, *args, game):
+    """fn(rom, *args, game, log=log), what the SNES shows of a ROM: from an earlier test run when this ROM was seen by the same
+    code, with the lines it logged (keep.py; the emulator starts dozens of times for one mod)."""
     import keep
     if not keep.on():
-        return fn(log)
-
-    def compute():
-        lines = []
-        return fn(lines.append), lines
-    value, lines = keep.get(what[0], (hashlib.sha256(bytes(rom)).hexdigest(), *what[1:]), compute)
+        return fn(rom, *args, game, log=log)
+    value, lines = keep.apart(name, (hashlib.sha256(bytes(rom)).hexdigest(), args, game.__module__, game.__qualname__),
+                              "snes_bg3_overlay", "_logged", fn.__name__, bytes(rom), args, game)
     for line in lines:
         log(line)
     return value
 
 
+def _logged(name, rom, args, game):
+    lines = []
+    fn = {"_capture": _capture, "_covers_sprites": _covers_sprites}[name]
+    return fn(rom, *args, game, log=lines.append), lines
+
+
 def capture(rom, m, size, game=Ff6, log=print):
-    return _kept(("bg3_capture", m, tuple(size), game.__qualname__), rom, lambda log: _capture(rom, m, size, game, log), log)
+    return _kept("bg3_capture", log, _capture, rom, m, tuple(size), game=game)
 
 
 def _capture(rom, m, size, game=Ff6, log=print):
@@ -339,11 +342,10 @@ def sprite_order(screen, no_bg3, no_sprites_no_bg3, bg3, blank, blend="half"):
 
 
 def covers_sprites(rom, m, cell, blend, game=Ff6):
-    return _kept(("bg3_covers", m, tuple(map(int, cell)), blend, game.__qualname__), rom,
-                 lambda _log: _covers_sprites(rom, m, cell, blend, game), print)
+    return _kept("bg3_covers", print, _covers_sprites, rom, m, tuple(map(int, cell)), blend, game=game)
 
 
-def _covers_sprites(rom, m, cell, blend, game=Ff6):
+def _covers_sprites(rom, m, cell, blend, game=Ff6, log=print):
     """sprite_order on map m with the party on `cell` (x, y)"""
     from snes_harness import Snes
     fd, path = tempfile.mkstemp(suffix=".sfc")

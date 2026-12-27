@@ -1,26 +1,30 @@
 """What took a tool long to work out, kept between a test run's checkouts.
 
 A test run makes each mod's checkout afresh, so what the tools keep beside it (pr/cache, build/sprites/tiers_cache) was
-worked out again every time, minutes of it. With PRKIT_KEEP set (the test runner gives each mod a folder):
+worked out again every time, minutes of it. With PRKIT_KEEP set (the test runner names a folder):
 
-    keep.get("tier_captures", key, compute)       compute()'s value, or the one kept for the same key and inputs
-    keep.apart("tiles", key, "snes_rooms", "learned", m)    the same for snes_rooms.learned(m), worked out in a process
-                                                  of its own: for code that remembers what it worked out earlier (what
-                                                  is remembered doesn't run again, and wouldn't be recorded)
+    keep.apart("room_tiles", key, "snes_rooms", "_learn_apart", what)
 
-The inputs are recorded while compute() runs, not listed by hand: every source file a function of which ran, the modules
-those import (a constant is read without a call), every other file opened, there or not, and every folder listed, but the
-game's own data (`key` says which game files: vcache.stamp(), a ROM's digest), every library loaded. A kept value is used
-only while each of them is as it was: one changed line in any of them works it out again. What compute() writes is no
-input. One that starts another program isn't kept (what that reads isn't seen); one that depends on anything else (the
-environment, the clock) must not come here.
+is snes_rooms._learn_apart(what), or the value kept for the same key and inputs. It is worked out in a process of its own,
+which starts knowing nothing (what a process remembers doesn't run again, and wouldn't be seen), and all it stands on is
+recorded there, not listed by hand:
+  - the source: every function that ran and what those can see of their files (keep_code.py), of every module loaded
+  - every other file opened or asked for (os.path.exists), there or not, every folder listed, every library loaded; but
+    not the game's own data: `key` says which game files (vcache.stamp(), a ROM's digest)
+  - the environment variables read that are the tools' own (OURS)
+A kept value is used only while each of them is as it was. What the function writes is no input. One that starts another
+program isn't kept (what that reads isn't seen); one that depends on anything else (the clock) must not come here.
+
+    keep.get(name, key, compute)
+
+is for a value worked out on the way to one of those: kept by itself too, so that the next one finds it. Anywhere else it
+just calls compute().
 
 Two processes that want the same value at once (a mod's port and its audit's) work it out once: the second waits.
 
 Without PRKIT_KEEP (a modder's checkout, a player's PC), or on a Python too old to record (before 3.12): on() is False and
 the tools keep what they always kept, where they always did.
 """
-import ast
 import functools
 import glob
 import hashlib
@@ -34,11 +38,11 @@ import time
 
 KEPT = 16           # values kept per name and key (each mod's, and older tools'): the least recently used go
 WAIT = 900          # seconds another process may take over a value before it's worked out here too
-FORMAT = 1
+FORMAT = 2, sys.version_info[:3]
+OURS = ("PRKIT_", "FF6", "FF5", "FF4", "BC_", "WC_", "TED_", "CD_", "SNES_")        # environment variables that are inputs
+NOT_OURS = ("PRKIT_KEEP", "PRKIT_AUDIT_JOBS")                                        # ...but these
 HERE = os.path.dirname(os.path.abspath(__file__))
-_recording = []     # the _Records of the compute()s under way, the innermost last
-_hooked = False
-_ours = False       # this module's own helper process is being started
+_record = None      # this process's _Record: only one that works out a value to keep has one
 
 
 def on():
@@ -46,167 +50,251 @@ def on():
 
 
 def recording():
-    """Whether a value to keep is being worked out: what it reads then must be told apart by its inputs too."""
-    return bool(_recording)
+    """Whether this process works out a value to keep."""
+    return _record is not None
+
+
+# --- what is recorded ------------------------------------------------------------------------------------------------
+
+class _Record:
+    """Everything this process runs and reads, from its first step on."""
+
+    def __init__(self):
+        self.ran, self.files, self.asked, self.made, self.env, self.blind = {}, set(), set(), set(), set(), False
+        self.quiet = False
+        m = sys.monitoring
+        self.tool = next(i for i in (4, 3, 5) if m.get_tool(i) is None)
+        m.use_tool_id(self.tool, "prkit keep")
+
+        def start(code, _offset):
+            if code.co_filename[:1] != "<":
+                self.ran.setdefault(code.co_filename, set()).add(code.co_qualname)
+            return m.DISABLE        # (each function once)
+        m.register_callback(self.tool, m.events.PY_START, start)
+        m.set_events(self.tool, m.events.PY_START)
+        sys.addaudithook(self.event)
+        for name in ("exists", "lexists", "isfile", "isdir"):
+            setattr(os.path, name, self.asking(getattr(os.path, name)))
+        read = os._Environ.__getitem__
+
+        def getitem(environ, key):
+            if isinstance(key, str) and key.upper().startswith(OURS):
+                self.env.add(key.upper())
+            return read(environ, key)
+        os._Environ.__getitem__ = getitem
+
+    def asking(self, real):
+        @functools.wraps(real)
+        def ask(path):
+            if isinstance(path, (str, os.PathLike)) and not self.quiet:
+                self.asked.add(os.path.abspath(os.fspath(path)))
+            return real(path)
+        return ask
+
+    def note(self, path, made=False):
+        if not isinstance(path, (str, os.PathLike)):
+            return
+        path = os.path.abspath(os.fspath(path))
+        if made:
+            self.made.add(path)
+        elif path not in self.made:
+            self.files.add(path)
+
+    def event(self, event, args):
+        if self.quiet or event[:4] not in ("open", "os.r", "os.l", "os.s", "os.m", "os.e", "ctyp", "subp"):
+            return
+        if event == "open":
+            path, mode, flags = args
+            if sys._getframe(1).f_code.co_filename.startswith("<frozen importlib"):
+                return              # (Python loading a module: its source is taken from sys.modules)
+            self.note(path, made=bool(set(mode) & set("wxa+")) if mode else
+                      bool((flags or 0) & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)))
+        elif event == "os.mkdir":
+            self.note(args[0], made=True)
+        elif event == "os.rename":
+            self.note(args[1], made=True)
+        elif event in ("os.listdir", "os.scandir"):
+            if not sys._getframe(1).f_code.co_filename.startswith("<frozen importlib"):
+                self.note(args[0] if args[0] is not None else ".")
+        elif event == "ctypes.dlopen":
+            self.note(args[0])
+        elif event in ("subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.startfile"):
+            self.blind = True
+
+
+def _norm(path):
+    return os.path.normcase(os.path.realpath(path))
 
 
 @functools.lru_cache(None)
 def _outside():
     """Folders whose files are no input: Python's own, and the game's data (the key names it)."""
     import prdata as P
+    import site
     out = {sysconfig.get_paths()[k] for k in ("stdlib", "platstdlib", "purelib", "platlib")} | {sys.base_prefix, sys.prefix}
-    out |= {P.VANILLA, os.environ["PRKIT_KEEP"]}
-    return tuple(os.path.normcase(os.path.realpath(p)) + os.sep for p in out)
-
-
-def _note(path, made=False):
-    if _recording and isinstance(path, (str, os.PathLike)):
-        path = os.path.abspath(os.fspath(path))
-        if os.sep + "__pycache__" not in path:
-            for r in _recording:
-                if made:
-                    r.made.add(path)
-                elif path not in r.made:
-                    r.files.add(path)
-
-
-def _hook(event, args):
-    if not _recording:
-        return
-    if event == "open":
-        path, mode, flags = args
-        _note(path, made=bool(set(mode) & set("wxa+")) if mode else
-              bool((flags or 0) & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)))
-    elif event == "os.rename":
-        _note(args[1], made=True)
-    elif event in ("os.listdir", "os.scandir"):
-        if args[0] is not None and args[0] not in sys.path:     # (the import system looks through those)
-            _note(args[0])
-    elif event == "ctypes.dlopen":
-        _note(args[0])
-    elif event in ("subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.startfile"):
-        for r in _recording:
-            r.blind = r.blind or not _ours
-
-
-class _Record:
-    """The files a stretch of code runs from and reads."""
-
-    def __enter__(self):
-        global _hooked
-        if not _hooked:
-            sys.addaudithook(_hook)     # (for the process's life: it does nothing while nothing is recorded)
-            _hooked = True
-        self.files, self.made, self.blind = set(), set(), False
-        _recording.append(self)
-        self.tool = None
-        if len(_recording) == 1:
-            m = sys.monitoring
-            self.tool = next(i for i in (4, 3, 5) if m.get_tool(i) is None)
-            m.use_tool_id(self.tool, "prkit keep")
-
-            def start(code, _offset):
-                if not code.co_filename.startswith("<"):
-                    _note(code.co_filename)
-                return m.DISABLE        # (each function once)
-            m.register_callback(self.tool, m.events.PY_START, start)
-            m.register_callback(self.tool, m.events.PY_RESUME, start)
-            m.set_events(self.tool, m.events.PY_START | m.events.PY_RESUME)
-            m.restart_events()
-        else:
-            sys.monitoring.restart_events()     # (what the outer one has seen, this one hasn't)
-        return self
-
-    def __exit__(self, *_exc):
-        _recording.pop()
-        if self.tool is not None:
-            sys.monitoring.set_events(self.tool, 0)
-            sys.monitoring.free_tool_id(self.tool)
+    out |= {P.VANILLA, os.environ["PRKIT_KEEP"], site.getusersitepackages()}
+    return tuple(_norm(p) + os.sep for p in out if p)
 
 
 @functools.lru_cache(None)
-def _imports(path, inside):
-    """The files of these tools and of the mod's that a source imports. inside: also by a function of it."""
-    try:
-        with open(path, encoding="utf-8") as f:
-            tree = ast.parse(f.read())
-    except (OSError, SyntaxError, ValueError):
-        return ()
-    if inside:
-        nodes = list(ast.walk(tree))
-    else:
-        nodes, todo = [], list(tree.body)
-        while todo:
-            n = todo.pop()
-            nodes.append(n)
-            if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
-                todo += ast.iter_child_nodes(n)
-    names = set()
-    for n in nodes:
-        if isinstance(n, ast.Import):
-            names |= {(0, a.name) for a in n.names}
-        elif isinstance(n, ast.ImportFrom):
-            names |= {(n.level, n.module or "")} | {(n.level, f"{n.module or ''}.{a.name}".strip(".")) for a in n.names}
-    out = set()
-    for level, name in names:
-        top = os.path.dirname(path)
-        for _ in range(level - 1):
-            top = os.path.dirname(top)
-        for root in ((top,) if level else dict.fromkeys((top, HERE))):
-            parts = [p for p in name.split(".") if p]
-            for i in range(1, len(parts) + 1):
-                at = os.path.join(root, *parts[:i])
-                out |= {p for p in (at + ".py", os.path.join(at, "__init__.py")) if os.path.exists(p)}
-    return tuple(sorted(out))
-
-
-def _inputs(files):
-    """The recorded files and what the sources among them import: a module's constants come from its own top level, so
-    what that imports counts too, all the way."""
-    out = {f for f in files if not os.path.normcase(os.path.realpath(f)).startswith(_outside())}
-    todo = [i for f in out if f.endswith(".py") for i in _imports(f, True)]
-    while todo:
-        f = todo.pop()
-        if f not in out:
-            out.add(f)
-            todo += _imports(f, False)
-    return out
-
-
-def _sha(path):
-    """What a file holds or a folder lists, None when it isn't there."""
-    if os.path.isdir(path):
-        return hashlib.sha256("\n".join(sorted(n for n in os.listdir(path) if n != "__pycache__")).encode()).hexdigest()
-    try:
-        st = os.stat(path)
-    except OSError:
-        return None
-    return _digest(path, st.st_mtime_ns, st.st_size)
-
-
-@functools.lru_cache(None)
-def _digest(path, _mtime, _size):
-    try:
-        with open(path, "rb") as f:
-            return hashlib.sha256(f.read()).hexdigest()
-    except OSError:
-        return None
+def _roots():
+    import prdata as P
+    return ("kit", os.path.dirname(os.path.dirname(HERE))), ("mod", os.path.dirname(os.path.abspath(P.ROOT)))
 
 
 def _name(path):
     """A file as every checkout names it: relative to the kit's folder, to the mod's or to neither."""
-    import prdata as P
-    for tag, root in (("kit", os.path.dirname(os.path.dirname(HERE))), ("mod", os.path.dirname(os.path.abspath(P.ROOT)))):
-        if os.path.normcase(path).startswith(os.path.normcase(root) + os.sep):
+    for tag, root in _roots():
+        if os.path.normcase(path + os.sep).startswith(os.path.normcase(root) + os.sep):
             return tag, os.path.relpath(path, root).replace(os.sep, "/")
     return "", path
 
 
 def _path(tag, rel):
-    import prdata as P
-    root = {"kit": os.path.dirname(os.path.dirname(HERE)), "mod": os.path.dirname(os.path.abspath(P.ROOT))}.get(tag)
-    return os.path.join(root, *rel.split("/")) if root else rel
+    root = dict(_roots()).get(tag)
+    return os.path.normpath(os.path.join(root, *rel.split("/"))) if root else rel
 
+
+# --- what each input is now ------------------------------------------------------------------------------------------
+
+def _state(tag, path):
+    """What a file holds or a folder lists, None when it isn't there. (A file of neither the kit nor the mod, the game's
+    bundles, an emulator, goes by its size and time.)"""
+    if os.path.isdir(path):
+        return hashlib.sha256("\n".join(sorted(n for n in os.listdir(path) if n != "__pycache__")).encode()).hexdigest()
+    try:
+        st = os.stat(path)
+        return _digest(path, st.st_mtime_ns, st.st_size) if tag else (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+@functools.lru_cache(None)
+def _digest(path, _mtime, _size):
+    with open(path, "rb") as f:
+        return hashlib.sha256(f.read()).hexdigest()
+
+
+def _env(name):
+    """An environment variable's value, a checkout's own folders by name."""
+    value = os.environ.get(name)
+    for tag, root in _roots() if value else ():
+        value = value.replace(root, f"<{tag}>").replace(root.replace(os.sep, "/"), f"<{tag}>")
+    return value
+
+
+def _parts(path):
+    """keep_code.parts of a source file, worked out once for each content; None when it isn't there."""
+    try:
+        st = os.stat(path)
+        return _parts_of(path, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+@functools.lru_cache(None)
+def _parts_of(path, mtime, size):
+    import keep_code
+    at = os.path.join(os.environ["PRKIT_KEEP"], "code", f"{_digest(path, mtime, size)}-{keep_code.VERSION}.pickle")
+    try:
+        with open(at, "rb") as f:
+            return pickle.load(f)
+    except (OSError, EOFError, pickle.UnpicklingError):
+        pass
+    with open(path, encoding="utf-8-sig") as f:
+        parts = keep_code.parts(f.read())
+    _write(at, parts)
+    return parts
+
+
+def _write(path, *values):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    try:
+        with open(tmp, "wb") as f:
+            for v in values:
+                pickle.dump(v, f, protocol=pickle.HIGHEST_PROTOCOL)
+        os.replace(tmp, path)
+        return True
+    except OSError:                 # (another process has it open: it is the same)
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        return False
+
+
+class Inputs:
+    """What a kept value stands on. code: {source file: (the functions that ran, its digest)}; seen: the names they mention;
+    files, asked, env: {name: what it was}."""
+
+    def __init__(self, code, seen, files, asked, env):
+        self.code, self.seen, self.files, self.asked, self.env = code, seen, files, asked, env
+
+    def changed(self):
+        """The first input that isn't as it was, or None."""
+        import keep_code
+        for name, was in self.env.items():
+            if _env(name) != was:
+                return name
+        for at, was in self.asked.items():
+            if os.path.exists(_path(*at)) != was:
+                return at
+        for at, was in self.files.items():
+            if _state(at[0], _path(*at)) != was:
+                return at
+        for at, (ran, was) in self.code.items():
+            parts = _parts(_path(*at))
+            if parts is None or keep_code.digest(parts, ran, self.seen) != was:
+                return at
+        return None
+
+
+def _inputs(rec):
+    """What this process has run and read so far, as it is now."""
+    import keep_code
+    outside = _outside()
+    ours = lambda p: not _norm(p).startswith(outside)  # noqa: E731
+    ran = {}
+    for path, names in list(rec.ran.items()):
+        ran.setdefault(os.path.abspath(path), set()).update(map(keep_code.unit, names))
+    for m in list(sys.modules.values()):
+        path = getattr(m, "__file__", None)
+        if path and path.endswith(".py"):
+            ran.setdefault(os.path.abspath(path), set())
+    me = {_norm(os.path.join(HERE, n)) for n in ("keep.py", "keep_code.py")}     # (what they do is no part of a value: FORMAT)
+    ran = {p: names for p, names in ran.items() if p.endswith(".py") and ours(p) and _norm(p) not in me}
+    code = {_name(p): (_parts(p), frozenset(names)) for p, names in ran.items()}
+    code = {at: x for at, x in code.items() if x[0] is not None}
+    seen = keep_code.reach(code)
+    temp = _norm(tempfile.gettempdir()) + os.sep
+    made = {_norm(p) for p in rec.made}
+    is_made = lambda p: p in made or any(d in made for d in _parents(p))  # noqa: E731
+    keepable = lambda p: ours(p) and not is_made(_norm(p)) and not _norm(p).startswith(temp)  # noqa: E731
+    files = {_name(p): _state(_name(p)[0], p) for p in list(rec.files) if keepable(p)}
+    asked = {_name(p): os.path.exists(p) for p in list(rec.asked) if keepable(p) and _name(p) not in files and
+             _name(p) not in code}
+    return Inputs({at: (ran, keep_code.digest(parts, ran, seen)) for at, (parts, ran) in code.items()}, seen, files, asked,
+                  {n: _env(n) for n in rec.env if n not in NOT_OURS})
+
+
+def _parents(path):
+    while os.path.dirname(path) != path:
+        path = os.path.dirname(path)
+        yield path
+
+
+def _note(inputs):
+    """A kept value was used here: what it stands on, what is worked out here stands on too."""
+    if _record is not None:
+        for at, (ran, _digest_) in inputs.code.items():
+            _record.ran.setdefault(_path(*at), set()).update(ran)
+        _record.files |= {_path(*at) for at in inputs.files}
+        _record.asked |= {_path(*at) for at in inputs.asked}
+        _record.env |= set(inputs.env)
+
+
+# --- the kept values -------------------------------------------------------------------------------------------------
 
 class Alone:
     """A file only one process holds at a time; the system lets go of it when that process ends, however it ends."""
@@ -243,35 +331,10 @@ class Alone:
             self.file.close()
 
 
-def get(name, key, compute):
-    """compute()'s value (one pickle can hold), or the one kept under `name` for this key and unchanged inputs."""
+def _stem(name, key):
     root = os.environ["PRKIT_KEEP"]
     os.makedirs(root, exist_ok=True)
-    stem = os.path.join(root, f"{name}-{hashlib.sha256(repr((FORMAT, key)).encode()).hexdigest()[:16]}-")
-    found, value = _kept(stem)
-    if found:
-        return value
-    with Alone(stem + "lock"):
-        found, value = _kept(stem)      # (another process may just have worked it out)
-        return value if found else _work_out(stem, compute)
-
-
-def _kept(stem):
-    """(True, the value kept for `stem` whose inputs are all as they were) or (False, None)."""
-    for path in _files(stem):
-        try:
-            with open(path, "rb") as f:
-                inputs = pickle.load(f)
-                if any(_sha(_path(t, r)) != h for (t, r), h in inputs.items()):
-                    continue
-                value = pickle.load(f)
-            os.utime(path)
-        except (OSError, EOFError, pickle.UnpicklingError):
-            continue                    # (half a file, or tidied away by another process)
-        for t, r in inputs:             # (what an outer compute() stands on, too)
-            _note(_path(t, r))
-        return True, value
-    return False, None
+    return os.path.join(root, f"{name}-{hashlib.sha256(repr((FORMAT, key)).encode()).hexdigest()[:16]}-")
 
 
 def _files(stem):
@@ -284,59 +347,102 @@ def _files(stem):
     return sorted(glob.glob(glob.escape(stem) + "*.pickle"), key=used)
 
 
-def _work_out(stem, compute):
-    with _Record() as rec:
-        value = compute()
-    if rec.blind:
-        return value
-    inputs = {_name(f): _sha(f) for f in _inputs(rec.files - rec.made)}
-    path = stem + hashlib.sha256(repr(sorted(inputs.items(), key=repr)).encode()).hexdigest()[:16] + ".pickle"
-    tmp = f"{path}.{os.getpid()}.tmp"
-    try:
-        with open(tmp, "wb") as f:
-            pickle.dump(inputs, f, protocol=pickle.HIGHEST_PROTOCOL)
-            pickle.dump(value, f, protocol=pickle.HIGHEST_PROTOCOL)
-        os.replace(tmp, path)
+def _kept(stem):
+    """(True, the value kept for `stem` whose inputs are all as they were) or (False, None)."""
+    for path in _files(stem):
+        try:
+            with open(path, "rb") as f:
+                inputs = pickle.load(f)
+                if inputs.changed() is not None:
+                    continue
+                value = pickle.load(f)
+            os.utime(path)
+        except (OSError, EOFError, pickle.UnpicklingError, AttributeError):
+            continue                    # (half a file, or tidied away by another process)
+        _note(inputs)
+        return True, value
+    return False, None
+
+
+def _keep(stem, inputs, value):
+    what = repr([sorted((at, x[1]) for at, x in inputs.code.items()), sorted(inputs.files.items(), key=repr),
+                 sorted(inputs.asked.items()), sorted(inputs.env.items())])
+    if _write(f"{stem}{hashlib.sha256(what.encode()).hexdigest()[:16]}.pickle", inputs, value):
         for old in _files(stem)[KEPT:]:
-            os.remove(old)
-    except OSError:
-        pass
+            try:
+                os.remove(old)
+            except OSError:
+                pass
+
+
+class _Quietly:
+    """This module's own reading and writing is nobody's input."""
+
+    def __enter__(self):
+        self.was = _record is not None and _record.quiet
+        if _record is not None:
+            _record.quiet = True
+
+    def __exit__(self, *_exc):
+        if _record is not None:
+            _record.quiet = self.was
+
+
+def get(name, key, compute):
+    """compute()'s value (one pickle can hold). While a value to keep is worked out: or the one kept under `name` for this
+    key and unchanged inputs; it stands on all that process has run until then."""
+    if _record is None or not on():
+        return compute()
+    with _Quietly():
+        stem = _stem(name, key)
+        found, value = _kept(stem)
+    if found:
+        return value
+    value = compute()
+    with _Quietly():
+        if not _record.blind:
+            _keep(stem, _inputs(_record), value)
     return value
 
 
 def apart(name, key, module, function, *args):
-    """get() of module.function(*args), worked out in a fresh process where nothing is remembered yet."""
-    def compute():
-        global _ours
-        fd, out = tempfile.mkstemp(prefix="keep_", suffix=".pickle")
-        os.close(fd)
-        _ours = True
-        try:
-            p = subprocess.run([sys.executable, "-B", "-X", "utf8", os.path.abspath(__file__), "_apart", module, function,
-                                out], input=pickle.dumps(args), cwd=os.getcwd(), capture_output=True)
-            if p.returncode:
-                raise RuntimeError(f"{module}.{function}: {p.stderr.decode('utf-8', 'replace')[-1500:]}")
-            with open(out, "rb") as f:
-                value, files = pickle.load(f)
-        finally:
-            _ours = False
-            os.remove(out)
-        for path in files:
-            _note(path)
+    """module.function(*args), or the value kept under `name` for this key and unchanged inputs."""
+    with _Quietly():
+        stem = _stem(name, key)
+        found, value = _kept(stem)
+        if found:
+            return value
+        with Alone(stem + "lock"):
+            found, value = _kept(stem)      # (another process may just have worked it out)
+            if found:
+                return value
+            fd, out = tempfile.mkstemp(prefix="keep_", suffix=".pickle")
+            os.close(fd)
+            try:
+                p = subprocess.run([sys.executable, "-B", "-X", "utf8", os.path.abspath(__file__), "_apart", module, function,
+                                    out], input=pickle.dumps((sys.path, args)), cwd=os.getcwd(), capture_output=True)
+                if p.returncode:
+                    raise RuntimeError(f"{module}.{function}: {p.stderr.decode('utf-8', 'replace')[-1500:]}")
+                with open(out, "rb") as f:
+                    inputs, value = pickle.load(f), pickle.load(f)
+            finally:
+                os.remove(out)
+            _keep(stem, inputs, value)
+        _note(inputs)
         return value
-    return get(name, key, compute)
 
 
 def _main(module, function, out):
     import importlib
-    args = pickle.load(sys.stdin.buffer)
     me = importlib.import_module("keep")        # (the one the tools import, not this __main__)
-    with me._Record() as rec:
-        value = getattr(importlib.import_module(module), function)(*args)
+    me._record = rec = _Record()
+    sys.path[:], args = pickle.load(sys.stdin.buffer)
+    value = getattr(importlib.import_module(module), function)(*args)
+    rec.quiet = True
     if rec.blind:
         raise SystemExit(f"{module}.{function} starts another program: it can't be kept")
-    with open(out, "wb") as f:
-        pickle.dump((value, sorted(rec.files - rec.made)), f, protocol=pickle.HIGHEST_PROTOCOL)
+    if not me._write(out, me._inputs(rec), value):
+        raise SystemExit(f"{out}: can't be written")
 
 
 if __name__ == "__main__" and sys.argv[1:2] == ["_apart"]:

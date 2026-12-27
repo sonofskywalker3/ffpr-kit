@@ -135,7 +135,7 @@ def variants():
         game = os.path.isdir(P.VANILLA) and os.path.isdir(os.path.join(GAME, pr_images.BUNDLES))
         import keep
         doc = {} if not game else keep.apart("atlas_variants", vcache.stamp(), "snes_rooms", "_find_variants") \
-            if keep.on() and not keep.recording() else vcache.cached("atlas_variants_v2", _find_variants)
+            if keep.on() else vcache.cached("atlas_variants_v2", _find_variants)
         _variants = {name: {g: frozenset(ns) for g, ns in groups.items()} for name, groups in doc.items()}
     return _variants
 

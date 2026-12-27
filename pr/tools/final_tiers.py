@@ -33,6 +33,7 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -91,10 +92,21 @@ def captures(rom, settle=300, frames=6, every=7, pieces=None):
     if not keep.on():
         return _captures(rom, settle, frames, every, pieces)
     from PIL import Image
-    pack = lambda im: (im.mode, im.size, im.tobytes())  # noqa: E731
-    got = keep.get("tier_captures", (_sha(rom), settle, frames, every, _pieces_key(pieces)), lambda: {
-        t: ([pack(im) for im in bgs], pack(spr)) for t, (bgs, spr) in _captures(rom, settle, frames, every, pieces).items()})
+    got = keep.apart("tier_captures", (_sha(rom), settle, frames, every, _pieces_key(pieces)), "final_tiers",
+                     "_captured", rom, settle, frames, every, pieces)
     return {t: ([Image.frombytes(*b) for b in bgs], Image.frombytes(*spr)) for t, (bgs, spr) in got.items()}
+
+
+def _captured(*args):
+    """_captures, as bytes; worked out afresh: into a folder of its own."""
+    global CACHE
+    pack = lambda im: (im.mode, im.size, im.tobytes())  # noqa: E731
+    with tempfile.TemporaryDirectory(prefix="tiers_") as CACHE:
+        return {t: ([pack(im) for im in bgs], pack(spr)) for t, (bgs, spr) in _captures(*args).items()}
+
+
+def _layers_quietly(van_rom, mod_rom, composite_rgba, diff_tol, pieces):
+    return _layers(van_rom, mod_rom, composite_rgba, lambda *_: None, diff_tol, pieces)
 
 
 def _captures(rom, settle, frames, every, pieces):
@@ -207,8 +219,8 @@ def layers(van_rom, mod_rom, composite_rgba, log=print, diff_tol=24, pieces=None
     import pickle
     if keep.on():
         key = [_sha(van_rom), _sha(mod_rom), hashlib.sha1(bytes(composite_rgba)).hexdigest(), diff_tol, _pieces_key(pieces)]
-        bg, parts, notes = keep.get("tier_layers", key, lambda: _layers(van_rom, mod_rom, composite_rgba, lambda *_: None,
-                                                                       diff_tol, pieces))
+        bg, parts, notes = keep.apart("tier_layers", key, "final_tiers", "_layers_quietly", van_rom, mod_rom,
+                                      bytes(composite_rgba), diff_tol, pieces)
         for n in notes:
             log("final tiers: " + n)
         return bg, parts, notes
