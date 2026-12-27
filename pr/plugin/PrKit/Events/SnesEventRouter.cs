@@ -280,14 +280,14 @@ namespace PrKit.Events
             if (MapScripts.Busy && !SnesEventRunner.Busy) return;     // the room's own load script places its objects first
             var fc = FieldMaps.Controller;
             if (fc?.entityList == null) return;
-            int snes = Current()?.SnesMap ?? -1;
+            int snes = Current()?.SnesMap ?? -1, first = SnesEventRunner.Dialect?.NpcFirst ?? -1;
             var there = OnField(true);
             foreach (var e in fc.entityList)
             {
                 var id = e?.Property?.EntityId ?? 0;
                 var a = list.Find(x => x.Entity == id);
                 if (a == null || a.ShowBit < 0 || staged.Contains(id) || sentOff.Contains(id)) continue;   // (shown and hidden by the event)
-                bool show = a.SnesMap == snes && (SnesEventRunner.State == null || SnesEventRunner.State.Bit(a.ShowBit)) && !Doubled(p, prMap, a, there);
+                bool show = a.SnesMap == snes && (SnesEventRunner.State == null || SnesEventRunner.State.Stands(first + a.Npc, a.ShowBit)) && !Doubled(p, prMap, a, there);
                 var go = e.gameObject;
                 if (go != null && go.activeSelf != show) go.SetActive(show);
             }
@@ -559,7 +559,7 @@ namespace PrKit.Events
             // from the story variant on its cell that was, whose event never started.)
             var pkg = SnesEventRunner.Package;
             int first = pkg != null && pkg.InitFirst >= 0 ? pkg.InitFirst : 0x300;
-            return npc == null || s == null || npc.ShowBit < first || s.Bit(npc.ShowBit);
+            return npc == null || s == null || npc.ShowBit < first || s.Stands((SnesEventRunner.Dialect?.NpcFirst ?? -1) + npc.Index, npc.ShowBit);
         }
 
         // each frame: a new room on the field -> its SNES entrance event, once the room's own load script is done
@@ -580,6 +580,7 @@ namespace PrKit.Events
                 if (f.Value.MapId != arrivedPr) arrivedPr = arrivedSnes = -1;
                 lastRevision = f.Value.Revision;
                 events.Clear();     // a room load reads the NPCs' events from the map again
+                if (!SnesEventRunner.Busy) SnesEventRunner.State?.OnMap.Clear();     // and their switches (an event's own warp: the VM's)
                 if (settled != lastRevision) { staged.Clear(); sentOff.Clear(); }
                 // a room the running scene warped into: the scene goes on there; its entrance event isn't started over it
                 // (the SNES calls it from inside the warp when the warp's flags ask; not modelled yet)

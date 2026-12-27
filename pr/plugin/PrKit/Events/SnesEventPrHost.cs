@@ -369,7 +369,7 @@ namespace PrKit.Events
         public bool Mirror(SnesEventVm vm, SnesEventInstr ins)
         {
             bool done = Splice(vm, ins);
-            if (ins.Prim == "event_bit" && Room != null && vm.SnesMap >= 0 && vm.Package.Maps.TryGetValue(vm.SnesMap, out var m))
+            if (ins.Prim == "event_bit" && !vm.Dialect.NpcSwitchesAtLoad && Room != null && vm.SnesMap >= 0 && vm.Package.Maps.TryGetValue(vm.SnesMap, out var m))
             {
                 int bit = ins.Arg("bit");
                 bool on = !ins.Name.EndsWith("clear", StringComparison.Ordinal);

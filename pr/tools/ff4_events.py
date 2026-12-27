@@ -37,12 +37,14 @@ import json
 import os
 import re
 import sys
+from collections import Counter, defaultdict
 from functools import lru_cache
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ff4snes as F4  # noqa: E402
 import snes_event_common as C  # noqa: E402
+import snes_native_scripts  # noqa: E402
 import snes_rip as R  # noqa: E402
 from snes_event_common import LONG_OPS, relocated, write_json, pr_op as _op  # noqa: E402,F401
 
@@ -69,6 +71,7 @@ MAP_PROPS = 0x159C84           # their properties, 13 bytes each: 3 = the NPC li
 MAP_PROP_SIZE = 13             # NPC bank, 12 = the first of its chests in the chest numbers
 MOON_SIZE = 64                 # cells across the third world
 NPC_SLOTS = 12                 # the objects an event can name (00-BF)
+NPC_SPRITES = 0x12F000         # each NPC id's sprite (LoadNPCGfx)
 EVENT_TEXT2 = 0x13A700, 0x13A500       # event dialogue 2: its text and its pointers
 NEW_GAME = 0x12F200, 64, 0x12F240, 32  # a new game's NPC switches and event switches: address, bytes
 
@@ -110,7 +113,7 @@ OPS = {
     0xE9: ("wait_frames", "wait", [_a("frames", mul=8)]),
     0xEA: ("song_fade_in", "song", [_a("song")]),
     0xEB: ("block", "block", [_a("count"), _a("length")]),
-    0xEC: ("battle", "battle", [_a("pack", map_bank=[MAP_BANK, 256])]),
+    0xEC: ("battle", "battle", [_a("pack", map_bank=[MAP_BANK, 256, WORLD_MAP])]),
     0xED: ("shop", "shop", [_a("shop")]),
     0xEE: ("npc_line", "message", [_a("dlg", npc_list=True, map_shift=8, add=DLG_MAP)]),
     0xEF: ("map_line", "message", [_a("dlg", map_shift=8, add=DLG_MAP)]),
@@ -130,14 +133,16 @@ OPS = {
     0xFD: ("cinematic", "unsupported", [_a("cinematic")]),
     0xFE: ("map", "warp", [_a("map", at=1, plus=[[4, 0x80, 256]], means={str(k): 0x100 + k for k in WORLD}),
                            _a("x", at=2, mask=0x3F, whole_if=[1, min(WORLD)]), _a("dir", at=2, mask=0xC0, shift=6),
-                           _a("y", at=3), _a("vehicle", at=4, mask=0x1F), _a("dark", at=4, mask=0x20, shift=5),
+                           _a("y", at=3), _a("vehicle", at=4, mask=0x1F), _a("fades", at=4, mask=0x20, shift=5),
                            _a("flags", at=4, mask=0x60)]),
     0xFF: ("end", "end", []),
 }
 
 # More of a command's row. "no_after": a yes/no line answered "no" goes on after the next byte of this value ("no_from"
 # bytes past the command), whatever command that byte belongs to (FindEventTerminator)
-ROW_EXTRA = {0xF8: {"no_after": 0xFF, "no_from": 1}}
+ROW_EXTRA = {0xF8: {"no_after": 0xFF, "no_from": 1},
+             # the scenes that end with the screen black ($80 = 0, where the next DA fades in; field/special.asm), or lit
+             0xFD: {"leaves_dark": [0x00, 0x01, 0x04, 0x09, 0x0E, 0x14, 0x17, 0x18, 0x27, 0x2B, 0x32, 0x40], "leaves_lit": [0x2C]}}
 
 # Rows for commands a mod adds (its own handler in the command table), by the handler's shape (extensions()):
 #  skip_if  the handler reads its operand byte, tests that event switch and moves the script pointer ($09D3): skip
@@ -155,7 +160,7 @@ NPC_ACTIONS = [["move", 0, 1], ["move", 1, 1], ["move", 2, 1], ["move", 3, 1],
                ["toggle"], ["jump"], ["spin"], ["spin_fast"], ["pose", 5], ["pose", 4], ["pose", 6], ["pose", 7]]
 PARTY_ACTIONS = [["move", 0, 1], ["move", 1, 1], ["move", 2, 1], ["move", 3, 1],
                  ["face_up"], ["face_right"], ["face_down"], ["face_left"],
-                 ["hide_party"], ["show_party"], ["pose", 5], ["pose", 4], ["pose", 6], ["pose", 7],
+                 ["hide"], ["show"], ["pose", 5], ["pose", 4], ["pose", 6], ["pose", 7],
                  ["walk_anim_toggle"], ["spin_toggle"]]
 
 
@@ -207,7 +212,7 @@ def dialect(ext=None):
         "map_set_keeps": [WORLD_MAP],
         # a trigger fires once the party has stood on a cell without one since the last ($D6): an event a step started
         # doesn't start the trigger its warp lands on, a talk's does
-        "trigger_rearms": True,
+        "trigger_rearms": True, "npc_switches_at_load": True, "party_stays_hidden": True,
         "actions": {"dirs": DIRS},
         "byte_actions": {"first": 0x00, "last": 0xCF, "obj_shift": 4, "action_mask": 0x0F,
                          "tables": {"default": NPC_ACTIONS, "12": PARTY_ACTIONS}},
@@ -450,9 +455,16 @@ class Rom:
             out[m] = rows
         return out
 
+    @lru_cache(maxsize=None)
     def npcs(self):
         """{room: [(slot, npc id 0-511, x, y)]}."""
         return {m: [r[:4] for r in rows] for m, rows in self.npc_rows().items()}
+
+    @lru_cache(maxsize=None)
+    def npc_sprites(self):
+        """{room: {slot: sprite}}."""
+        a = lorom(relocated(self.data, self.van, NPC_SPRITES))
+        return {m: {r[0]: self.data[a + r[1]] for r in rows} for m, rows in self.npc_rows().items()}
 
     @lru_cache(maxsize=None)
     def map_triggers(self):
@@ -527,14 +539,103 @@ def dialog_id(key):
 
 # --- PR rooms --------------------------------------------------------------------------------------------------------
 
+def is_world(m):
+    """Whether an SNES map is one of the worlds."""
+    return m >= WORLD_MAP
+
+
+def warp_at(code, pos, op, n):
+    """(SNES map, x, y) the warp command at pos lands on, or None (no warp)."""
+    if op != 0xFE or n != 5:
+        return None
+    m, x, y, flags = code[pos + 1:pos + 5]
+    return (0x100 + m, x, y) if m in WORLD else (m + (256 if flags & 0x80 else 0), x & 0x3F, y)
+
+
+def event_bytes(rom, e):
+    """Event e's commands, to walk from 0."""
+    return FE.body(rom.code, rom.events[e], rom.dl)
+
+
+def calls(rom, e, seen=None):
+    """Event e and every event it calls: FF IV's call none."""
+    seen = set() if seen is None else seen
+    if 0 < e < len(rom.events):
+        seen.add(e)
+    return seen
+
+
+def warp_commands(rom):
+    """[(event, SNES map, x, y)]: every warp command of every event."""
+    return [(e, *at) for e in range(1, len(rom.events)) for pos, op, n in walk(rom.code, rom.events[e], rom.dl)
+            if (at := warp_at(rom.code, pos, op, n))]
+
+
+def quiet_on_arrival(conds):
+    """Whether a trigger's conditions keep it from running under a party a warp put on it: none of FF IV's do (the
+    dialect's trigger_rearms says when it runs)."""
+    return False
+
+
+def layout_keys(rom):
+    """{SNES map: [layout keys, surest first]} from the rooms' properties: (first layout, second, tileset), then the first
+    layout alone. A room's layouts have a high bit (byte 10 bit 0) and two banks (the maps from 256 up)."""
+    out = {}
+    for m, p in enumerate(rom.map_props()):
+        first = p[1], p[10] & 1, m >= MAP_BANK
+        out[m] = [("full", *first, p[8], p[2] & 0x0F), ("bg1", *first)]
+    return out
+
+
 @lru_cache(maxsize=None)
-def alignment():
-    """{SNES map (0-382; 0x1FB+ world maps): [(PR id, PR room name, dx, dy, aligned)]}: PR cell = SNES cell + (dx, dy)."""
-    return C.read_alignment(os.path.join(DATA, "snes_tile_alignment_ff4.json"), world_at=0x1FB)
+def _tile_alignment():
+    return C.read_alignment(os.path.join(DATA, "snes_tile_alignment_ff4.json"), world_at=WORLD_MAP)
 
 
+@lru_cache(maxsize=None)
+def _twins():
+    """({SNES map: rows}, {SNES map: why none}): the tile alignment and the rooms of the maps it left without one
+    (FrontEnd.twin_rooms), read from the vanilla ROM; the alignment alone without it."""
+    path = F4.vanilla_rom_path()
+    if not (path and os.path.exists(path)):
+        return _tile_alignment(), {}
+    with open(path, "rb") as f:
+        rom = Rom(f.read())
+    return FE.twin_rooms(rom, _tile_alignment(), layout_keys(rom), Rom.triggers_scripts, [WORLD_MAP + w for w in WORLD.values()],
+                         {}, FE.room_ids())
+
+
+def alignment(twins=True):
+    """{SNES map (0-382; 0x1FB+ world maps): [(PR id, PR room name, dx, dy, aligned)]}: PR cell = SNES cell + (dx, dy).
+    twins: the maps the tile alignment left without a room get their twins' rooms, as copies."""
+    return _twins()[0] if twins else _tile_alignment()
+
+
+def _room_ids():
+    return FE.room_ids()
+
+
+room_size = FE.room_size
 room_dir, room_objects, points, warp = FE.room_dir, FE.room_objects, FE.points, FE.warp
 NPC_TYPE, STEP_TYPES, match_object = C.NPC_TYPE, C.STEP_TYPES, C.match_object
+# the remaster's own scripted objects in the rooms a port owns: what is cut, what shows a room change (the rules:
+# tools/snes_native_scripts.py; the scripts: data/ff4_script_weights.json)
+NS = snes_native_scripts.NativeScripts(FE)
+
+
+@lru_cache(maxsize=None)
+def npc_looks():
+    """{SNES NPC sprite: PR look (asset_id)}: the look most of the PR's NPC objects standing where the original game's NPCs
+    with that sprite stand have ({} without its ROM)."""
+    path = F4.vanilla_rom_path()
+    if not (path and os.path.exists(path)):
+        return {}
+    with open(path, "rb") as f:
+        rom = Rom(f.read())
+    votes = defaultdict(Counter)
+    for sprite, look in FE.sprite_pairs(rom, alignment(twins=False), rom.npc_sprites()):
+        votes[sprite][look] += 1
+    return {g: c.most_common(1)[0][0] for g, c in votes.items()}
 
 
 # --- package ---------------------------------------------------------------------------------------------------------
@@ -555,10 +656,6 @@ def map_events(rom):
     return FE.map_events(rom, Rom.triggers_scripts, Rom.npc_scripts)
 
 
-def event_bytes(rom, e):
-    return FE.body(rom.code, rom.events[e], rom.dl)
-
-
 def owned_maps(mod, van):
     """SNES maps whose triggers, NPCs, case lists or reachable events the mod changed (they run on the VM)."""
     me = map_events(mod)
@@ -566,15 +663,25 @@ def owned_maps(mod, van):
                            lambda rom, m: [e for e in me.get(m, ()) if e < len(rom.events)], event_bytes)
 
 
+def _same_triggers(mod, van):
+    """{SNES map: {(kind, x, y, entry)}}: the triggers and NPCs a mod left exactly as the original game has them."""
+    got = FE.same_triggers(mod, van, Rom.triggers_scripts, Rom.npc_scripts, calls, event_bytes)
+    return {m: {(k, x, y, (TRIGGER_BASE if k == "tile" else NPC_BASE) + i) for k, x, y, i in rows} for m, rows in got.items()}
+
+
+NEW_GAME_EVENT = 0x10          # the event a new game runs (field.asm, after InitNPCSwitch and InitEventSwitch)
+
+
 def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key=None, texts=None, parties=None,
             items=None):
     """The VM package (a dict) for FF IV ROM bytes `data`.
-    vanilla: the vanilla ROM's bytes (owned maps = those the mod changed; own="all" owns every map, a list owns those);
+    vanilla: the vanilla ROM's bytes (owned maps = those the mod changed; own="all" owns every map and the new game, a list
+    owns those);
     dialog_key: fn(dialogue key tuple) -> the PR message key holding the line (a port's), else None (the text rides along);
     texts: fn(SNES text) -> PR text; parties: the PR monster_party ids that exist (formation f -> party f + 1);
     items: {SNES item id: PR content id}."""
     rom = Rom(data, vanilla)
-    dl = rom.dl
+    dl, tally = rom.dl, Counter()
     # dialogue
     asks = FE.asks(rom.code, rom.events, dl,
                    lambda code, pos, op, n: 256 + code[pos + 1] if op == 0xF8 and n else None)
@@ -586,17 +693,43 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
         if k:
             row["key"] = k
         dialog[str(n)] = FE.ask_row(row) if n in asks else row
-    maps = FE.maps(rom)
+    entries = FE.entries(rom.triggers_scripts(), rom.npc_scripts())
+    # maps and rooms
+    maps = FE.maps(rom, al=FE.rooms_in_use(rom), cut=NS.cut_objects(rom), empty=FE.reached(rom))
     owned = FE.owned(own, maps, rom, vanilla)
+    vrom = Rom(vanilla) if vanilla is not None else None
+    whole = own == "all"
+    landed = NS.claim(rom, maps, owned, entries, grow=own == "changed" and vrom is not None)
+    for m, cells in FE.untie_beside(maps, owned, entries, room_objects, FE.walls).items():
+        landed.setdefault(m, set()).update(cells)
+    # the triggers and people no PR object stands for: the port answers them itself (all of them where it owns the game)
+    added, sprites = C.AddedPeople(NPC_BASE), rom.npc_sprites()
+
+    def add(m, slot, entry, x, y, r, at, look):
+        look = npc_looks().get(sprites[m][slot], look)
+        if look is None:
+            return False
+        added.add(m, slot, entry - NPC_BASE, x, y, (r["id"], r["name"], at[0] - x, at[1] - y), r["entities"], r["triggers"],
+                  look, NPC_BIT + entry - NPC_BASE)
+        return True
+    if vrom is not None or whole:
+        same = {} if whole or vrom is None else _same_triggers(rom, vrom)
+        for m, cells in landed.items():
+            same[m] = {row for row in same.get(m, ()) if not (row[0] == "tile" and row[1:3] in cells)}
+        # (which of the remaster's story layouts a port can show: none of its flags is ever set)
+        met = FE.layouts([])
+        left = FE.unanswered(maps, owned, entries, same, lambda entry: set(), met)
+        tally.update(FE.answer(maps, left, lambda m, r: room_size(r["name"]), room_objects, add, met=met))
+    if vrom is not None:
+        tally["people_gone"] = NS.left_behind(rom, vrom, maps, owned)
     # warps and PR ops, per command
-    warps, ops = {}, {}
+    warps, ops, added_points = {}, {}, {}
     for pos, op, n in FE.each_command(rom.code, rom.events, dl):
-        if op == 0xFE and n == 5:
-            b1, b2, b3, b4 = rom.code[pos + 1:pos + 5]
-            dest = b1 + (256 if b4 & 0x80 else 0)
-            if 0xFB <= b1 <= 0xFD:
-                dest = 0x100 + b1
-            w = warp(dest, b2 & 0x3F if dest < 0x1FB else b2, b3)
+        if at := warp_at(rom.code, pos, op, n):
+            dest, x, y = at
+            # (a world: its first room, at the cell as it is; the command names no facing there)
+            rows = maps.get(str(dest), {}).get("rooms", [])[:1 if is_world(dest) else None]
+            w = FE.landing(rows, dest, x, y, added_points, None if is_world(dest) else rom.code[pos + 2] >> 6) or warp(dest, x, y)
             if w:
                 warps[str(pos)] = w
         elif op in (0xE7, 0xE8) and n == 2:
@@ -605,10 +738,17 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
             if nm:
                 ops[str(pos)] = {"ops": [_op("SysCall", s=[nm + ("加入" if op == 0xE7 else "離脱")],
                                              comment=f"SNES party {'add' if op == 0xE7 else 'remove'} {c}")]}
-    return FE.document(name, rom.code, rom.events, FE.entries(rom.triggers_scripts(), rom.npc_scripts()), dialog,
-                       items, FE.packs({f: f for f in range(512)}, parties), maps, owned, ops, warps,
-                       FE.exits(rom, maps), map_sets={"second_bank": sorted(rom.second_bank())},
-                       init_bits={"first": 0, "hex": rom.init_bits().hex()})
+    extra = {"map_sets": {"second_bank": sorted(rom.second_bank())}, "init_bits": {"first": 0, "hex": rom.init_bits().hex()}}
+    if whole and (start := FE.start(rom.code, rom.events, dl, warps, NEW_GAME_EVENT)):
+        extra["start"] = start
+    if added_points:
+        extra["added_points"] = C.points_document(added_points)
+    extra["world_arrivals"] = FE.world_arrivals(maps, extra.get("added_points", {}))
+    if added:
+        extra["added"] = added.document()
+    return FE.document(name, rom.code, rom.events, entries, dialog, items, FE.packs({f: f for f in range(512)}, parties), maps,
+                       owned, ops, warps, FE.exits(rom, maps, Rom.triggers_scripts), **extra,
+                       notes={**tally, "added_npcs": len(added), "moved_tables": rom.moved, "commands": rom.notes})
 
 
 def coverage(data, vanilla=None):
