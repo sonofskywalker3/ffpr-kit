@@ -11,14 +11,17 @@ namespace PrKit.Ff6
 {
     // Suplex misses a monster that can't be suplexed, as on the SNES, for any FF6 mod (2026-11-20,
     // pr/SNES_PR_DISCREPANCIES.md; found in a battle test). SNES: monster byte $13 bit 2 makes Suplex miss. The PR's
-    // Suplex (ability 134) is function 2, a plain physical hit, and the PR's monster flags have no such bit, so it
-    // never misses for that reason. BattleFunction2.HitCalc's postfix turns a hit of the mod's Suplex on a monster
-    // of the mod's list (SnesSuplexRules) into a miss. Off unless a mod calls Apply, and while its Enabled is false.
-    // The other way round, the PR's Suplex has misses the SNES's hasn't (2026-12-27, a seed whose Suplex should hit
-    // everyone: all six on a Hornet missed, and Trillium's too with no mod's rules on): BattleBasicFunction.IsFixedMiss
-    // says so before any damage is worked out. The SNES's Suplex can't be dodged (spell byte 4 bit 5) and that flag is all
-    // that stops it, so for a monster off the list the sure miss is lifted, unless a status keeps physical blows
-    // off the target (Vanish: the game's own IsMissTarget).
+    // Suplex (ability 134, function 2, a plain physical hit) has a list of its own for it: battle_extra_data.json's
+    // monster_meteor_list (monster_id, meteor_flg 0 = Suplex misses; 132 monsters), which
+    // CalcControllerProvider.GetFightStatus reads for ability 134 and no other. It leaves out 52 of the SNES's monsters
+    // (Coliseum copies and unnamed slots among them) and has 7 the SNES lets Suplex hit, and a mod that changes the bit
+    // changes nothing there. So, two halves:
+    // - before the mod's Suplex is worked out, the game's list gets the mod's word: meteor_flg 1 (Suplex hits) for a
+    //   monster off the mod's list, 0 for one on it (2026-12-27: a seed whose Suplex should hit everyone missed every
+    //   monster of the game's list);
+    // - BattleFunction2.HitCalc's postfix turns a hit on a monster of the mod's list (SnesSuplexRules) into a miss: for
+    //   the monsters the game's list lacks, and for a seed's command that is this Suplex under another ability id.
+    // Off unless a mod calls Apply, and while its Enabled is false (the game's list then has its own values back).
     // The list includes the PR's Coliseum copies of those monsters (ids 500+). A mod can use vanilla's list with copies, turn it
     // off for a seed whose code clears the bit on every monster, or supply its own.
     public sealed class SnesSuplexMod
@@ -40,7 +43,7 @@ namespace PrKit.Ff6
         public const int BlitzCommand = 15;   // the PR's Blitz command (its ability group 4 holds Suplex)
         static SnesSuplexMod mod;
         static HashSet<int> ids = new HashSet<int>();
-        public static int Misses, Lifted;     // tests
+        public static int Misses;             // tests
         static readonly HashSet<int> nobody = new HashSet<int>();
 
         static bool On => mod != null && mod.Enabled();
@@ -52,31 +55,51 @@ namespace PrKit.Ff6
         {
             mod = m;
             ids = new HashSet<int>(m.NoSuplex ?? Array.Empty<int>());
-            Hooks.Patch(h, typeof(BattleFunction2), "HitCalc", typeof(SnesSuplex), postfix: nameof(HitCalc_Postfix));
-            Hooks.Patch(h, typeof(BattleBasicFunction), "IsFixedMiss", typeof(SnesSuplex), postfix: nameof(IsFixedMiss_Postfix));
+            Hooks.Patch(h, typeof(BattleFunction2), "HitCalc", typeof(SnesSuplex), prefix: nameof(HitCalc_Prefix), postfix: nameof(HitCalc_Postfix));
             if (m.BasicFunctions)
-                Hooks.Patch(h, typeof(BattleBasicFunction), "HitCalc", typeof(SnesSuplex), postfix: nameof(BasicHitCalc_Postfix));
+                Hooks.Patch(h, typeof(BattleBasicFunction), "HitCalc", typeof(SnesSuplex), prefix: nameof(BasicHitCalc_Prefix), postfix: nameof(BasicHitCalc_Postfix));
             Kit.Info($"[suplex] {m.Name}: Suplex (ability {m.Ability}) misses the {ids.Count} monsters that can't be suplexed (the SNES's monster flag)" +
                      (m.BasicFunctions ? "; hooked in function 2 and the basic functions" : ""));
         }
 
+        public static void HitCalc_Prefix(BattleFunction2 __instance) => Tell(__instance);
         public static void HitCalc_Postfix(BattleFunction2 __instance) => Turn(__instance);
 
+        public static void BasicHitCalc_Prefix(BattleBasicFunction __instance) => Tell(__instance);
         public static void BasicHitCalc_Postfix(BattleBasicFunction __instance) => Turn(__instance);
 
-        // the game's sure miss of the mod's Suplex on a monster off the list: none on the SNES
-        public static void IsFixedMiss_Postfix(BattleBasicFunction __instance, BattleUnitData target, ref bool __result)
+        // the game's own list and the values it came with (it is read again with the battle's data: a new object, new values)
+        static Il2CppReferenceArray<BattleExtraDesc.MonsterMeteorList> gameList;
+        static int[] gameFlags;
+
+        // before the game's Suplex is worked out: its own list says what the mod's rules say
+        static void Tell(BattleBaseFunction f)
         {
-            if (!__result || !On || __instance == null || target == null) return;
+            if (mod == null || f == null) return;
             try
             {
-                var abilities = __instance.battleActData?.abilityList;
-                if (abilities == null || abilities.Count == 0 || abilities[0] == null) return;
-                int monster = target.TryCast<BattleEnemyData>()?.GetMonster()?.Id ?? 0;
-                if (!SnesSuplexRules.Hits(Known(abilities[0].Id), monster, Listed, mod.Ability) || __instance.IsMissTarget(target)) return;
-                __result = false;
-                Lifted++;
-                Hooks.NoteOnce("snes-suplex-hit-" + monster, () => $"[suplex] {mod.Name}: the game's sure miss of Suplex on monster {monster} lifted (the SNES's hits it)");
+                var abilities = f.battleActData?.abilityList;
+                if (abilities == null || abilities.Count == 0 || abilities[0] == null || abilities[0].Id != SnesSuplexRules.SuplexAbility) return;
+                var list = BattlePlugManager.Instance()?.BattleExtraDescController?.desc?.monster_meteor_list;
+                if (list == null) return;
+                if (gameList == null || gameList.Pointer != list.Pointer)
+                {
+                    gameList = list;
+                    gameFlags = new int[list.Length];
+                    for (int i = 0; i < gameFlags.Length; i++) gameFlags[i] = list[i]?.meteor_flg ?? 0;
+                }
+                bool on = On && mod.Ability == SnesSuplexRules.SuplexAbility;
+                int freed = 0;
+                for (int i = 0; i < gameFlags.Length; i++)
+                {
+                    var e = list[i];
+                    if (e == null) continue;
+                    int flag = on ? SnesSuplexRules.GameFlag(e.monster_id, Listed) : gameFlags[i];
+                    if (e.meteor_flg == flag) continue;
+                    e.meteor_flg = flag;
+                    if (flag != 0) freed++;
+                }
+                if (freed > 0) Kit.Info($"[suplex] {mod.Name}: {freed} monsters of the game's own no-Suplex list can be suplexed (the SNES's flag)");
             }
             catch (Exception e) { Hooks.WarnOnce("SnesSuplex", e); }
         }
@@ -98,8 +121,7 @@ namespace PrKit.Ff6
                     int monster = unit?.TryCast<BattleEnemyData>()?.GetMonster()?.Id ?? 0;
                     if (!SnesSuplexRules.Misses(mod.Ability, monster, Listed, mod.Ability)) continue;
                     var r = dic[unit];
-                    var hit = r.GetHitType();
-                    if (hit != HitType.Hit && hit != HitType.Critical) continue;
+                    if (!Landed(r.GetHitType())) continue;
                     r.SetStatus(0, HitType.Miss, r.GetHitCount(), new Il2CppSystem.Collections.Generic.List<Condition>(), false);
                     Misses++;
                     Hooks.NoteOnce("snes-suplex-" + monster, () => $"[suplex] {mod.Name}: Suplex on monster {monster} missed (it can't be suplexed, the SNES's flag)");
@@ -107,6 +129,9 @@ namespace PrKit.Ff6
             }
             catch (Exception e) { Hooks.WarnOnce("SnesSuplex", e); }
         }
+
+        // a blow that lands for no damage is HitType.Zero, not Hit
+        static bool Landed(HitType hit) => hit != HitType.Miss && hit != HitType.Non;
 
         // In a battle (a mod's test run decides when): the first party member's Suplex on the first monster through
         // the game's own functions (nothing applied), 30 times with that monster on the list and 30 times off it.
@@ -208,7 +233,7 @@ namespace PrKit.Ff6
                         if (basic != null && basic.IsInvalidBoss(target)) said["invalid boss"] = 1;
                     }
                 }
-                if (last == HitType.Hit || last == HitType.Critical) hits++;
+                if (Landed(last)) hits++;
                 if (said != null) { var k = value != 0 ? $"{last} with damage" : $"{last}"; said[k] = said.TryGetValue(k, out int c) ? c + 1 : 1; }
             }
             return hits;

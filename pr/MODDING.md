@@ -1682,17 +1682,18 @@ by its graphics pointer, not its pixels) for an input with no graphics.
   percentages left to `SnesEquipmentMax`), T-Edition and BC apply it; WC's items have none.
 - **Suplex and the monsters that can't be suplexed** (2026-11-20): `PrKit/Ff6/SnesSuplex.cs` with a per-mod
   `SnesSuplexMod` (its list of PR monster ids, its Suplex ability, `Enabled`): the SNES's monster byte $13 bit 2
-  makes Suplex miss; the PR's Suplex (ability 134, function 2) never misses for it. `BattleFunction2.HitCalc`'s
-  postfix turns the mod's Suplex on a listed monster into a miss; `SelfTest()` runs it through the game's
-  functions in a battle. `SnesSuplexRules.cs` (game-free, PrKit.Tests): `VanillaNoSuplex` (159 PR ids: 146 named
+  makes Suplex miss. The PR has its own list for it, `battle_extra_data.json`'s `monster_meteor_list` (132 monsters,
+  `meteor_flg` 0 = Suplex misses; read by `CalcControllerProvider.GetFightStatus` for ability 134 only): 52 of the
+  SNES's monsters aren't on it and 7 are that the SNES lets Suplex hit. `BattleFunction2.HitCalc`'s prefix gives the
+  game's list the mod's word, and its postfix turns the mod's Suplex on a listed monster into a miss (for those the
+  game's list lacks); `SelfTest()` runs it through the game's functions in a battle. `SnesSuplexRules.cs` (game-free, PrKit.Tests): `VanillaNoSuplex` (159 PR ids: 146 named
   monsters and 13 unnamed slots; `tests/test_snes_rules.py` checks it against the US ROM) and `Misses()`. A mod that
   changes the bit lists its own from its ROM: `[idmap.monster(e.id) for e in ff6snes.enemies(rom) if e.raw[19] & 4]`.
   WC uses vanilla's list (WC never changes the bit).
-  The PR's Suplex also always misses some monsters the SNES lets it hit (`BattleBasicFunction.IsFixedMiss`): a
-  postfix lifts that for the mod's Suplex on a monster off the list, unless the target can't be reached (Vanish and
-  the like). A mod whose seed gives other commands the same Suplex names them in `Copies`; one whose seed clears the
+  A mod whose seed gives other commands the same Suplex names them in `Copies`; one whose seed clears the
   bit on every monster answers `Everyone` (Beyond Chaos: `suplexwrecks`). `skillhits <ability> [n]` in the harness
-  counts the game's own hit check on each monster of a battle, with the hooks on.
+  counts the game's own hit check on each monster of a battle, with the hooks on, and says how each try came out
+  (`Zero` is a blow that landed for no damage).
 - **Long Blitz inputs** (2026-12-27): the PR's row of input icons (`SpecialAbilityCommandImageController`) holds ten, its own
   longest input with the confirm press. A longer one threw while the battle windows were set up, and both stayed empty with
   no order to give. `SnesBlitzInputs` gives the row the icons it lacks, so an input may have any length.
