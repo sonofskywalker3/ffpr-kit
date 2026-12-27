@@ -153,7 +153,8 @@ def port_characters(van, mod, tables, messages=None):
     hp_b, mp_b = mod.b(GROWTH_HP, 98), mod.b(GROWTH_MP, 98)
     # A seed may start every character at one level (C0/9FC6, the immediate of its level init) with no
     # variation (it zeroes the level factors); the PR's start them at 1-3
-    start_level = mod.data[0x9FC6] if seed_rules.now().start_level and 1 <= mod.data[0x9FC6] <= 99 else None
+    seed = seed_rules.now()
+    start_level = seed.first_level or (mod.data[0x9FC6] if seed.start_level and 1 <= mod.data[0x9FC6] <= 99 else None)
     exp_at = {int(r["lv"]): int(r["total_exp"]) for r in P.Table("exp_table") if r["group_id"] == "1"}
     # profile.guest_stats: the guests' own numbers and gear too (SNES 16-27, PR rows 17-28: vanilla's rows hold the
     # SNES's values, but for the second Ghost's)
@@ -286,6 +287,9 @@ def port_items(van, mod, tables, jobs):
         divisor = seed_rules.now().sell_divisor
         setv(row, "sell", price // divisor if divisor else 0, ch)
         if table == "item":
+            for kind, flag in (("battle", ITEM_BATTLE), ("menu", ITEM_MENU)):       # a use the mod took away
+                if iv.raw[0] & flag and not ib.raw[0] & flag:
+                    setv(row, f"{kind}_function_group_id", 0, ch)
             continue
         if table == "weapon":
             setv(row, "attack", ib.power, ch)

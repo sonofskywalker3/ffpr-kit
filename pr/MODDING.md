@@ -330,7 +330,9 @@ c.problems                                  # what found no place: empty for a l
 which of a copy's entrances one can walk between, when the mod knows; `map_row(copy)` gives columns of its map.csv row
 over the source room's (`RC.settings(vanilla, mod, map)` reads the song and the Warp flag from the SNES map's settings).
 A copy keeps the room's tiles, collision, layer changes, lights and animated tiles; it has no people, events or save
-points. New map ids start at `mod_maps.FIRST_MAP_ID`, new treasure flags at `mod_maps.CHEST_FLAGS`.
+points but those the mod gives it: `people={SNES map: [room_people.Person(...)]}`, each with its tile, look, the script one
+gets by talking and the story flag that takes it away, in a copy or in one of the game's own rooms (`tools/room_people.py`).
+`no_saves` names the game's maps whose save points the mod took away. New map ids start at `mod_maps.FIRST_MAP_ID`, new treasure flags at `mod_maps.CHEST_FLAGS`.
 
 - `data/snes_room_doors.json` (`python tools/room_doors.py build`, needs the ROM) says for each entrance of each SNES
   map which PR object it is, where one stands having come in by it, and which PR room holds it. A door is never placed
@@ -342,6 +344,14 @@ points. New map ids start at `mod_maps.FIRST_MAP_ID`, new treasure flags at `mod
   with a script of their own, as the game has them; no plugin code runs for them. `rules=moved_doors.Rules(...)` gives the
   script ids and names, the flags per map (`enters`), the first free flag for the versions and the walls the mod opens.
   `c.doors.left` lists the entrances the PR has no place for, each with its reason.
+- For the people's scripts: `SysCall "KIT:save_here"` lets the player save on the tile he stands on until he leaves it
+  (`PrKit/FieldSaves.cs`, all games: `FieldSaves.Enable(harmony, active)`, harness `kitsave`). `"KIT:party_menu 4|5|6,7 12"`
+  opens the game's menu for three parties with these characters locked in theirs, as the opera's locks two, and 12 out of
+  reach (`PrKit/Ff6/FieldParty.cs`: `EnableMenu(harmony, active)`; `Parties()`, `Active()` and `SetParties(...)` read and set
+  all three). A mod that brings everyone in at a level of its own sets the seed rule `first_level=1`
+  (`profile.seed = seed_rules.SeedRules(...)`), so that nobody has the game's. `PrKit/RowMenu.cs` (every game with rows):
+  `RowMenu.Enable(harmony, active)` makes the main menu's Formation change rows at the first pick and never places; harness
+  `kitrows`.
 - `door_check.DoorCheck(c, files)` reads the written files back and compares every door with the mod's table, in both
   worlds, every version of the room and every outcome of the event on its tile: `.wrong` must be empty. `.walk(landings,
   story)` gives every entrance one can get to from some landings, through all the doors.
@@ -1569,6 +1579,10 @@ by its graphics pointer, not its pixels) for an input with no graphics.
   That rebuilds Magicite's registry (`MagiciteLive`: Magicite's own GenOurFiles/FillOurFiles again, so new
   and dropped files take effect). It sets the port's tables and texts, and puts back to the game's own any
   row or text the earlier port changed and this one doesn't (`LiveData.Apply(dir, vanillaDir)`, `LiveData.Note`).
+  The game keeps lookups it built from the tables it started with: the caps, the experience curve, the element and
+  status groups, the characters' picture names. `LiveData.Apply` builds them again whenever it set a row, so a seed
+  taken in at the title screen levels, resists and looks as after a restart; `LiveData.CheckLookups()` counts them for
+  a mod's own seed check (2026-12-26).
   It also reloads the port hosts (`FeatureHost.ReloadPort`: the event VM reads its package again, and hosts
   that found no port at load start now). An AI or engine package that a host already runs still needs a restart.
   **Which plugin hosts a port** (2026-12-16, `PortClaim.cs`): each kit plugin compiles its own kit copy, and
