@@ -241,7 +241,8 @@ def gear(port):
 def learns(port):
     """A character who learns an ability by level has a command that lists it (FF VI adds the Magic command only when an
     esper is put on, so a mod's natural caster needs it in the starting list). Only what the port's own rows teach: a
-    port that hands a command to someone else leaves its old owner's lessons."""
+    port that hands a command to someone else leaves its old owner's lessons. Lessons go by job, and the moogles who
+    fight for Narshe have Mog's: a lesson somebody of the job can use is that one's."""
     learning, contents, abilities = port.table("learning"), port.table("content"), port.table("ability")
     theirs = port.table("learning", game=True)
     chars, cmds = port.table("character_status"), port.table("command")
@@ -249,10 +250,12 @@ def learns(port):
         return []
     group = {i: r.get("ability_group_id", "0") for i, r in cmds.items()}
     listed = set(group.values()) - {"0", None}
-    out = []
+    out, by_job = [], {}
+    for r in chars.values():
+        by_job.setdefault(r["job_id"], set()).update(
+            group.get(int(r[f"command_id{k}"] or 0)) for k in range(1, 7) if f"command_id{k}" in r)
     for cid, r in chars.items():
-        has = {group.get(int(r[f"command_id{k}"] or 0)) for k in range(1, 7) if f"command_id{k}" in r}
-        lacks = {}
+        has, lacks = by_job[r["job_id"]], {}
         for i, row in learning.items():
             if row["type_id"] != "1" or row["job_id"] != r["job_id"] or theirs.get(i) == row:
                 continue

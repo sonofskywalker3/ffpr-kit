@@ -157,6 +157,9 @@ class Lint(Tmp):
         self.table(self.port, "learning", [{"id": 2, "type_id": 1, "value1": 1, "job_id": 9, "content_id": 300}])
         keys = [f["key"] for f in lint.run(model.Port(self.port, self.van))]
         self.assertEqual(keys, ["lint/learns/9:1"])
+        # somebody else of the job has the command: the lessons are theirs (FF VI's moogles share Mog's job)
+        self.table(self.port, "character_status", [{"id": 10, "job_id": 9, "command_id1": 1, "command_id2": 7}])
+        self.assertEqual([], [f["key"] for f in lint.run(model.Port(self.port, self.van))])
 
     def test_what_the_games_own_copy_names_too_is_the_games_business(self):
         script(self.van, "Map_1_1", "sc_e_0002", [op("Msg", s=["THEIRS"]), op("Exit")])
