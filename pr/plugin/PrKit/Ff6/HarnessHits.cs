@@ -31,7 +31,7 @@ namespace PrKit.Ff6
                 var arm = a.TryCast<PlayerCharacterParameter>();
                 from = $" by {c.userCharaData?.Name ?? "a monster"} Lv {a.ConfirmedLevel()} attack {a.ConfirmedAttack()}" +
                        $"{(arm != null ? $" (right {arm.GetArmConfirmedAttack(Last.Battle.BattleActData.ArmType.Right)}, left {arm.GetArmConfirmedAttack(Last.Battle.BattleActData.ArmType.Left)})" : "")}" +
-                       $" strength {a.ConfirmedPower()} magic {a.ConfirmedMagic()} weapon {StrikingHand.Weapon(info)?.Id ?? 0} row {info?.userCorpsId}{(StrikingHand.Arm == Last.Battle.BattleActData.ArmType.Left ? " left hand" : "")}" +
+                       $" strength {a.ConfirmedPower()} magic {a.ConfirmedMagic()} weapon {StrikingHand.Weapon(c)?.Id ?? 0} row {info?.userCorpsId}{(StrikingHand.Arm == Last.Battle.BattleActData.ArmType.Left ? " left hand" : "")}" +
                        $"{(info?.isSideAttack == true ? " from behind" : "")}, ability {c.ability?.Id ?? 0} on defense {c.target?.ConfirmedDefense()}/{c.target?.ConfirmedAbilityDefense()} row {info?.targetCorpsId}";
             }
             Kit.Info($"[hits] {CalcSite.Name(o.Site)}: the game's {o.NativeValue} {o.NativeHitType} -> {o.Value} {o.HitType}{from}");

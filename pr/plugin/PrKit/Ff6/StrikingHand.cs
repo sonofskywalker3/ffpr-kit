@@ -16,9 +16,11 @@ namespace PrKit.Ff6
         public static BattleActData.ArmType Of(BattleActData act) => act?.GetFightAttackArmType() ?? BattleActData.ArmType.Right;
 
         // the weapon of the strike being worked out: the left hand's when that hand strikes and holds one, else userWeapon
-        public static Weapon Weapon(CalcInfo info)
+        // (also for a thrown item or a tool, which no hand strikes with)
+        public static Weapon Weapon(CalcControllerProvider c)
         {
-            var left = info?.userLeftWeapon;
+            var info = c?.calcInfo;
+            var left = c?.item == null ? info?.userLeftWeapon : null;
             return left != null && left.TypeId != UnarmedType && Arm == BattleActData.ArmType.Left ? left : info?.userWeapon;
         }
     }
