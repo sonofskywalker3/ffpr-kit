@@ -8,10 +8,10 @@ maps, and its changed rooms redrawn with the PR's own tiles (docs/porter.md "Map
 port_ff4.py runs the same step (port_maps).
 
 1. Reading (FF IV's own formats; addresses from the disassembly's asset list, found where the mod's field code reads
-   them, ff4_events.relocated): map properties (13 bytes: layout 1 = byte 1, layout 2 = byte 8, both + 256 when
-   byte 10 bit 0 is set, tileset = byte 2 & 0x0F, fill tile = byte 4 & 0x7F), layouts (32 x 32 cells, RLE: a byte
-   with bit 7 set repeats its low 7 bits next byte + 1 times; maps' layouts 256+ in the next bank) and the tileset's
-   tile properties (128 x 2 bytes: passability, flags).
+   them, ff4_events.relocated): map properties (13 bytes: layout 1 = byte 1, layout 2 = byte 8, tileset =
+   byte 2 & 0x0F, fill tile = byte 4 & 0x7F), layouts (32 x 32 cells; ff4_layout.MapLayouts runs the ROM's own loader:
+   maps 256 and up, and maps whose byte 10 bit 0 is set, use the second 256 layouts) and the tileset's tile
+   properties (128 x 2 bytes: passability, flags).
 2. `diff`: per map 0-382, `same`, `cells` (some cells redrawn on the same tileset) or `room` (another tileset or
    layout). Records (NPCs, triggers) are the event VM's (ff4_events).
 3. Learning: every vanilla SNES map the alignment ties to a PR room (data/snes_tile_alignment_ff4.json) teaches which
@@ -32,11 +32,12 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ff4_events as E  # noqa: E402
+import ff4_layout as FL  # noqa: E402
 import ff4snes as F4  # noqa: E402
 
 PR = os.path.dirname(HERE)
 MAPS = 383
-PROPS, LAYOUTS, TILEPROPS = 0x159C84, 0x178000, 0x148E00
+PROPS, TILEPROPS = 0x159C84, 0x148E00
 
 
 def use_ff4():
@@ -61,31 +62,11 @@ class Maps:
         van = vanilla if vanilla is not None else data
         self.data = data
         self.props_at = E.lorom(E.relocated(data, van, PROPS))
-        self.layouts_at = E.lorom(E.relocated(data, van, LAYOUTS))
         self.tileprops_at = E.lorom(E.relocated(data, van, TILEPROPS))
-        self._layouts = {}
+        self.layouts = FL.MapLayouts(data)
 
     def props(self, m):
         return bytes(self.data[self.props_at + 13 * m:self.props_at + 13 * m + 13])
-
-    def layout(self, index):
-        if index not in self._layouts:
-            d = self.data
-            table = self.layouts_at
-            base = table if index < 256 else table + 0x8000
-            at = base + int.from_bytes(d[table + 2 * index:table + 2 * index + 2], "little")
-            cells = []
-            while len(cells) < 1024 and at < len(d):
-                v = d[at]
-                at += 1
-                if v & 0x80:
-                    cells.extend([v & 0x7F] * (d[at] + 1))
-                    at += 1
-                else:
-                    cells.append(v)
-            cells = cells[:1024] + [0] * (1024 - len(cells))
-            self._layouts[index] = [cells[r * 32:(r + 1) * 32] for r in range(32)]
-        return self._layouts[index]
 
     def tile_props(self, tileset):
         d, at = self.data, self.tileprops_at + 256 * tileset
@@ -94,9 +75,8 @@ class Maps:
     def map(self, m):
         """(tileset, BG1 rows, BG2 rows or None, properties)."""
         p = self.props(m)
-        hi = 256 if p[10] & 1 else 0
-        bg1 = self.layout(p[1] + hi)
-        bg2 = self.layout(p[8] + hi) if p[8] else None
+        bg1 = self.layouts.cells(p[1], p[10] & 1, m >= 256)
+        bg2 = self.layouts.cells(p[8], p[10] & 1, m >= 256) if p[8] else None
         return p[2] & 0x0F, bg1, bg2, p
 
 
