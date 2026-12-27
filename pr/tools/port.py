@@ -397,8 +397,8 @@ class _Targets:
 
 def port_item_targets(van, mod, tables, sp):
     """Who a mod's consumable can be used on, from its targeting byte (byte 14) where the mod changed it. The rows
-    kept the PR's own range: Brave New World makes every consumable but Dried Meat one-side-only ($03, the readme:
-    items "hard-coded not to work on enemies"), and the port still let a Potion or Phoenix Down aim at a monster
+    kept the PR's own range: a mod that makes every consumable but Dried Meat one-side-only ($03, the readme:
+    items "hard-coded not to work on enemies") still let a Potion or Phoenix Down aim at a monster
     (range 7, as vanilla's $01). The byte goes through the spells' learned byte -> range table (vanilla's Antdot,
     Remedy and Regen are $03: one ally); the menu range follows the battle one where the row is usable there."""
     ch = set()
