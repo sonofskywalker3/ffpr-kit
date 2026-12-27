@@ -217,11 +217,12 @@ def cases(seed, jobs=None, every=False, known=(), after=None):
         if after and e in after:
             begins, answers = after[e]
             lead = next(iter(walker.cases(seed, [finding("snes", "asked", f"event:{begins}", "high", "its beginning", event=begins)], {}, jobs)), None)
+            own = by_cell(seed, c)
             if lead:
                 writes = dict(ev.effects(begins).bits)          # (what it is about to write isn't written yet)
                 flags = {s[1:]: "+-"[writes[int(s[1:])]] if int(s[1:]) in writes else s[0] for s in [*(c.get("set") or ()), *(lead.get("set") or ())]}
                 c.update({k: lead[k] for k in ("map", "point", "snes_map", "at", "face", "gil") if k in lead},
-                         set=[v + k for k, v in flags.items()], target=by_cell(seed, lead), after=begins, answers=list(answers))
+                         set=[v + k for k, v in flags.items()], target=by_cell(seed, lead), after=begins, answers=list(answers), stand=own[1:] if own[:1] == "c" else None)
         first[shape] = c
         out.append(c)
         if any(r and r.get("rare") and r["rare"]["party"] != r["party"] for r in rows):
@@ -303,7 +304,7 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
             steps = [*head, start_of(c) + " fight=own", over, "film end"]
         else:
             # (a fight on a clock starts after the event is done, when the time is up)
-            steps = [*head, start_of(c) + " fight=own" + (" then" if c.get("after") else ""), done, *([over] if c.get("clock") else []), *AFTER,
+            steps = [*head, start_of(c) + " fight=own" + (" then" if c.get("after") else "") + (f" stand={c['stand']}" if c.get("stand") else ""), done, *([over] if c.get("clock") else []), *AFTER,
                      *(["snesev answer"] if c.get("answers") else []), *(ASHORE if c.get("aboard") else [])]
         return {"id": c["id"], "from": f"{c['kind']}: {c['key']}", "steps": steps, "fail": walker.FAIL, "turbo": turbo,
                 "pass": [r"\[fight\] \{.*\"case\":\"%s\".*\"over\":true" % c["id"]]}

@@ -17,7 +17,7 @@ namespace PrKit.Events
     //   snesev walk base                      the story state every case starts from: the remaster's story and chest
     //                                         flags and the VM's bits as they are now (a new game's, past its opening)
     //   snesev walk start ID MAP POINT SNESMAP TARGET [bits=HEX] [set=+N,-N] [face=D] [gil=N] [secs=N] [near=X,Y] [fight=own]
-    //                                         [party=ID,ID,...] [down=ID,...] [leader=ID] [keep] [then]
+    //                                         [party=ID,ID,...] [down=ID,...] [leader=ID] [keep] [then] [stand=X,Y]
     //                                         TARGET: e<entity id> (its action asked, as talking to it or stepping on it
     //                                         asks; e<id>/<id>: the first of them that is there), or `enter` (only the room entered). SNESMAP: the SNES map the
     //                                         room stands for (-1: the router chooses). bits: the VM's bits for the case
@@ -32,7 +32,8 @@ namespace PrKit.Events
     //                                         walks for the party (FF V). keep: nothing is put back: the case starts from
     //                                         what the case before it left (only its own set/party/down/leader applied).
     //                                         then: what the cell under the party starts once the case's event is over is
-    //                                         played too (a scene in parts)
+    //                                         played too (a scene in parts). stand: the room cell the party talks from
+    //                                         (default: the one of whom it talks to)
     //   snesev walk status                    "walk ID: <phase>" while it runs; "walk done ID | line; line; ..." after
     //   snesev walk stop                      the case ended where it is (its record says stuck)
     //
@@ -81,6 +82,7 @@ namespace PrKit.Events
         static int prMap, point, snesMap, quiet, fights, frames;
         static int[] entities = Array.Empty<int>();
         static (int X, int Y)? near;
+        static (int X, int Y)? stand;        // where the party stands while it talks (null: on the cell of the one it talks to)
         static int purse;               // the gil the case's party carries (0: the base's)
         // a step case (target c<x>,<y>: a PR cell): the cell, the key that walks onto it and the router's count before
         static (int X, int Y)? cell;
@@ -331,7 +333,7 @@ namespace PrKit.Events
                             return result = $"walk error {(a.Length > 2 ? a[2] : "?")} | the game is held in a battle the walker can't end";
                         }
                         if (a.Length < 7 || !int.TryParse(a[3], out prMap) || !int.TryParse(a[4], out point) || !int.TryParse(a[5], out snesMap))
-                            return "error: snesev walk start ID MAP POINT SNESMAP e<entity>[/<entity>...]|c<x>,<y>|enter [bits=HEX] [set=+N,-N] [face=D] [gil=N] [secs=N] [near=X,Y] [fight=own] [party=ID,ID] [down=ID] [leader=ID] [keep] [then]";
+                            return "error: snesev walk start ID MAP POINT SNESMAP e<entity>[/<entity>...]|c<x>,<y>|enter [bits=HEX] [set=+N,-N] [face=D] [gil=N] [secs=N] [near=X,Y] [fight=own] [party=ID,ID] [down=ID] [leader=ID] [keep] [then] [stand=X,Y]";
                         id = a[2];
                         target = a[6].ToLowerInvariant();
                         entities = Array.Empty<int>(); cell = null;
@@ -339,7 +341,7 @@ namespace PrKit.Events
                             cell = (cx, cy);
                         else if (target != "enter" && !(target.StartsWith("e") && Array.TrueForAll(entities = target.Substring(1).Split('/').Select(t => int.TryParse(t, out int n) ? n : -1).ToArray(), n => n >= 0)))
                             return "error: walk: the target is e<entity id>[/<entity id>...] (the first that is there), c<x>,<y> (a cell the party steps onto) or enter";
-                        bitsHex = null; limit = 60f; near = null; purse = 0; ownFights = false; SnesEventRouter.HoldNext = true;
+                        bitsHex = null; limit = 60f; near = stand = null; purse = 0; ownFights = false; SnesEventRouter.HoldNext = true;
                         party = null; down = new List<int>(); leader = 0; keep = false;
                         setBits.Clear();
                         SnesEventPrHost.WalkFacing = -1;
@@ -359,10 +361,11 @@ namespace PrKit.Events
                             else if (x.StartsWith("party=")) party = Ids(x);
                             else if (x.StartsWith("down=")) down = Ids(x);
                             else if (x.StartsWith("leader=")) leader = Ids(x)[0];
-                            else if (x.StartsWith("near="))
+                            else if (x.StartsWith("near=") || x.StartsWith("stand="))
                             {
-                                var c = x.Substring(5).Split(',');
-                                near = (int.Parse(c[0]), int.Parse(c[1]));
+                                var c = x.Substring(x.IndexOf('=') + 1).Split(',');
+                                var at = (int.Parse(c[0]), int.Parse(c[1]));
+                                if (x[0] == 'n') near = at; else stand = at;
                             }
                         }
                         lines.Clear(); scripts.Clear();
@@ -622,7 +625,8 @@ namespace PrKit.Events
                         try
                         {
                             var player = fc.player;
-                            if (player != null)
+                            if (player != null && stand is { } own) Place(fc, own.X, own.Y);
+                            else if (player != null)
                                 player.transform.position = new Vector3(hit.transform.position.x, hit.transform.position.y, player.transform.position.z);
                         }
                         catch (Exception) { }
