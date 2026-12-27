@@ -42,6 +42,9 @@ namespace PrKit.Ff6
             Harness.Register("story", Story, "story [flags CAT:I=V ... | undo | join ID ... | leave ID ...]: a story-state fixture: set story flags " +
                 "(the values before remembered; undo puts them back) and party members, then warp into a room (tools/story_layers.py)");
             Harness.Register("veldtopen", VeldtOpen, "veldtopen: every fight the Veldt can have, as after meeting each party elsewhere (a new game's Veldt has none)");
+            Harness.Register("veldtgau", VeldtGau, "veldtgau [ask]: in a Veldt fight, what the game asks before Gau may show up after it (Current.SetGauMode), " +
+                "and its answer (mode 2: he will, 7 times of 10); ask: put the question again, 20 times at most. onfoot (in the field): the Veldt " +
+                "learns that the party walks, which a map change by warp may leave out");
             Harness.Register("storyteach", Teach, "storyteach <character status id> <ability id> [level]: teach an ability to a recruited character in memory (a level under 100: partly learned)");
             Harness.Register("storyskill", ReadSkill, "storyskill <character status id> <ability id>: read learned copies in the save list and command menu");
             Harness.Register("storyprogress", Progress, "storyprogress [seconds steps]: read or stage playtime and steps in memory");
@@ -190,6 +193,39 @@ namespace PrKit.Ff6
             if (known == 0 || beast.openFlags == null) return "error: veldtopen: the Veldt has no list yet (load a map first)";
             VeldtEncounters.OpenAllParties(beast);
             return $"veldtopen: {beast.openFlags.Count(f => f)} of the Veldt's fights open, from {known} parties";
+        }
+
+        // Everything SetGauMode looks at, as it stands in the fight: he must be known and not to be had for a party, a place in
+        // the party free, the ground the Veldt's and the party on foot (transportation 1), and no back or side attack.
+        static string VeldtGau(string[] args)
+        {
+            var beast = Last.Map.Encount.BeastFieldEncount.Instance();
+            var fight = Last.Battle.BattlePlugManager.Instance();
+            var udm = UserDataManager.Instance();
+            string Travels() => beast.currentTransportation == null ? "nothing" : beast.currentTransportation.id.ToString();
+            if (beast != null && args.Length > 0 && args[0] == "onfoot")
+            {
+                string before = Travels();
+                var walks = UnityEngine.Object.FindObjectOfType<global::FieldMap>()?.fieldController?.transportation?.playerTransport;
+                if (walks == null) return $"error: veldtgau onfoot: no party in the field (the Veldt has {before})";
+                beast.SetCurrentTransportation(walks);
+                return $"veldtgau: travels by {Travels()} now, {before} before";
+            }
+            if (beast == null || udm == null || fight == null || !fight.IsBattle()) return "error: veldtgau: not in a fight";
+            string gau = "not known";
+            foreach (var c in udm.GetOwnedCharactersClone(true))
+                if (c != null && c.characterStatusId == 12) gau = c.IsEnableCorps ? "to be had for a party" : "known, away";
+            var slots = new List<string>();
+            foreach (var c in udm.GetCorpsListClone()) if (c != null) slots.Add($"{(int)c.Id}:{c.CharacterId}");
+            const Last.Interpreter.DataStorage.Category Local = Last.Interpreter.DataStorage.Category.kScriptLocalVariable;
+            int Mode() => Last.Interpreter.DataStorage.Instance?.Get(Local, 2) ?? -1;
+            string said = $"veldtgau: mode {Mode()}; Gau {gau}; Veldt {beast.IsBeastField()} (ground {beast.currentFootAttributeType}, " +
+                          $"travels by {Travels()}); " +
+                          $"places {string.Join(" ", slots)}; opening {fight.BattlePopPlug?.fixedPreeMptiveState}";
+            if (args.Length == 0 || args[0] != "ask") return said;
+            int asked = 0;
+            for (; asked < 20 && Mode() != 2; asked++) Last.Interpreter.Instructions.SystemCall.Current.SetGauMode(null);
+            return $"{said}; asked {asked} times more: mode {Mode()}";
         }
 
         static string FieldNpc(string[] args)
