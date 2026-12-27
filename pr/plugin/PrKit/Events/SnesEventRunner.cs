@@ -210,6 +210,39 @@ namespace PrKit.Events
             fc.player.transform.position = new UnityEngine.Vector3(w.x, w.y, fc.player.transform.position.z);
         }
 
+        // the floor something of the field is on: a room can have one over another, each with its own walls
+        internal static LayerSetting.Layers Floor(Last.Entity.Field.FieldEntity of) =>
+            Last.Map.SaveMapManager.ParseEntityLayer(of.transform.position);
+
+        // the party taken to a floor: the height and the layer the game's own stairs give it (FieldController.OnLayerChanged
+        // leaves the player as it is). -> false: it is on it
+        internal static bool ToFloor(Last.Map.FieldController fc, LayerSetting.Layers floor)
+        {
+            if (Floor(fc.player) == floor) return false;
+            var at = fc.player.transform.position;
+            fc.player.transform.position = new UnityEngine.Vector3(at.x, at.y, MapUtility.GetOnLayerZOrderByLayer(floor));
+            fc.player.OnChangeLayer((int)floor);
+            return true;
+        }
+
+        // "floor": the party's, with the z and layer the game keeps it in, and those of the objects within two cells
+        static string Floors(string to)
+        {
+            var fc = FieldMaps.Controller;
+            if (fc?.player == null) return "error: not on the field";
+            if (to != null) ToFloor(fc, Enum.TryParse<LayerSetting.Layers>(to + "Layer", true, out var l) ? l : LayerSetting.Layers.GroundLayer);
+            string One(Last.Entity.Field.FieldEntity e) => $"{Floor(e)} z {e.transform.position.z:0.##} layer {e.gameObject.layer}";
+            var sb = new System.Text.StringBuilder("floor " + One(fc.player));
+            var at = CellOf(fc, fc.player.transform.position);
+            foreach (var e in fc.entityList)
+            {
+                if (e?.Property == null || e.Property.EntityId <= 0) continue;
+                var c = CellOf(fc, e.transform.position);
+                if (Math.Abs(c.X - at.X) <= 2 && Math.Abs(c.Y - at.Y) <= 2) sb.Append($"; e{e.Property.EntityId}@{c.X},{c.Y} {One(e)}");
+            }
+            return sb.ToString();
+        }
+
         // where the field's actors stand, as the map's tilemap cells (the map files' and SetPos's): "p@x,y" the player,
         // "e<entity id>@x,y" each entity. The game's cells count from the map range's corner.
         public static string Positions()
@@ -522,6 +555,8 @@ namespace PrKit.Events
                         return State == null ? "state: none" : "state " + State.Serialize();
                     case "walkable":
                         return a.Length < 3 ? "error: snesev walkable <x> <y> [radius]" : WalkGrid(int.Parse(a[1]), int.Parse(a[2]), a.Length > 3 ? int.Parse(a[3]) : 3);
+                    case "floor":
+                        return Floors(a.Length > 1 ? a[1] : null);
                     case "positions":
                         if (a.Length > 1) { Host.PositionMarks = a[1] == "on"; return "positions " + (Host.PositionMarks ? "on" : "off"); }
                         return "positions " + Positions();

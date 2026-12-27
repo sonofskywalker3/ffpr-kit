@@ -242,10 +242,13 @@ class Fights(unittest.TestCase):
         for want, kw in (("undrawn for 9 s", {"unseen": {"0:2": 9.0}}), ("outside the picture", {"outside": {"0:2": 9.0}}), ("ended Lose", {"end": "Lose"}),
                          ("party 13 came", {"party": 13}), ("it began with nobody", {"forms": []}), ("can't walk", {"step": "no step from 1,2"}),
                          ("left the field hanging", {"step": "stepped down from 1,2, and the field didn't come back in 30 s (the field's state is ChangeMap)"}),
+                         ("can't leave the cell", {"step": "stepped up from 1,2 (put there: no step from 1,18)", "walk": ["routed map 9: tile (3,4) object 0", "battle"]}),
                          ("didn't start the event", {"walk": ["own no action"]})):
             with self.subTest(want):
                 self.assertIn(want, "; ".join(self.judge(**kw)))
         self.assertEqual(self.judge(unseen={"0:2": 1.0}), [])
+        # (the walker puts the party on the one it talks to, a cell nobody stands on)
+        self.assertEqual(self.judge(step="stepped up from 1,2 (put there: no step from 1,18)", walk=["routed map 9: npc (3,4) object 0", "battle"]), [])
 
     def test_a_battle_begun_again_is_one(self):
         seen = {"walk": ["routed a", "battle"], "fights": [fight(end="Restart"), fight(end="Restart"), fight()], "step": "stepped down", "errors": [], "under": None}

@@ -388,6 +388,19 @@ namespace PrKit.Events
         // the party on a tilemap cell (the map files' cells), as a warp leaves it
         static void Place(Last.Map.FieldController fc, int x, int y) => SnesEventRunner.Place(fc, x, y);
 
+        // the party taken to the floor of the case's own object, or of a trigger object on its cell: the way in it came by
+        // can be on the one under it, and there the walls of that one hold it
+        static void ToFloorOf(Last.Map.FieldController fc, FieldEntity own, (int X, int Y) at)
+        {
+            if (own == null && fc.entityList != null)
+                foreach (var e in fc.entityList)
+                    if (e != null && e.TryCast<EventTriggerEntity>() != null && CellOf(fc, e) == at) { own = e; break; }
+            if (own == null) return;
+            var from = SnesEventRunner.Floor(fc.player);
+            var to = SnesEventRunner.Floor(own);
+            if (SnesEventRunner.ToFloor(fc, to)) lines.Add($"floor {from} to {to}");
+        }
+
         static bool Shows(FieldEntity e) => e.gameObject == null || e.gameObject.activeInHierarchy;
 
         // the tilemap cell an object of the field stands on
@@ -432,6 +445,7 @@ namespace PrKit.Events
         {
             phase = p;
             SnesEventRouter.HoldActions = p == Phase.Run;
+            SnesEventRouter.HoldTarget = p < Phase.Act ? entities : null;
             since = Time.realtimeSinceStartup;
             quiet = 0;
             frames = 0;
@@ -450,6 +464,7 @@ namespace PrKit.Events
         static void Finish()
         {
             SnesEventRouter.HoldActions = false;
+            SnesEventRouter.HoldTarget = null;
             if (InterpreterCores.Held(free: true) is { } held && !stuckSaid)
                 lines.Add($"stuck the interpreter never let go of {held}: it takes no script after it");
             var after = Take();
@@ -582,6 +597,7 @@ namespace PrKit.Events
                             // a step trigger by cell: the party beside the cell, then one step onto it with the key held,
                             // so the game's own step report starts the router (SnesEventRouter.Stepped)
                             if (fc?.player == null) { lines.Add("absent"); Finish(); return; }
+                            ToFloorOf(fc, stepObject, to);
                             walkRouted = SnesEventRouter.Routed; walkRoute = SnesEventRouter.LastRoute; walkTaps = 0;
                             walkKey = null;
                             if (!SnesEventRunner.Walkable(fc, fc.player, to.X, to.Y))

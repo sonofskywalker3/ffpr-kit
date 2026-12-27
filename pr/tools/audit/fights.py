@@ -436,6 +436,8 @@ def judge(seed, case, seen, records, reads, way="win", last=False):
         bad.append("the party can't walk afterwards: " + seen["step"])
     elif "didn't come back" in seen["step"]:
         bad.append("the step after it left the field hanging: " + seen["step"])
+    elif "(put there: " in seen["step"] and ": tile (" in g["how"]:       # (one who talked stands on the other's cell: the walker's doing)
+        bad.append("the party can't leave the cell it stands on afterwards: " + seen["step"])
     elif not seen["step"]:
         notes.append("no step tried")
     if seen["errors"]:

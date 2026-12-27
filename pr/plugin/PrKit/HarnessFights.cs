@@ -25,7 +25,8 @@ namespace PrKit
     //                        a `snesev walk` still under way is stopped, so the next one can start
     //   fights second on|off|draw   a battle command whose group has a second, rarer formation takes it, never takes it,
     //                        or draws as the game does (a port on the SNES event VM: SnesEventPackage.Pack)
-    //   fights step          the party walks one cell, any way it can: "stepped down 12,3 -> 12,4", or "no step from ..."
+    //   fights step          the party walks one cell, any way it can: "stepped down from 8,24"; "... (put there: no step from
+    //                        8,40)" where only one of the cells near its own let it; "no step from ..." where none did
     // When a battle is over its line goes in the log: [fight] {"n":3,"party":454,"end":"Win",...}; one that lasts puts
     // its line there every 60 s with "over":false and the monsters it still has ("now").
     //   phases, scripts      the battle's phases and battle scripts, in the order seen
@@ -312,7 +313,7 @@ namespace PrKit
         static string Said(string step) { Kit.Info("[fight] step " + step); return "fights: " + step; }
 
         static readonly string[] Ways = { "down", "up", "left", "right" };
-        static readonly (int X, int Y)[] Beside = { (0, 1), (0, -1), (-1, 0), (1, 0) };
+        static readonly (int X, int Y)[] Beside = { (0, 1), (0, -1), (-1, 0), (1, 0), (0, 2), (0, -2), (-2, 0), (2, 0) };
         const float LandSettle = 1f, LandWait = 30f;      // s: the field free this long after the step; given up after
         static int way, wayFrame, side;
         static float landedAt, freeSince;                  // when the step was made (0 = not yet), and since when the field is free
@@ -353,7 +354,7 @@ namespace PrKit
             if (tick == 0) { way = side = -1; from = at; wayFrame = 0; }
             if (Vector3.Distance(at, from) > 0.5f)
             {
-                landed = $"stepped {Ways[Math.Max(way, 0)]} from {from.x:0},{from.y:0}";
+                landed = $"stepped {Ways[Math.Max(way, 0)]} from {from.x:0},{from.y:0}" + (side < 0 ? "" : $" (put there: no step from {stood.x:0},{stood.y:0})");
                 landedAt = Time.realtimeSinceStartup;
                 freeSince = 0f;
                 return null;

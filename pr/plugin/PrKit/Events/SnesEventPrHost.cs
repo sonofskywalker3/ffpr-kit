@@ -663,13 +663,15 @@ namespace PrKit.Events
             int map;
             (int X, int Y) cell;
             Vector2 facing;
+            LayerSetting.Layers floor;
             bool known;
 
             public static Spot Now()
             {
                 var pl = FieldMaps.Controller?.player;
                 if (pl == null || SnesEventRunner.PlayerCell() is not { } at) return default;
-                return new Spot { known = true, map = UserDataManager.Instance().CurrentMapId, cell = at, facing = pl.GetNormalizedDirectionVector() };
+                return new Spot { known = true, map = UserDataManager.Instance().CurrentMapId, cell = at, facing = pl.GetNormalizedDirectionVector(),
+                                  floor = SnesEventRunner.Floor(pl) };
             }
 
             // the party put back there, as soon as the field is there again. -> true: it stood elsewhere
@@ -677,10 +679,13 @@ namespace PrKit.Events
             {
                 var fc = FieldMaps.Controller;
                 if (!known || fc?.player == null || UserDataManager.Instance().CurrentMapId != map) return false;
-                if (SnesEventRunner.PlayerCell() is not { } at || at == cell) return false;
+                if (SnesEventRunner.PlayerCell() is not { } at) return false;
+                var on = SnesEventRunner.Floor(fc.player);
+                if (at == cell && on == floor) return false;
+                SnesEventRunner.ToFloor(fc, floor);
                 SnesEventRunner.Place(fc, cell.X, cell.Y);
                 fc.player.LookAt(facing);
-                log?.Invoke($"after the battle the party stood on ({at.X},{at.Y}): put back on ({cell.X},{cell.Y})");
+                log?.Invoke($"after the battle the party stood on ({at.X},{at.Y}) {on}: put back on ({cell.X},{cell.Y}) {floor}");
                 return true;
             }
         }
