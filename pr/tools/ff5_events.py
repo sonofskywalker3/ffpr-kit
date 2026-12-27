@@ -1492,6 +1492,9 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
             maps[str(m)]["song"] = song
     owned = FE.owned(own, maps, rom, vanilla)
     landed = NS.claim(rom, maps, owned, entries, grow=own == "changed" and vanilla is not None)
+    if vanilla is not None:   # answered by the step as well: one object can't act for two cells
+        for m, cells in FE.untie_beside(maps, owned, entries, room_objects, FE.walls).items():
+            landed.setdefault(m, set()).update(cells)
     vrom = Rom(vanilla) if vanilla is not None else None
     # the PR scenario flags the remaster's own scripts check for scenes the VM plays (data/snes_native_flags.json)
     flags = native_flags(rom=rom)

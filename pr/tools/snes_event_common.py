@@ -647,6 +647,34 @@ class FrontEnd:
         return out
 
     @staticmethod
+    def untie_beside(maps, owned, entries, objects, walls=lambda room: ()):
+        """Takes away the tie of each step trigger of the owned maps whose PR object stands only on the cells of other
+        triggers tied to it: -> {SNES map: {(x, y)}}, for the port to answer by the step (unanswered, then answer).
+        The remaster has one object for two SNES triggers side by side; it acts for the cell it stands on, so a step on
+        the other started nothing. Not a trigger whose own cell nobody walks on in the room (walls(room name) -> its
+        closed cells) or that starts no event: there the tie takes nothing away.
+        objects(room name) -> the room's PR objects [(file, type, x, y, properties)]."""
+        out = {}
+        for m in sorted(owned):
+            for r in (maps.get(str(m)) or {}).get("rooms", ()):
+                stands, tied = {}, {}
+                for _fn, _t, x, y, p in objects(r["name"]) if r["triggers"] else ():
+                    if has_id(p):
+                        stands.setdefault(p["entity_id"], set()).add((x, y))
+                for t in r["triggers"]:
+                    tied.setdefault(t[6], set()).add(row_cell(r, t[1], t[2]))
+                drop = []
+                for t in r["triggers"]:
+                    own, at = row_cell(r, t[1], t[2]), stands.get(t[6])
+                    if t[0] == "tile" and len(t) == 7 and at and own is not None and own not in at and at <= tied[t[6]] and \
+                            own not in walls(r["name"]) and any(e for _c, e in entries[str(t[3])]["cases"]):
+                        drop.append(t)
+                if drop:
+                    r["triggers"] = [t for t in r["triggers"] if t not in drop]
+                    out.setdefault(m, set()).update((t[1], t[2]) for t in drop)
+        return out
+
+    @staticmethod
     def unanswered(maps, owned, entries, same, writes, met=lambda room, entity: {True}):
         """{SNES map: {room index: [(kind, x, y, entry, slot)]}}: the triggers ("tile", slot -1) and NPCs ("npc") of the
         owned maps that no PR object stands for in that room of the map, and that the port has to answer itself: the
