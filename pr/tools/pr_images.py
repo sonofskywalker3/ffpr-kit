@@ -16,7 +16,7 @@ import struct
 
 import pr_bundle
 
-BUNDLES = os.path.join("FINAL FANTASY VI_Data", "StreamingAssets", "aa", "StandaloneWindows64")
+BUNDLES = os.path.join("FINAL FANTASY *_Data", "StreamingAssets", "aa", "StandaloneWindows64")
 RGBA32, RGB24 = 4, 3
 
 

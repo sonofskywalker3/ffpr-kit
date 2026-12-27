@@ -123,9 +123,9 @@ namespace PrKit.Events
         // a dialogue line is shown (its number in the package's Dialog)
         public Action<int> Said;
         readonly Stack<Frame> stack = new Stack<Frame>();
-        readonly HashSet<int> toggledOff = new HashSet<int>();   // objects a "toggle" action hid in this run
         public Action<int> Began;             // an event begins, by its number: a trigger's, or one another event calls
-        bool dark;                                               // a "fade_toggle" or a warp left the screen black
+        bool dark;                                               // a "fade_toggle" or a scene of the game's left the screen black
+        bool partyHidden;                                        // the party's figure is hidden: on the next map too
         bool lost;                                               // the run's last battle was lost
         SnesEventWait wait;
         SnesEventInstr waitFor;
@@ -148,8 +148,7 @@ namespace PrKit.Events
             wait = null; waitFor = null;
             Pc = addr; Steps = 0; Error = null; Running = true; LastDialog = -1;
             NpcList = Array.Empty<int>();
-            toggledOff.Clear();
-            dark = lost = false;
+            dark = lost = partyHidden = false;
             Trace.Add("start", $"{addr:X6} map {SnesMap}");
         }
 
@@ -333,7 +332,7 @@ namespace PrKit.Events
             if (m.NpcList) v = v < NpcList.Length ? NpcList[v] : v;
             foreach (var (at, mask, add) in m.Plus)
                 if ((B(addr + at) & mask) != 0) v += add;
-            if (m.MapBankFirst >= 0 && SnesMap >= m.MapBankFirst) v += m.MapBankAdd;
+            if (m.MapBankFirst >= 0 && SnesMap >= m.MapBankFirst && SnesMap != m.MapBankNot) v += m.MapBankAdd;
             if (m.MapSet != null && Package.MapSets.TryGetValue(m.MapSet, out var maps) && maps.Contains(SetMap)) v += m.MapSetAdd;
             if (m.MapShift >= 0) v += Math.Max(0, SnesMap) << m.MapShift;
             return v + m.Add;
@@ -633,6 +632,9 @@ namespace PrKit.Events
                     {
                         int bit = ins.Arg("bit");
                         bool on = !ins.Name.EndsWith("clear", StringComparison.Ordinal);
+                        if (d.NpcSwitchesAtLoad && Package.Maps.TryGetValue(SnesMap, out var here))
+                            foreach (var npc in here.Npcs)
+                                if (npc.ShowBit == bit) State.OnMap.TryAdd(d.NpcFirst + npc.Index, State.Bit(bit));
                         if (State.SetBit(bit, on)) Trace.Add("bit", (on ? "+" : "-") + bit.ToString("X3"));
                         (Host as ISnesEventMirror)?.Mirror(this, ins);
                         Next(ins);
@@ -678,6 +680,12 @@ namespace PrKit.Events
                 case "unsupported":
                     if ((Host as ISnesEventMirror)?.Mirror(this, ins) == true) Trace.Add("pr", $"{ins.Name} at {ins.Addr:X6}");
                     else Trace.Add("unsupported", $"{ins.Code:X2} {ins.Name} at {ins.Addr:X6}");
+                    if (ins.Op != null && (Array.IndexOf(ins.Op.LeavesDark, Package.Byte(ins.Addr + 1)) >= 0 && !dark ||
+                                           Array.IndexOf(ins.Op.LeavesLit, Package.Byte(ins.Addr + 1)) >= 0 && dark))
+                    {
+                        Fade(dark);
+                        dark = !dark;
+                    }
                     if (ins.Name == "reward") Rewarded?.Invoke(ins.Arg("slot"), ins.Addr);
                     Next(ins);
                     return;
@@ -743,8 +751,6 @@ namespace PrKit.Events
                 case "battle": Trace.Add("battle", ins.Arg("pack").ToString()); break;
                 case "warp":
                     Trace.Add("warp", $"{ins.Arg("map")} {ins.Arg("x")} {ins.Arg("y")}");
-                    // a warp that says how the screen is on arrival: black (the fade out comes first) or lit (After)
-                    if (ins.Arg("dark") != 0 && !dark) { Fade(false); dark = true; }
                     break;
                 case "party_set": Trace.Add("party", $"set {ins.Arg("c1"):X2} {ins.Arg("c2"):X2} {ins.Arg("c3"):X2} {ins.Arg("c4"):X2}"); break;
                 case "party_char": Trace.Add("party", $"char {ins.Arg("char")} -> {ins.Arg("party")}"); break;
@@ -761,13 +767,14 @@ namespace PrKit.Events
                 ins.Actions.Any(a => a.Name == "move" || a.Name == "diag")) Cleared(d.StepClears);
             if (ins.Prim == "actor" && ins.Actions != null)
                 for (int i = 0; i < ins.Actions.Length; i++)
-                    if (ins.Actions[i].Name == "toggle")
-                    {
-                        // a visibility toggle: the object is on the field as the run starts, so the first hides it
-                        bool hide = toggledOff.Add(ins.Object);
-                        if (!hide) toggledOff.Remove(ins.Object);
-                        ins.Actions[i] = new SnesEventAction { Name = hide ? "hide" : "show", Args = Array.Empty<int>() };
-                    }
+                {
+                    string name = ins.Actions[i].Name;
+                    if (name == "toggle") name = Stands(ins.Object) ? "hide" : "show";
+                    if (name != "hide" && name != "show") continue;
+                    ins.Actions[i] = new SnesEventAction { Name = name, Args = Array.Empty<int>() };
+                    if (d.IsParty(ins.Object)) partyHidden = d.PartyStaysHidden && name == "hide" && ins.Object == d.PartyFirst;
+                    else if (d.NpcSwitchesAtLoad) State.OnMap[ins.Object] = name == "show";
+                }
             if (ins.Prim == "choice" && Answers.Count > 0)
             {
                 Choose(ins, Answers.Dequeue());
@@ -787,6 +794,14 @@ namespace PrKit.Events
                 if (v < 0) return -1;
                 if (v == value) return at + 1;
             }
+        }
+
+        // whether an object of the map stands on it now (SnesEventState.Stands)
+        bool Stands(int obj)
+        {
+            int slot = obj - Dialect.NpcFirst;
+            var npc = Package.Maps.TryGetValue(SnesMap, out var room) ? room.Npcs.Find(n => n.Index == slot) : null;
+            return State.Stands(obj, npc?.ShowBit ?? -1);
         }
 
         // a fade of the VM's own, no command's
@@ -855,9 +870,14 @@ namespace PrKit.Events
                 case "warp":
                     State.Entered(SnesMap, Dialect.MapSetKeeps);
                     SnesMap = ins.Arg("map");
+                    State.OnMap.Clear();
+                    if (partyHidden)
+                        Host.Run(this, new SnesEventInstr { Prim = "actor", Object = Dialect.PartyFirst, Wait = true,
+                                                            Actions = new[] { new SnesEventAction { Name = "hide", Args = Array.Empty<int>() } } });
                     State.Entered(SnesMap, Dialect.MapSetKeeps);
                     Cleared(Dialect.LoadClears);
-                    if (dark && ins.Args.TryGetValue("dark", out int black) && black == 0) { Fade(true); dark = false; }
+                    // a warp that fades in by itself lights a black screen; one without it leaves the screen as it was
+                    if (dark && ins.Arg("fades") != 0) { Fade(true); dark = false; }
                     break;
             }
         }

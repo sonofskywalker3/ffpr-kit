@@ -116,9 +116,20 @@ namespace PrKit.Events
                             GameText.Set(key, string.IsNullOrEmpty(line?.Text) ? $"(SNES dialogue {dlg})" : line.Text);
                             keys = new[] { key };
                         }
+                        // a song the text starts: a jingle holds the line until it ends, then the room's song goes on
+                        int jingle = 0;
+                        if (line is { Song: >= 0 })
+                        {
+                            if (!line.Jingle) Song(p, line.Song, 0);
+                            else if (!p.Songs.TryGetValue(line.Song, out jingle)) Note($"song {line.Song} (no PR song)");
+                        }
                         foreach (var key in keys)
                         {
-                            script.Add("Msg", s: new[] { key }, comment: $"SNES dialogue {dlg}");
+                            if (jingle > 0 && key == keys[^1])
+                                script.Add("MsgFunfare", new object[] { 0, 0, jingle }, new[] { key }, comment: $"SNES dialogue {dlg}");
+                            else
+                                script.Add("Msg", s: new[] { key }, r: line?.Frames > 0 ? new[] { line.Frames / vm.Dialect.FrameRate } : null,
+                                           comment: $"SNES dialogue {dlg}");
                             string shown = GameText.Get(key) ?? "";
                             vm.Trace.Add("msg", $"{key}={(shown.Length > 40 ? shown.Substring(0, 40) : shown)}");
                         }
@@ -148,6 +159,7 @@ namespace PrKit.Events
                     }
                 case "actor":
                     Actor(vm, ins);
+                    if (vm.Dialect.ByteActions.Has(ins.Code) || vm.Dialect.ByteActions.HasOperand(ins.Code)) Together(ins);
                     if (ins.Wait) Mark(ins);
                     return null;
                 case "actor_wait": script.Add("FinishPuppet"); Mark(ins); return null;
@@ -198,16 +210,13 @@ namespace PrKit.Events
                     {
                         int song = ins.Arg("song");
                         if (n == "song") song &= 0x7F;
-                        // the package's PR id of the song; 0, or a song 0 the package doesn't have, is silence
-                        if (!p.Songs.TryGetValue(song, out var bgm) && song != 0) { Note($"song {song} (no PR song)"); return null; }
-                        int before = SnesRoomSong.Asked(bgm, p.Ambience.TryGetValue(song, out var place) ? place : 0);
-                        if (place > 0) script.Add("PlayEnvSe", new object[] { place, 1 }, comment: $"SNES song {song}");
-                        else if (before > 0) script.Add("StopEnvSe");
-                        if (bgm <= 0) script.Add("StopBGM", r: new[] { 0.0 }, comment: $"SNES song {song}");
-                        else script.Add("PlayBGM", new object[] { bgm, 1 }, r: new[] { ins.Arg("fade_frames") / vm.Dialect.FrameRate }, comment: $"SNES song {song}");
+                        Song(p, song, ins.Arg("fade_frames") / vm.Dialect.FrameRate);
                         return null;
                     }
-                case "song_stop": script.Add("StopBGM", r: new[] { 0.7 }); return null;
+                case "song_stop":
+                    if (SnesRoomSong.Asked(0, 0) > 0) script.Add("StopEnvSe");
+                    script.Add("StopBGM", r: new[] { 0.7 });
+                    return null;
                 case "song_resume": script.Add("ReplayBgm"); return null;
                 case "sound_driver":
                     if (!Splice(vm, ins)) { Note(ins.Prim); return null; }
@@ -369,7 +378,7 @@ namespace PrKit.Events
         public bool Mirror(SnesEventVm vm, SnesEventInstr ins)
         {
             bool done = Splice(vm, ins);
-            if (ins.Prim == "event_bit" && Room != null && vm.SnesMap >= 0 && vm.Package.Maps.TryGetValue(vm.SnesMap, out var m))
+            if (ins.Prim == "event_bit" && !vm.Dialect.NpcSwitchesAtLoad && Room != null && vm.SnesMap >= 0 && vm.Package.Maps.TryGetValue(vm.SnesMap, out var m))
             {
                 int bit = ins.Arg("bit");
                 bool on = !ins.Name.EndsWith("clear", StringComparison.Ordinal);
@@ -480,6 +489,17 @@ namespace PrKit.Events
             Log?.Invoke($"scene sounds ({ids.Count}) volume {volume:P0} over {seconds:0.00} s");
         }
 
+        // the package's PR id of an SNES song starts; 0, or a song 0 the package doesn't have, is silence
+        void Song(SnesEventPackage p, int song, double fade)
+        {
+            if (!p.Songs.TryGetValue(song, out var bgm) && song != 0) { Note($"song {song} (no PR song)"); return; }
+            int before = SnesRoomSong.Asked(bgm, p.Ambience.TryGetValue(song, out var place) ? place : 0);
+            if (place > 0) script.Add("PlayEnvSe", new object[] { place, 1 }, comment: $"SNES song {song}");
+            else if (before > 0) script.Add("StopEnvSe");
+            if (bgm <= 0) script.Add("StopBGM", r: new[] { 0.0 }, comment: $"SNES song {song}");
+            else script.Add("PlayBGM", new object[] { bgm, 1 }, r: new[] { fade }, comment: $"SNES song {song}");
+        }
+
         // a wait that plays what gathered, then does `then` once the interpreter is free
         SnesEventWait SyncThen(Action then)
         {
@@ -555,6 +575,17 @@ namespace PrKit.Events
                 // poses, speeds, jumps: later
             }
             script.Puppet(e, body, ins.Wait, $"SNES object {ins.Object:X2}");
+        }
+
+        // Actions that run together (a block of byte actions) are over when the longest of them is: the last one is waited
+        // for, so the others may still be moving when what follows plays - or when a warp takes the room from under them.
+        bool together;
+
+        void Together(SnesEventInstr ins)
+        {
+            if (!ins.Wait) { together = true; return; }
+            if (together) script.Add("FinishPuppet");
+            together = false;
         }
 
         // how far an object's actions move it

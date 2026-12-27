@@ -95,6 +95,10 @@ static class ArtChecks
         Is(at(drawn, 1, 1) == "00000000" && at(drawn, 1, 0) == "102030FF" && at(drawn, 2, 1) == "808080FF", "0 clears, . keeps");
         Is(!all.Changes(all.Looks[9], "Default_00"), "a sprite with no drawing of the mod's is the game's");
         Is(all.Effects[9400].Contains("#FF1A00") && all.Trails[95] == 12 && all.Looks[9].Sprite == "Default_01", "hit colors, trails, the blade shown");
+
+        // a thrown weapon's sheet: a 2x1 and a 1x1 picture in cells of 2
+        var sheet = WeaponPictures.SideBySide(new (byte[], int, int)[] { (new byte[] { 1, 1, 1, 255, 2, 2, 2, 255 }, 2, 1), (new byte[] { 3, 3, 3, 255 }, 1, 1) }, 2);
+        Is(sheet.Length == 32 && sheet[0] == 1 && sheet[4] == 2 && sheet[8] == 3 && sheet[12] == 0 && sheet[16] == 0, "two pictures side by side");
     }
 
     public static void Ramps()
@@ -113,6 +117,11 @@ static class ArtChecks
         Is(EffectLook.Named(layers, "sword_01") == "swords" && EffectLook.Named(layers, "sword_big1") == "big", "the longest start");
         layers.Remove("*");
         Is(EffectLook.Named(layers, "smoke") == null, "no look for the others");
+
+        var creature = new EffectLook.LayerLook { Frames = new Dictionary<string, string> { ["MN_1"] = "one.png", ["*"] = "two.png" } };
+        Is(EffectLook.Frame(creature, "MN_1") == "one.png" && EffectLook.Frame(creature, "MN_2") == "two.png", "a creature's frames");
+        Is(EffectLook.Frame(new EffectLook.LayerLook { Hide = true }, "MN_1") == "" && EffectLook.Frame(new EffectLook.LayerLook(), "MN_1") == null,
+            "a hidden creature, the game's own");
     }
 
     static string Pack(int n, Func<int, int, int, (int, int, int)> color)

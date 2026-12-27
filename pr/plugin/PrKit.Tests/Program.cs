@@ -692,7 +692,7 @@ static class Program
         public readonly List<string> Done = new List<string>();
         public PrKit.Events.SnesEventWait Run(PrKit.Events.SnesEventVm vm, PrKit.Events.SnesEventInstr ins)
         {
-            Done.Add(ins.Name);
+            Done.Add(ins.Prim == "actor" ? $"{ins.Object}.{ins.Actions[0].Name}" : ins.Name);
             return ins.Prim == "battle" ? new PrKit.Events.SnesEventWait(() => true) { Value = Lose ? 1 : 0 } : null;
         }
         public int CaseWord(PrKit.Events.SnesEventVm vm, PrKit.Events.SnesEventInstr ins) => 0;
@@ -702,7 +702,11 @@ static class Program
     static void EventVmFf4()
     {
         const string dialect = """
-            {"game": "t", "bit_count": 1024, "map_set_keeps": [507], "ops": {
+            {"game": "t", "bit_count": 1024, "map_set_keeps": [507], "npc_switches_at_load": true, "party_stays_hidden": true,
+             "queue": {"first": -1, "last": -1, "party_first": 12, "camera": -1, "npc_first": 0},
+             "byte_actions": {"first": 0, "last": 207, "obj_shift": 4, "action_mask": 15,
+                              "tables": {"default": [["move", 0, 1], ["toggle"]], "12": [["hide"], ["show"]]}},
+             "ops": {
               "DA": {"name": "fade_toggle", "prim": "fade_toggle", "size": 1, "args": []},
               "EC": {"name": "battle", "prim": "battle", "size": 2, "args": [["pack", "b"]]},
               "F2": {"name": "bit_set", "prim": "event_bit", "size": 2, "args": [["bit", "b"]]},
@@ -710,16 +714,18 @@ static class Program
               "F8": {"name": "ask", "prim": "ask", "size": 2, "no_after": 255, "no_from": 1, "args": [["dlg", "b"]]},
               "FC": {"name": "skip_if", "prim": "skip_if", "size": 3, "lost_ends": true,
                      "args": [["bit", "b", {"at": 1, "mask": 127}], ["set", "b", {"at": 1, "mask": 128, "shift": 7}], ["skip", "b", {"at": 2}]]},
+              "FD": {"name": "scene", "prim": "unsupported", "size": 2, "leaves_dark": [1], "leaves_lit": [2], "args": [["scene", "b"]]},
               "FE": {"name": "map", "prim": "warp", "size": 5,
                      "args": [["map", "b", {"at": 1, "plus": [[4, 128, 256]], "means": {"251": 507}}], ["x", "b", {"at": 2, "mask": 63, "whole_if": [1, 251]}],
-                              ["y", "b", {"at": 3}], ["dark", "b", {"at": 4, "mask": 32, "shift": 5}]]},
+                              ["y", "b", {"at": 3}], ["fades", "b", {"at": 4, "mask": 32, "shift": 5}]]},
               "FF": {"name": "end", "flow": "end", "prim": "end", "size": 1, "args": []}}}
             """;
         (string Trace, string Done) Run(string code, int map, bool lose, params int[] answers)
         {
             using var dd = System.Text.Json.JsonDocument.Parse(dialect);
             using var pd = System.Text.Json.JsonDocument.Parse(
-                "{\"code\": \"" + Convert.ToBase64String(Convert.FromHexString(code)) + "\", \"events\": [0, 0], \"map_sets\": {\"second\": [88, 300]}}");
+                "{\"code\": \"" + Convert.ToBase64String(Convert.FromHexString(code)) + "\", \"events\": [0, 0], \"map_sets\": {\"second\": [88, 300]}, " +
+                "\"maps\": {\"5\": {\"npcs\": [[0, 1, 1, 0, 256], [1, 2, 2, 0, 257]], \"rooms\": []}}}");
             var d = PrKit.Events.SnesEventDialect.Parse(dd.RootElement);
             var host = new LosingHost { Lose = lose };
             var vm = new PrKit.Events.SnesEventVm(d, PrKit.Events.SnesEventPackage.Parse(pd.RootElement),
@@ -741,10 +747,15 @@ static class Program
         Eq("bit +101, end end", Run("F401FF", 5, false).Trace, "the first bank");
         Eq("warp 507 200 9, bit +201, end end", Run("FEFBC80900" + "F401FF", 88, false).Trace, "a world map after a room of the second bank");
         Eq("warp 300 8 9, bit +201, end end", Run("FE2CC80980" + "F401FF", 5, false).Trace, "a room of the other half of the numbers");
-        // a black screen: faded out before the warp unless it is black already; a warp that arrives lit lights it
-        Eq("fade_out map fade_in end", Run("FE05010120DA" + "FF", 5, false).Done + " end", "arrives black, then the toggle lights it");
-        Eq("fade_out map", Run("DAFE05010120FF", 5, false).Done, "black already");
-        Eq("fade_out map fade_in fade_out", Run("DAFE05010100DAFF", 5, false).Done, "lit on arrival: the next toggle is a fade out");
+        // a black screen: a warp that fades in lights it, any other leaves it as it was
+        Eq("fade_out map fade_in fade_out", Run("DAFE05010120DAFF", 5, false).Done, "lit on arrival: the next toggle is a fade out");
+        Eq("fade_out map fade_in", Run("DAFE05010100DAFF", 5, false).Done, "black through the warp");
+        Eq("fade_out map fade_in", Run("FD01FE05010100DAFF", 5, false).Done, "a scene that ends black");
+        // people: switch 101 (NPC 1's) counts as the map loads, the event's toggles from then on
+        Eq("0.show 0.hide 1.show", Run("0101" + "F401" + "11FF", 5, false).Done.Replace("npc_bit_set ", ""), "off, toggled on and off; a switch set meanwhile shows nobody");
+        Eq("1.show map 1.hide", Run("F40111FE05010100" + "11FF", 5, false).Done.Replace("npc_bit_set ", ""), "the next map reads the switch");
+        Eq("12.hide map 12.hide 12.show map", Run("C0FE05010100C1FE05010100FF", 5, false).Done, "the party's figure stays hidden");
+        Eq("fade_out fade_in fade_out", Run("FD01FD02DAFF", 5, false).Done, "one that ends lit");
     }
 
     static void EventPackageRiding()

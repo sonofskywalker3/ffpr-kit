@@ -12,7 +12,13 @@ namespace PrKit.Events
     // A mod's package carries the mod's own bytes, as its AI data does; players never need a ROM.
     public sealed class SnesEventPackage
     {
-        public sealed class Line { public string Text, Key; public string[] Keys; public int Choices; public string[] ChoiceKeys; }
+        // Song: the SNES song the text starts (-1: none), Jingle: the text waits until it ends; Frames: the line closes by
+        // itself after so many (0: the button does)
+        public sealed class Line
+        {
+            public string Text, Key; public string[] Keys; public int Choices; public string[] ChoiceKeys;
+            public int Song = -1, Frames; public bool Jingle;
+        }
         // where a New Game of the port starts (package "start"; PortStart): the event it runs first, on the SNES map it
         // stands on, and the PR map and arrival point the game starts on (the port's initialize_data rows say the same)
         public sealed class StartInfo { public int Event, SnesMap = -1, Map = -1, Point = -1, Warp = -1; }
@@ -341,6 +347,9 @@ namespace PrKit.Events
                         Text = v.TryGetProperty("text", out var t) ? t.GetString()?.Replace("\\n", "\n") : null,
                         Key = v.TryGetProperty("key", out var k) ? k.GetString() : null,
                         Choices = v.TryGetProperty("choices", out var c) ? c.GetInt32() : 0,
+                        Song = v.TryGetProperty("song", out var sg) ? sg.GetInt32() : -1,
+                        Jingle = v.TryGetProperty("jingle", out var jg) && jg.ValueKind == JsonValueKind.True,
+                        Frames = v.TryGetProperty("frames", out var fr) ? fr.GetInt32() : 0,
                     };
                     if (v.TryGetProperty("keys", out var ks))
                     {

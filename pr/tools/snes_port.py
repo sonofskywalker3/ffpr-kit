@@ -651,11 +651,27 @@ class SnesPort:
     def stage(self, name):
         getattr(self, name)()
 
+    MISC = ("misc", "Assets/GameAssets/Serial/Data/Misc/serial_misc_assets.json")
+
+    def misc(self):
+        """The game's misc assets (serial_misc_assets: thrown weapons, summons that stay, order of the party ...), to read
+        or change in place; run() writes the mod's copy when a stage changed it."""
+        if not hasattr(self, "_misc"):
+            with open(self.gd.asset_path(*self.MISC), encoding="utf-8") as f:
+                self._misc_text = f.read()
+            self._misc = json.loads(self._misc_text)
+        return self._misc
+
+    def _keep_misc(self):
+        if hasattr(self, "_misc") and self._misc != json.loads(self._misc_text):
+            self.mm.asset(*self.MISC, self._misc)
+
     def run(self, write=True, only=None, skip=()):
         keep = set(self.stages(only, skip))
         for x in self.STAGES:
             if x in keep:
                 self.stage(x)
+        self._keep_misc()
         if write:
             groups = self.mm.write()      # clears the folder first: the WRITE_STAGES go in after it
             self.log(f"wrote {self.out}: {groups}")

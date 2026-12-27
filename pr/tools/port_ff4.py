@@ -37,16 +37,22 @@ from snes_port import PR_ROOT, SnesPort, clean, readable, with_icon  # noqa: E40
 
 class Port(SnesPort):
     """font: {code: text} of the letters the mod drew into its menu font, when they are known; else (read_font) names that
-    use redrawn tiles are read from the pixels."""
+    use redrawn tiles are read from the pixels.
+    attack_looks: what the mod's attacks without a twin in vanilla look like (ff4_attack_looks).
+    weapon_likes: {the mod's weapon: the vanilla weapon it is held and swung like}, where the likest shape is the wrong one.
+    battle: the battle rules in the mod's code (ff4_battle)."""
 
     def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, read_font=True, combat=None, font=None,
-                 battle=None):
+                 attack_looks=None, weapon_likes=None, battle=None):
         super().__init__(name, "ff4", gd, idmap or M4.load(), out, combat)
         self.battle = battle             # the mod's own battle rules (ff4_battle.py)
         self.van = F4.Game(vanilla_data if vanilla_data is not None else open(F4.vanilla_rom_path(), "rb").read())
         self.mod = F4.Game(mod_data, font=font)
         self.added_items = {}            # SNES item -> the SNES item its new PR row was copied from
         self.added_parties = set()
+        self.attack_looks = attack_looks or {}
+        self.weapon_likes = weapon_likes or {}
+        self.added_spells = {}           # SNES attack slot without a PR row of its own -> the row the port made for it
         self.added_monsters = {}         # SNES monster slot without a PR row -> the row the port made for it
         self._layout_report()
         if read_font and not font:
@@ -371,6 +377,29 @@ class Port(SnesPort):
         """The PR monster id of an SNES monster slot, None when it has none."""
         return self.added_monsters.get(slot) or self.idm.monster(slot)
 
+    def spell_row(self, slot):
+        """The PR ability id of an SNES attack slot, None when it has none."""
+        return self.added_spells.get(slot) or self.idm.spell(slot)
+
+    def port_looks(self):
+        """What the mod's spells and attacks look like (tools/ff4_attack_looks.py): their rows here, the colors and the
+        summoned creatures in <port>/effects (write_looks), played by the kit's EffectLooks."""
+        import ff4_attack_looks
+        self.looks = ff4_attack_looks.port(self, **self.attack_looks)
+
+    def port_weapon_looks(self):
+        """What the mod's weapons look like in the hand, hitting and thrown (tools/ff4_weapon_looks.py): their rows here, the
+        colors and drawings in <port>/effects (write_looks), drawn by the kit's WeaponLooks and EffectLooks."""
+        import ff4_weapon_looks
+        self.weapon_looks = ff4_weapon_looks.port(self, self.weapon_likes)
+
+    def write_looks(self):
+        import ff4_attack_looks
+        import ff4_weapon_looks
+        ff4_weapon_looks.write(self, getattr(self, "weapon_looks", None))
+        if getattr(self, "looks", None):
+            ff4_attack_looks.write(self, self.looks)
+
     def port_art(self):
         """The mod's own monster pictures (tools/ff4_art.py): their rows here, the files in <port>/art (write_art), served
         by the kit's ArtSwap."""
@@ -471,13 +500,20 @@ class Port(SnesPort):
                         slot_votes.setdefault(f, Counter())[k] += 1
         slot = {f: v.most_common(1)[0][0] for f, v in slot_votes.items()}
         self.report["fits"]["character equipment slots"] = slot
+        # a slot left empty holds the PR's own "nothing" item of that slot: a 0 there stops the first command of a battle
+        bare = {k: Counter(int(base[self.idm.character(c.id)][f"content_id{k}"]) for c in vr
+                           if self.idm.character(c.id) in base.rows and c.e.get(f, 0) in self.van.layout.nothing) for f, k in slot.items()}
+        empty = {k: v.most_common(1)[0][0] for k, v in bare.items() if v}
+        if not self.same_items:         # an item id that means another thing now must not land in an armor slot
+            self.skip("start equipment: the mod's item ids are not tied yet")
+            slot = {}
         for v, m in zip(vr, mr):
             pid = self.idm.character(v.id)
             if pid not in t.rows:
                 continue
             for f, k in slot.items():
                 if m.e.get(f) != v.e.get(f):
-                    cid = self.content_of_item(m.e.get(f, 0))
+                    cid = self.content_of_item(m.e.get(f, 0)) or empty.get(k)
                     if cid is None:
                         self.skip(f"character {v.id} {f}: item {m.e.get(f)} has no PR row")
                         continue
@@ -672,7 +708,8 @@ class Port(SnesPort):
     def port_events(self):
         """The mod's own events for the kit's event VM (tools/ff4_events.py): event_vm.json beside the port, with FF IV's
         dialect as event_dialect.json (SnesEventHost loads both from the installed port; players need no ROM). Lines
-        play under the port's own keys (port_dialogue); the VM runs the triggers of the maps the mod changed."""
+        play under the port's own keys (port_dialogue); the VM runs every trigger, person and exit, New Game included
+        (own="all"), so the PR's battle scripts of its own scenes go too: their fights are the mod's now."""
         import ff4_events as EV
         mod = self.mod.img.data
         van = self.van.img.data
@@ -685,17 +722,31 @@ class Port(SnesPort):
                 c = None
             if c:
                 items[i] = c
-        pkg = EV.package(mod, self.name, vanilla=van, own="changed",
-                         dialog_key=lambda key: dialogue_key(self.name, key), parties=parties, items=items)
+        import ff4_song_map as SM
+        songs, sounds = SM.load()
+        pkg = EV.package(mod, self.name, vanilla=van, own="all",
+                         dialog_key=lambda key: dialogue_key(self.name, key), parties=parties, items=items,
+                         songs=songs, sounds=sounds, ambience=SM.AMBIENCE)
         rom = EV.Rom(mod, van)
         pkg["dialect"] = "event_dialect.json"
+        self.added_npcs(pkg["added"])
+        self.added_points(pkg["added_points"])
+        t = self.mm.table("monster_party")
+        scripted = [i for i, r in t.rows.items() if r["script_name"] not in ("", "0")]
+        for i in scripted:
+            t.set(i, "script_name", 0)
+        self.set_start(pkg["start"])
+        self.mm.write()              # (this stage runs after the tables' write)
+        self.report["start"] = pkg["start"]
+        self.log(f"start: New Game on PR map {pkg['start']['map']} point {pkg['start']['point']}, then event "
+                 f"{pkg['start']['event']:#x} (SNES map {pkg['start']['snes_map']}); {len(scripted)} parties lose the "
+                 f"battle scripts of the PR's own scenes")
         os.makedirs(self.out, exist_ok=True)
         EV.write_json(os.path.join(self.out, "event_vm.json"), pkg)
         EV.write_json(os.path.join(self.out, "event_dialect.json"), EV.dialect(rom.ext))
         trig = sum(len(r["triggers"]) for m in pkg["maps"].values() for r in m["rooms"])
         self.report["events"] = {"owned_maps": len(pkg["owned"]), "events": len(pkg["events"]), "entries": len(pkg["entries"]),
-                                 "routed_triggers": trig, "warps": len(pkg["warps"]), "moved_tables": rom.moved,
-                                 "commands": rom.notes}
+                                 "routed_triggers": trig, "warps": len(pkg["warps"]), **pkg["notes"]}
         self.log(f"events: {len(pkg['owned'])} SNES maps on the VM, {trig} routed triggers, {len(pkg['warps'])} warps; "
                  f"moved {rom.moved}; {rom.notes}")
 
@@ -745,10 +796,9 @@ class Port(SnesPort):
                  f"calculation point yet")
 
     # --- all ------------------------------------------------------------------------------------
-    STAGES = ("add_items", "port_items", "port_spells", "port_monsters", "port_art", "port_formations", "port_encounters",
-              "port_shops", "port_characters", "port_learning", "port_levels", "port_names", "port_dialogue", "port_ai",
-              "port_battle")
-    WRITE_STAGES = ("port_events", "port_maps", "port_engine", "write_ai", "write_art")
+    STAGES = ("add_items", "port_items", "port_weapon_looks", "port_spells", "port_looks", "port_monsters", "port_art", "port_formations", "port_encounters",
+              "port_shops", "port_characters", "port_learning", "port_levels", "port_names", "port_dialogue", "port_ai", "port_battle")
+    WRITE_STAGES = ("port_events", "port_maps", "port_engine", "write_ai", "write_art", "write_looks")
     vanilla_rom_path = staticmethod(F4.vanilla_rom_path)
 
     def port_battle(self):
