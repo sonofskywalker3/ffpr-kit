@@ -131,6 +131,7 @@ class StoryWalk:
             if os.path.basename(p).startswith("sc_"):
                 self.new[os.path.basename(p).lower()] = p
         self._docs, self._rooms, self._areas, self._stops, self.problems = {}, {}, {}, {}, collections.Counter()
+        self.took = []
         self.visited = set()                    # such flags that a room's own script sets: they don't change the story
 
     def story(self, at):
@@ -381,7 +382,7 @@ class StoryWalk:
 
     def around(self, at):
         """Everything within reach that doesn't change the story: [At] (one a stretch of ground), and what does or may:
-        [(At, script or None for a door, [which ways one can look at it])]."""
+        [(At, script, [which ways one can look at it]) or, of a door, (At, None, (the room, its point))]."""
         todo, seen, places, offers = [at], set(), [], []
         while todo:
             here = todo.pop()
@@ -426,11 +427,13 @@ class StoryWalk:
                 if self.story(then) == self.story(here):
                     todo.append(then)
                 else:
-                    offers.append((then, None, ()))
+                    offers.append((then, None, (to, p.get("point_id"))))
         return places, offers
 
     def play(self, at, goal, limit=3000, until=None):
-        """-> [(room, script)] from here to where `goal`(At) says so, and the At there."""
+        """-> [(room, script)] from here to where `goal`(At) says so, and the At there. Each step of it is left in .took, for a
+        test that takes them in the game: (the At, its facing, the scene, the answers, the At after it); of a door the
+        scene is None and the answers are the room and its point."""
         def number(script):
             m = re.match(r"sc_e_(\d+)", script or "")
             return int(m.group(1)) if m else None
@@ -438,14 +441,15 @@ class StoryWalk:
         def key(a):
             _, area = self.area(a)
             return self.story(a), a.room, a.layers, min(area)
-        stack, seen, best = [(at, [])], set(), ([], at)
+        stack, seen, best = [(at, [], ())], set(), ([], at)
         while stack and limit:
-            at, way = stack.pop()
+            at, way, took = stack.pop()
             if key(at) in seen:
                 continue
             seen.add(key(at))
             limit -= 1
             if goal(at):
+                self.took = list(took)
                 return way, at
             if len(way) > len(best[0]):
                 best = way, at
@@ -454,20 +458,20 @@ class StoryWalk:
             _, offers = self.around(at)
             for spot, script, ways in offers:
                 if script is None:
-                    then = [(spot, [(spot.room, "a door")])]
+                    then = [(spot, [(spot.room, "a door")], (None, ways))]
                 else:
                     then = []
                     for spot.state.facing in ways:
                         end, asked, played = self.scene(spot, script)
-                        then.append((end, played))
+                        then.append((end, played, (spot.state.facing, ())))
                         menus = [range(min(len(a), 4)) for a in asked[:3]]
                         for answers in itertools.islice(itertools.product(*menus), 1, 12):
                             end, _, played = self.scene(spot, script, answers=answers)
-                            then.append((end, played))
+                            then.append((end, played, (spot.state.facing, answers)))
                         if not any(m["mnemonic"] == "BranchByPlayerDirection" for r, name in played
                                    for m in self.script(name, r)["Mnemonics"]):
                             break
-                for end, played in then:
+                for end, played, (facing, answers) in then:
                     if script and end.room == spot.room and self.story(end) == self.story(spot) and end.layers == spot.layers:
                         continue
                     to = key(end)
@@ -477,9 +481,9 @@ class StoryWalk:
                         rank = 500 if n is None else n - last if n >= last else 1000 + last - n
                         if n is not None and any(s == script for _, s in way):
                             rank += 2000                    # a lever again, only after everything new
-                        found.append((rank, len(found), end, way + played))
-            for _, _, end, then in sorted(found, key=lambda f: f[:2], reverse=True):
-                stack.append((end, then))
+                        found.append((rank, len(found), end, way + played, (*took, (spot, facing, script, answers, end))))
+            for _, _, end, then, steps in sorted(found, key=lambda f: f[:2], reverse=True):
+                stack.append((end, then, steps))
             self.log(at.room, way[-1:] and way[-1][1], [f[3][len(way)][1] for f in found])
         raise Stuck(f"{'too long' if not limit else 'nowhere to go'}: {best[1].room} after {best[0][-3:]}", *best)
 

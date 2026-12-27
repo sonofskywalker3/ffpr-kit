@@ -614,7 +614,11 @@ class EncounterPorter:
         """Mod monster e's picture's opaque box: vanilla_box of the vanilla monster whose picture it is (measured from
         the mod's image, a ROM-free generator's input gave a boss drawn as another monster its own old box: that
         input has the graphics entries, not the pictures), else measured from the mod's image, else vanilla monster
-        e's."""
+        e's. A profile whose seed shows other pictures than the image's says by which box each monster is drawn
+        (ff6snes.extended "monster_boxes", {monster: box}): pictures pivoted to a box (pr_art.pivot) stand by that one."""
+        given = S.extended(self.mod, "monster_boxes")
+        if given is not None:
+            return given.get(e)
         if not hasattr(self, "_boxes"):
             self._boxes, self._sprites = {}, monster_sprites(self.mod)
         if e not in self._boxes:
