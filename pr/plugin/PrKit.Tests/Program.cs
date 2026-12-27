@@ -829,6 +829,12 @@ static class Program
         Eq(0xFF00, after, "the danger stops at $FF00");
         Eq(true, PrKit.Ff6.SnesEncounterRules.Advance(0x100, 0x70, 0, out after), "roll 0 at $01");
         Eq(-2, r.WorldCode(1, 0, 0), "no tables: the mod's own RateCode");
+        var four = new[] { (11, 80), (12, 80), (13, 80), (14, 16), (0, 0) };
+        Eq(256, PrKit.Ff6.SnesEncounterRules.Total(four), "four parties: the random byte");
+        Eq("11 12 14 0", string.Join(" ", new[] { 79, 80, 255, 256 }.Select(x => PrKit.Ff6.SnesEncounterRules.Draw(four, x))), "a roll's party");
+        var sixteen = Enumerable.Range(0, 16).Select(i => (100 + i, i < 12 ? 80 : 16)).ToArray();
+        Eq(1024, PrKit.Ff6.SnesEncounterRules.Total(sixteen), "sixteen parties");
+        Eq(16, Enumerable.Range(0, 1024).Select(x => PrKit.Ff6.SnesEncounterRules.Draw(sixteen, x)).Distinct().Count(), "each of the sixteen comes");
     }
 
     // a mod's (its ROM, tools/port_encounter_rates.py): the roll 4 + random x 233 / 256, so no battle until

@@ -66,6 +66,22 @@ namespace PrKit.Ff6
             return rate > 0 && roll < after >> 8;
         }
 
+        // a monster set's parties: four at 80/80/80/16 of 256 (the SNES's 5/16, 5/16, 5/16, 1/16), or up to sixteen where
+        // the SNES's group adds a random 0-3 to its formation (C2/310F), 1024 in all. Draw: roll 0 to Total - 1 -> party
+        public static int Total(IReadOnlyList<(int Party, int Rate)> set)
+        {
+            int total = 0;
+            foreach (var (party, rate) in set) if (party > 0 && rate > 0) total += rate;
+            return total;
+        }
+
+        public static int Draw(IReadOnlyList<(int Party, int Rate)> set, int roll)
+        {
+            foreach (var (party, rate) in set)
+                if (party > 0 && rate > 0 && (roll -= rate) < 0) return party;
+            return 0;
+        }
+
         // the rate for a code (NoBattles or out of range: 0) with the party's relics
         public int Rate(bool world, int code, bool bangle, bool moogle)
         {

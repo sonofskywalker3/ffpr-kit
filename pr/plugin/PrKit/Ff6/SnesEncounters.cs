@@ -48,7 +48,7 @@ namespace PrKit.Ff6
     // Harmony's wrapper an invalid program and the type doesn't load for a call): the PR's threshold is
     // kept out of reach and its counter holds the SNES's danger (so a save keeps it, as the SNES's
     // does); each step is rolled the SNES's way before the game's check; a battle puts the game's
-    // counter just under its threshold and draws the party 1-256 against the set's weights (vanilla's
+    // counter just under its threshold and draws the party 1 to the sum of the set's weights against them (vanilla's
     // 80/80/80/16: the SNES's 5/16, 5/16, 5/16, 1/16; a mod's own odds are its sets' weights, a mod's
     // 80/80/48/48), so the game's own check (a cell with encounters, not the Moogle Charm, no encounter
     // pending) lets it happen and the game picks the Veldt's fights, the background and the start (back
@@ -75,6 +75,7 @@ namespace PrKit.Ff6
         public static int SetUp;
         public static SnesEncounterStep LastStep;   // the last step RateHere rated
         static int planPlace;                       // the place's own monster set for this step's battle (0: the cell's)
+        static int planParty;                       // the party drawn from it (0: not drawn yet)
         static string placeNote = "";
 
         static SnesEncounterRules R => Mod?.Rules ?? SnesEncounterRules.Vanilla;
@@ -98,13 +99,13 @@ namespace PrKit.Ff6
             // the party: the PR draws 1-1000 against its sets' cumulative weights (80/80/80/16 = 256),
             // so past its threshold a step finds a party 25.6% of the time and tries again on the next
             // (EncountTable.GetFractionNumber, decompiled tools/decomp/preencount). On a step the SNES's
-            // counter chose, the draw is 1-256 (UpdateBattleGrpRng's random byte against the weights).
+            // counter chose, the draw is 1 to the weights' sum (UpdateBattleGrpRng's random byte against them).
             var fraction = AccessTools.Method(typeof(EncounterLot), "RandomFraction");
             if (fraction == null) throw new MissingMethodException("EncounterLot.RandomFraction");
             h.Patch(fraction, postfix: new HarmonyMethod(typeof(SnesEncounters), nameof(RandomFraction_Postfix)));
             // the place's own set (SnesEncounterRules.PlaceSet): EncountTable.GetEncountData(slot) hands the game
-            // the cell set's party for the drawn slot (1-4, monster_set1-4; decompiled tools/decomp/preencount);
-            // on a battle step of a place with its own set, that set's party in the same slot instead
+            // the cell set's party for the drawn slot (1-16, monster_set1-16; decompiled tools/decomp/preencount);
+            // on a battle step of a place with its own set, a party drawn from that set instead
             var data = AccessTools.Method(typeof(EncountTable), "GetEncountData");
             if (data == null) throw new MissingMethodException("EncountTable.GetEncountData");
             h.Patch(data, postfix: new HarmonyMethod(typeof(SnesEncounters), nameof(EncountData_Postfix)));
@@ -204,6 +205,7 @@ namespace PrKit.Ff6
                 battle = Advance(before, planRate, planRoll, out next) && !Paused;
                 if (NextForTest && planRate > 0 && !Paused) { battle = true; NextForTest = false; }   // a test run's shortcut
                 planPlace = battle ? R.PlaceSet(LastStep) : 0;
+                planParty = 0;
                 placeNote = "";
                 if (battle) lot.SetRestoreData(0, 1);
                 else lot.SetRestoreData(before, Unreachable);
@@ -213,17 +215,21 @@ namespace PrKit.Ff6
             finally { Mod.PerfLap(t0); }
         }
 
-        public static void EncountData_Postfix(int __0, ref MonsterParty __result)
+        public static void EncountData_Postfix(ref MonsterParty __result)
         {
             if (!planned || !battle || planPlace <= 0) return;
             try
             {
-                var set = MasterManager.Instance?.GetData<MonsterSet>(planPlace);
-                int id = set == null ? 0 : __0 switch { 1 => set.MonsterSet1, 2 => set.MonsterSet2, 3 => set.MonsterSet3, 4 => set.MonsterSet4, _ => 0 };
-                var party = id > 0 ? MasterManager.Instance.GetData<MonsterParty>(id) : null;
+                if (planParty == 0)
+                {
+                    var entries = Entries(planPlace);
+                    int total = SnesEncounterRules.Total(entries);
+                    if (total > 0) planParty = SnesEncounterRules.Draw(entries, Rng.Next(total));
+                }
+                var party = planParty > 0 ? MasterManager.Instance.GetData<MonsterParty>(planParty) : null;
                 if (party == null) return;
                 __result = party;
-                placeNote = $", place set {planPlace} party {id}";
+                placeNote = $", place set {planPlace} party {planParty}";
             }
             catch (Exception e) { Mod.Warn("encounters-place", e); }
         }
@@ -231,8 +237,26 @@ namespace PrKit.Ff6
         public static void RandomFraction_Postfix(EncountTable __0, ref int __result)
         {
             if (!planned || !battle || __0 == null || __result >= 0) return;
-            try { __result = __0.GetFractionNumber(1 + Rng.Next(256)); }
+            try
+            {
+                int total = SnesEncounterRules.Total(Entries(__0.MonsterSetId));   // 256; 1024 with sixteen parties
+                __result = __0.GetFractionNumber(1 + Rng.Next(total > 0 ? total : 256));
+            }
             catch (Exception e) { Mod.Warn("encounters-party", e); }
+        }
+
+        // a monster set's parties with their rates
+        static (int Party, int Rate)[] Entries(int set)
+        {
+            var s = MasterManager.Instance?.GetData<MonsterSet>(set);
+            if (s == null) return Array.Empty<(int, int)>();
+            return new[]
+            {
+                (s.MonsterSet1, s.MonsterSet1Rate), (s.MonsterSet2, s.MonsterSet2Rate), (s.MonsterSet3, s.MonsterSet3Rate), (s.MonsterSet4, s.MonsterSet4Rate),
+                (s.MonsterSet5, s.MonsterSet5Rate), (s.MonsterSet6, s.MonsterSet6Rate), (s.MonsterSet7, s.MonsterSet7Rate), (s.MonsterSet8, s.MonsterSet8Rate),
+                (s.MonsterSet9, s.MonsterSet9Rate), (s.MonsterSet10, s.MonsterSet10Rate), (s.MonsterSet11, s.MonsterSet11Rate), (s.MonsterSet12, s.MonsterSet12Rate),
+                (s.MonsterSet13, s.MonsterSet13Rate), (s.MonsterSet14, s.MonsterSet14Rate), (s.MonsterSet15, s.MonsterSet15Rate), (s.MonsterSet16, s.MonsterSet16Rate),
+            };
         }
 
         // the game's re-roll after every battle (and its own resets; it also drops the battle it
