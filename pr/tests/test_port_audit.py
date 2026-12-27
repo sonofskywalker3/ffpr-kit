@@ -1307,6 +1307,14 @@ class StartCases(Tmp):
         self.assertIn(" keep", steps[1][1])
         self.assertNotIn("party=", steps[1][1])                                # nothing is put back between
 
+    def test_an_event_that_goes_on_into_another_is_judged_by_both(self):
+        first = {"trace": ["battle", "bit +1B7", "map 403 45 34"], "map": 413, "event": 1387, "start_bits": "00", "party": [5], "down": []}
+        last = {"trace": ["bit +2", "map 394 19 41"], "map": 394, "event": 1385, "start_bits": "01", "party": [1, 2, 4], "down": []}
+        both = walker.joined(first, last, (394,))
+        self.assertEqual((both["trace"], both["map"], both["start_bits"], both["party"]),
+                         (first["trace"] + ["bit +2"], 413, "00", [1, 2, 4]))
+        self.assertIs(walker.joined(None, last), last)
+
     def test_a_chain_remembers_the_flags_put_for_it(self):
         c = [self.case(0, set=["+5"], keep=False), self.case(1, set=["-6", "+7"], keep=True), self.case(2, set=["+8"], keep=True),
              self.case(3, set=None, keep=False)]

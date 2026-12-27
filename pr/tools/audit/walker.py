@@ -260,6 +260,17 @@ def start_cases(seed, plays, evidence=None, jobs=None):
     return [c for c in out if c["start"] in known or (evidence.get(c["key"]) or {}).get("content") != c["content"]]
 
 
+def joined(first, last, here=()):
+    """The SNES record of an event that goes on into another at once: the two records (first: None when it doesn't) as
+    one, from the first one's start to the last one's end. here: the ids the last one's own room loads under, no way
+    anywhere."""
+    if not first or not last:
+        return last
+    then = [x for x in last["trace"] if not (x.startswith("map ") and int(x.split()[1]) in here)]
+    return dict(last, trace=first["trace"] + then, map=first["map"], event=first["event"],
+                start_bits=first.get("start_bits"))
+
+
 def flags_put(cases, seen):
     """[["+N" | "-N"]] per start case: the flags the walker put on or off for it, with the ones it put for the cases before
     it in the same chain, but for those an event has changed since. (The SNES run of a chain had none of them.)"""
@@ -873,10 +884,14 @@ def play_starts(profile, evidence_path, workshop, machine, image_of, cache, only
         for c in todo:
             c["then"] = profile.party.goes_on(port, c["events"][0], c["set"])
         runs = {c["id"]: [*c["after"], c["events"][0]] + ([c["then"]] if c["then"] else []) for c in todo}
-        recs = profile.party.records(port, image, [(c["id"], runs[c["id"]][-1], tuple(jobs[runs[c["id"]][-1]][:3]), starts[c["start"], c["events"][0]],
-                                                    [(b, tuple(jobs[b][:3])) for b in runs[c["id"]][:-1]]) for c in todo], cache, say=say) if image else {}
+        ask = [(c["id"], runs[c["id"]][-1], tuple(jobs[runs[c["id"]][-1]][:3]), starts[c["start"], c["events"][0]],
+                [(b, tuple(jobs[b][:3])) for b in runs[c["id"]][:-1]]) for c in todo]
+        ask += [(key + "/first", before[-1][0], before[-1][1], start, before[:-1])      # (what it does before it goes on)
+                for (key, _e, _at, start, before), c in zip(ask, todo) if c["then"]]
+        recs = profile.party.records(port, image, ask, cache, say=say) if image else {}
         marker = compare.snes.Rom(port, open(image, "rb").read()).marker if image else 0
-        bits = {c["id"]: start_bits({c["events"][0]: recs.get(c["id"])}, marker, c["events"]) for c in todo if not c["keep"]}
+        firsts = {c["id"]: recs.get(c["id"] + "/first") for c in todo}
+        bits = {c["id"]: start_bits({c["events"][0]: firsts[c["id"]] or recs.get(c["id"])}, marker, c["events"]) for c in todo if not c["keep"]}
         seen, tail, took, launches = _play(profile, port, workshop, machine, todo, bits, per_launch, dry, "-".join(["starts", *names]), dll, logs, blind)
         if dry:
             continue
@@ -890,6 +905,9 @@ def play_starts(profile, evidence_path, workshop, machine, image_of, cache, only
             if c["start"] == "full":
                 full[c["events"][0]] = game_shape(seen[c["id"]])
             rec = recs.get(c["id"])
+            if firsts[c["id"]]:
+                loads = (port.pkg.get("loads_as") or {}).get(str(rec["map"]), rec["map"])
+                rec = joined(firsts[c["id"]], rec, (rec["map"], loads))
             rows.append((c, seen[c["id"]], *judge(port, dict(c, set=asked), seen[c["id"]], {c["events"][0]: rec} if rec else {}, reads,
                                                   full.get(c["events"][0]) if c["start"] != "full" and not c["keep"] else None)))
         if not given:
