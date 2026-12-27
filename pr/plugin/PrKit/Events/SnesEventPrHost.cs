@@ -609,8 +609,8 @@ namespace PrKit.Events
                         stage = 3; frame = 0;
                         return false;
                     default:
-                        // back on the field and its scripts settled
-                        if (FieldMaps.Controller == null || MapScripts.Busy) return frame > 1800;
+                        // back on the field, its own fade-in over and its scripts settled
+                        if (FieldMaps.Controller == null || FieldMaps.Resuming || MapScripts.Busy) return frame > 1800;
                         w.Value = lost ? 1 : 0;
                         return true;
                 }
