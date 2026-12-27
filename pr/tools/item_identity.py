@@ -46,7 +46,7 @@ import prdata as P  # noqa: E402
 TABLE = {"weapon": "weapon", "armor": "armor", "shield": "armor", "helmet": "armor", "relic": "armor",
          "tool": "item", "item": "item"}
 ARMOR_CONTENT = "3"    # content.csv type_id of an armor row
-PARTS = {"shield": "2", "helmet": "3", "armor": "4", "relic": "5"}
+PARTS = {"shield": "2", "armor": "3", "helmet": "4", "relic": "5"}
 
 # what makes a row look like its item (never what it does: the porters write that from the mod's data)
 LOOK = {

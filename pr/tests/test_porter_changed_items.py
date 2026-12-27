@@ -166,6 +166,21 @@ class ChangedSlots(unittest.TestCase):
         self.assertNotIn(self.CARD, bytes(base.data[self.I.SHOPS:self.I.SHOPS + 9 * self.I.SHOP_COUNT])[1::9])
         self.assertEqual(M.item(self.DIRK), M.default_item(self.DIRK))
 
+    def test_the_slots_are_the_games_own(self):
+        armor = P.Table("armor")
+        for it in S.items(self.van):
+            row = M.default_item(it.id)
+            if it.type in self.I.PARTS and row and row[0] == "armor":
+                self.assertEqual(armor[row[1]]["parts_group_id"], self.I.PARTS[it.type], (it.id, it.type))
+
+    def test_a_weapon_made_a_hat_or_armor_goes_on_the_head_or_the_body(self):
+        for kind, slot in ((4, "4"), (2, "3")):
+            _, _, slots, tables, _ = self.prepare(self.rom((S.ITEMS, self.DIRK, 0, kind)))
+            (own,) = [s for s in slots if s.how != "pr"]
+            self.assertEqual((own.table, own.how), ("armor", "new row"))
+            self.assertEqual(tables["armor"][own.pr_id]["parts_group_id"], slot)
+            self.tearDown()
+
     def test_a_usable_twin(self):
         armor, content = P.Table("armor"), P.Table("content")
         rows, crossbow = len(armor.rows), M.item_content(170)
