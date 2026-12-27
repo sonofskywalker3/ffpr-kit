@@ -621,6 +621,14 @@ class NeverShown(unittest.TestCase):
         del seed.pkg["added"]
         room["gone"] = [4]
         self.assertEqual(found(), [])
+        # an object that stands on the cell of the trigger beside this one, tied to both: it acts for that one
+        seed.pkg["entries"] = {"100": {"cases": [[[], 1]]}, "101": {"cases": [[[], 2]]}}
+        seed.pkg["maps"]["5"]["tiles"] = [[8, 8, 100], [8, 9, 101]]
+        room.update(steps=[], triggers=[["tile", 8, 8, 100, -1, -1, 6], ["tile", 8, 9, 101, -1, -1, 6]])
+        seed.room_objects = lambda name: [{"layer": "ev_a", "type": 2, "x": 9, "y": 9, "props": {"entity_id": 6}}]
+        self.assertEqual(found(), ["native/unfired/m5:tile:8,8:R"])
+        room.update(steps=[[8, 8, 100]], triggers=room["triggers"][1:])
+        self.assertEqual(found(), [])
         del seed.pkg["init_bits"]                                                   # not told: every one counts
         self.assertIsNone(Events.written_bits(Events(seed)))
 
@@ -871,6 +879,32 @@ class StoryLayouts(unittest.TestCase):
         r = maps["5"]["rooms"][0]
         self.assertEqual(r["entities"]["03"], 8)
         self.assertEqual([t for t in r["triggers"] if t[6] == 8], [["npc", 10, 10, 201, -1, -1, 8]])    # (tied once)
+
+    def test_two_triggers_and_one_object(self):
+        """Two step triggers side by side the remaster made one object: it acts for the cell it stands on, the step on
+        the other is the port's to answer."""
+        import snes_event_common as C
+        objs = [("entity_default.json", 2, 5, 4, {"entity_id": 7, "script_id": 3}),
+                ("ev_a.json", 2, 9, 4, {"entity_id": 8, "script_id": 3}), ("ev_b.json", 2, 9, 5, {"entity_id": 8, "script_id": 3})]
+        entries = {"101": {"cases": [[[], 1]]}, "102": {"cases": [[[], 2]]}, "103": {"cases": [[[[40, 1]], 0]]}}
+
+        def untied(tiles, walls=()):
+            """What is given to the step, and what answers in the finished room."""
+            maps = {"5": {"tiles": [t[:3] for t in tiles], "npcs": [],
+                          "rooms": [{"id": 31, "name": "R", "dx": 0, "dy": 0, "entities": {},
+                                     "triggers": [["tile", *t[:3], -1, -1, t[3]] for t in tiles]}]}}
+            took = C.FrontEnd.untie_beside(maps, {5}, entries, lambda name: objs, lambda name: walls)
+            left = C.FrontEnd.unanswered(maps, {5}, entries, {}, lambda entry: set())
+            C.FrontEnd.answer(maps, left, lambda m, r: (64, 64), lambda name: objs, None)
+            r = maps["5"]["rooms"][0]
+            return took, [t[1:4] for t in r["triggers"]], r.get("steps", [])
+        two = [(5, 4, 101, 7), (5, 5, 102, 7)]
+        self.assertEqual(untied(two), ({5: {(5, 5)}}, [[5, 4, 101]], [[5, 5, 102]]))
+        self.assertEqual(untied(two, {(5, 5)}), ({}, [[5, 4, 101], [5, 5, 102]], []))                  # (nobody steps there)
+        self.assertEqual(untied([(5, 4, 101, 7), (5, 5, 103, 7)]), ({}, [[5, 4, 101], [5, 5, 103]], []))    # (starts nothing)
+        self.assertEqual(untied([(5, 5, 102, 7)]), ({}, [[5, 5, 102]], []))                            # (the object's only one)
+        # an object two story layouts stand on both cells answers for both
+        self.assertEqual(untied([(9, 4, 101, 8), (9, 5, 102, 8)]), ({}, [[9, 4, 101], [9, 5, 102]], []))
 
     def test_a_stand_in_is_one_npcs(self):
         """Two shopkeepers side by side and one event object: it stands for the one on its cell, the other gets its own."""

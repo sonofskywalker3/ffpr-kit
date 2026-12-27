@@ -163,6 +163,12 @@ def _name_shape(ins):
     return {"ram": pairs[0][0], "text": pairs[0][1], "letters": len(pairs), "bits": bits}
 
 
+def name_asked(mod, code):
+    """_name_shape of the mod's command `code`: which name it compares, and with what."""
+    rom = _rom(mod)
+    return _name_shape(_follow(rom, _walk(rom, _handler(mod, code), stop_at_return=False, stop_at_inc=True, limit=300)))
+
+
 def _vehicle_tests(ins):
     """[[operand byte, address, mask]] of a chain LDA [$D6],Y / CMP #v ... LDA flag / AND #mask: the bit that must be set
     for a command with that byte."""

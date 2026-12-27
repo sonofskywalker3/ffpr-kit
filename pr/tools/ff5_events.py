@@ -1333,8 +1333,9 @@ def _answer_untied(rom, vrom, maps, owned, entries, code, events, add_npc, flags
     from audit.events import Events
     ev = Events(SimpleNamespace(dl=rom.dl, pkg={"entries": entries}, code=code, events=events, owned=owned))
     same = {m: {tuple(r) for r in rows} for m, rows in vanilla_triggers(rom, vrom).items()}
-    for m, cells in landed.items():
-        same[m] = {row for row in same.get(m, ()) if row[0] != "tile" or row[1:3] not in cells}
+    for by_step in (landed, FE.untie_beside(maps, owned, entries, room_objects, FE.walls)):
+        for m, cells in by_step.items():
+            same[m] = {row for row in same.get(m, ()) if row[0] != "tile" or row[1:3] not in cells}
     met = FE.layouts(flags)
     left = FE.unanswered(maps, owned, entries, same, lambda entry: {b for b, _v in ev.entry_effects(entry).bits}, met)
     sprites = rom.npc_sprites()

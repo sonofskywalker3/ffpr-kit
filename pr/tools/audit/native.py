@@ -9,8 +9,8 @@ event when the package ties that object to an SNES trigger or NPC; any other obj
             party" reports, Career Day's Tycoon return). Listed by what the script can do from the story state a port
             leaves the remaster in.
   unfired   an SNES trigger or NPC of an owned map that no PR object stands for, or a step trigger with a person of the
-            remaster's in its place: the mod's event there can never start (a check that gives nothing, a lock that
-            doesn't block).
+            remaster's in its place, or tied to an object that acts for the trigger beside it: the mod's event there can
+            never start (a check that gives nothing, a lock that doesn't block).
 
 The story state: the remaster's own flags stay as a new game has them, except the ones the port maps to the mod's
 bits or reads as set because the mod cut their scene (the package's native_flags), and the ones a script that still
@@ -260,6 +260,18 @@ def _in_the_way(seed, r, m, x, y):
     return None
 
 
+def _for_another(seed, m, r):
+    """{(kind, x, y, entry): entity} of the step triggers of room row r whose object stands on the cell of another
+    trigger tied to it, and acts for that one alone (the porter's own rule: FrontEnd.untie_beside)."""
+    from .events import _kit
+    plain = [t for t in r["triggers"] if len(t) == 7]
+    row = dict(r, triggers=plain)
+    objects = lambda room: [(o["layer"], o["type"], o["x"], o["y"], o["props"]) for o in seed.room_objects(room)]   # noqa: E731
+    C.FrontEnd.untie_beside({str(m): {"rooms": [row]}}, {m}, seed.pkg["entries"], objects, _kit().FE.walls)
+    kept = {tuple(t[:4]) for t in row["triggers"]}
+    return {tuple(t[:4]): t[6] for t in plain if tuple(t[:4]) not in kept and True in seed.met(r["name"], t[6])}
+
+
 def unfired(seed, rooms=None):
     """SNES triggers and NPCs of owned maps that no PR object stands for."""
     ev = (rooms.events if rooms else None) or Events(seed)
@@ -277,6 +289,7 @@ def unfired(seed, rooms=None):
         if ids.get(m) in seed.owned and spots(d) == spots(seed.pkg["maps"].get(str(ids[m]))):
             continue        # it loads under another map's id, in the same rooms: that map's triggers, that map's findings
         tied = {row for r in d.get("rooms", []) for row in answered(seed, r)}
+        asleep = {r["name"]: _for_another(seed, m, r) for r in d.get("rooms", [])}
         # (an NPC whose show switch a new game leaves clear and no event sets is never seen on the SNES either)
         rows = [("tile", t[0], t[1], t[2]) for t in d.get("tiles", [])] + \
                [("npc", n[1], n[2], n[3]) for n in d.get("npcs", []) if settable is None or n[4] in settable]
@@ -286,6 +299,13 @@ def unfired(seed, rooms=None):
             fx = ev.entry_effects(entry)
             if (kind, x, y, entry) in tied:
                 block = {r["name"]: e for r in d["rooms"] for e in [_in_the_way(seed, r, m, x, y)] if e} if kind == "tile" else {}
+                for r, e in [(r, asleep[r["name"]].get((kind, x, y, entry))) for r in d["rooms"]]:
+                    if e and fx.events:
+                        out.append(finding(AUDIT, "unfired", f"m{m}:{kind}:{x},{y}:{r['name']}", "high" if fx.progress() else "medium",
+                                           f"{seed.place(m)}: a step on the mod's tile at ({x},{y}) starts nothing in {r['name']}: "
+                                           f"object {e} stands on the cell of another trigger, and acts for that one: "
+                                           f"{fx.summary()}", snes_map=m, cell=[x, y], entry=entry,
+                                           rewards=sorted(set(fx.rewards)), events=sorted(fx.events)[:8], objects=[e]))
                 if block and fx.progress():
                     out.append(finding(AUDIT, "unfired", f"m{m}:{kind}:{x},{y}", "high",
                                        f"{seed.place(m)}: nobody can step on the mod's tile at ({x},{y}): "

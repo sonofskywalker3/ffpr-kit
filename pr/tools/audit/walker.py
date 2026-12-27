@@ -46,7 +46,7 @@ from .model import finding
 
 VERSION = 1
 RULES = {"live-reward": "live", "live-scene": "live", "entry-scene": "enter", "unfired": "unfired"}
-SNES_RULES = ("map", "flags", "fights", "gil", "reward", "asked")
+SNES_RULES = ("map", "flags", "fights", "gil", "reward", "questions", "over", "unrecorded", "asked")
 OWN = "own action started"         # the game's word for an object whose own script ran (SnesEventWalker)
 DONE = re.compile(r"walk (done|error) (\S+) \| (.*)$")
 
@@ -81,11 +81,12 @@ def _goal(seed, room, target):
 
 def _beside(seed, r, t):
     """"c<x>,<y>", the PR cell of a step trigger of room row r whose object stands on the cell of another of its triggers;
-    None for any other trigger."""
+    None for any other trigger, as one whose object stands in for a person (a row with a role) and is pressed from here."""
     if t[0] != "tile":
         return None
     own, at = C.row_cell(r, t[1], t[2], anyway=True), _goal(seed, r["name"], f"e{t[6]}")
-    if at and at != tuple(own) and any(u[6] == t[6] and tuple(C.row_cell(r, u[1], u[2], anyway=True)) == at for u in r["triggers"]):
+    if at and at != tuple(own) and any(u[6] == t[6] and len(u) == 7 and tuple(C.row_cell(r, u[1], u[2], anyway=True)) == at
+                                       for u in r["triggers"]):
         return "c%d,%d" % tuple(own)
     return None
 
@@ -236,6 +237,7 @@ def cases(seed, findings, evidence, jobs=None):
                 hit = _tied(seed, m, x, y, event=e)
                 if hit:
                     add(f, "routed", hit[0]["name"], m, hit[1], [e], entry=hit[2], at=(x, y))
+                    out[-1].update({k: d[k] for k in ("answers", "gil") if d.get(k)})
     for i, c in enumerate(out):
         c["id"] = f"c{i:04d}"
     return out
@@ -272,6 +274,18 @@ def flags_put(cases, seen):
         for n in game_shape(seen[c["id"]])["bits"] if c["id"] in seen else ():
             put.pop(n, None)
     return out
+
+
+def event_play(text):
+    """An event to play as the command line names it: "N", or "N:A,A" with what the party answers (0 yes, 1 no)."""
+    e, _, answers = text.partition(":")
+    return compare.snes.Play(int(e), tuple(int(a) for a in answers.split(",") if a))
+
+
+def case_plays(case):
+    """{event: how the SNES plays it (snes_ff5.Play)} of a case. (No draw: the game makes its own.)"""
+    return {e: compare.snes.Play(e, tuple(case.get("answers") or ()), case.get("gil") if case.get("answers") else None)
+            for e in case["events"]}
 
 
 def start_bits(records, marker, events):
@@ -329,8 +343,10 @@ def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=9
                 cmd += " keep"
             if c.get("near"):
                 cmd += f" near={c['near'][0]},{c['near'][1]}"
+            answer = [f"snesev answer {' '.join(map(str, c['answers']))}"] if c.get("answers") else []
             reqs.append({"id": c["id"], "from": f"{c['kind']}: {c['key']}",
-                         "steps": [cmd, f"until walk (done|error) {c['id']} {seconds * 3 + 60} check snesev walk status every 0.5"],
+                         "steps": answer + [cmd, f"until walk (done|error) {c['id']} {seconds * 3 + 60} check snesev walk status every 0.5"]
+                         + (["snesev answer"] if answer else []),        # (none left for the next case)
                          "pass": [f"walk done {c['id']} "], "fail": FAIL})
         run = {"name": f"{name}-{len(runs) + 1}", "kind": "kit", "game": "ff5", "graphics": not blind, "reuse": False,
                "minutes": int(6 + len(part) * 0.5), "reqfile": "battleoptions_test.request",
@@ -952,13 +968,14 @@ def _seen(logs):
 
 
 def walk(profile, evidence_path, workshop, machine, image_of, cache, only=None, limit=None, per_launch=150, dry=False,
-         say=print, events=(), triggers=(), recheck=False, dll=None):
+         say=print, events=(), triggers=(), recheck=False, dll=None, blind=False):
     """Every port's unwalked candidates played, port by port (a later port only plays what the earlier ones didn't
     settle: most findings are the base's, the same in every seed). image_of(port) -> the port's SNES ROM or None.
     events: SNES events to play as well, finding or not (each from the trigger the SNES comparison starts it at), set
-    against the SNES's record; what the game did is printed and kept under "snes/asked/event:N".
+    against the SNES's record; what the game did is printed and kept under "snes/asked/event:N". One given as a play
+    (event_play) is answered as it says.
     recheck: only the confirmed scripts the audit no longer lists (recheck_cases), on every port asked for.
-    dll: a host build made already (host_dll's), not built again."""
+    dll: a host build made already (host_dll's), not built again. blind: without a graphics device (batch)."""
     from . import gate
     work = os.path.join(profile.work, "walker")
     os.makedirs(work, exist_ok=True)
@@ -971,8 +988,9 @@ def walk(profile, evidence_path, workshop, machine, image_of, cache, only=None, 
         for a, fn in profile.audits.items():
             found += list(fn(port))
         jobs = compare.jobs(port)
-        asked = [finding("snes", "asked", f"event:{e}", "high", f"event {e}: played because it was asked for", event=e)
-                 for e in events]
+        events = [e if isinstance(e, compare.snes.Play) else compare.snes.Play(e) for e in events]
+        asked = [finding("snes", "asked", f"event:{p.event}{p.tag()}", "high", f"event {p.event}: played because it was asked for",
+                         event=p.event, **({"answers": list(p.answers)} if p.answers else {})) for p in events]
         if recheck:
             listed = {f["key"] for f in found}
             alone = left_alone(port, evidence, listed)
@@ -994,7 +1012,7 @@ def walk(profile, evidence_path, workshop, machine, image_of, cache, only=None, 
         if limit and len(todo) > limit:        # a sample across the kinds (a first try of a new setup)
             todo = todo[::len(todo) // limit][:limit]
         extra = cases(port, asked + asked_triggers(port, triggers), {}, jobs)
-        for e in set(events) - {c["events"][0] for c in extra}:
+        for e in {p.event for p in events} - {c["events"][0] for c in extra}:
             say(f"walker: {port.name}: event {e} can't be played: no PR object is tied to a trigger that starts it")
         todo += extra
         for i, c in enumerate(todo):
@@ -1003,21 +1021,22 @@ def walk(profile, evidence_path, workshop, machine, image_of, cache, only=None, 
             say(f"walker: {port.name}: nothing to walk")
             continue
         # the SNES records the cases are set against (the comparison's own, and any an unfired trigger adds)
-        need = {e: jobs.get(e) or (c["snes_map"], *(c.get("cell") or [0, 0]), c["key"]) for c in todo for e in c["events"]}
+        need = {p: jobs.get(e) or (c["snes_map"], *(c.get("cell") or [0, 0]), c["key"]) for c in todo for e, p in case_plays(c).items()}
         records, marker = {}, 0
         image = image_of(port) if need else None
         if need and image:
             records, marker = compare.snes_records(port, image, need, cache, say=say)
-            for e, rec in records.items():
-                rec["map"] = need[e][0]
-        bits = {c["id"]: start_bits(records, marker, c["events"]) for c in todo if c["events"]}
+            for p, rec in records.items():
+                rec["map"] = need[p][0]
+        of = {c["id"]: {e: records[p] for e, p in case_plays(c).items() if p in records} for c in todo}
+        bits = {c["id"]: start_bits(of[c["id"]], marker, c["events"]) for c in todo if c["events"]}
         kinds = ", ".join(f"{k} {n}" for k, n in _count(c["kind"] for c in todo))
         say(f"walker: {port.name}: {len(todo)} case(s) ({kinds})")
-        seen, tail, took, launches = _play(profile, port, workshop, machine, todo, bits, per_launch, dry, dll=dll)
+        seen, tail, took, launches = _play(profile, port, workshop, machine, todo, bits, per_launch, dry, dll=dll, blind=blind)
         if dry:
             continue
         reads = read_bits(port)
-        done = [(c, seen[c["id"]], *judge(port, c, seen[c["id"]], records, reads)) for c in todo if c["id"] in seen]
+        done = [(c, seen[c["id"]], *judge(port, c, seen[c["id"]], of[c["id"]], reads)) for c in todo if c["id"] in seen]
         again = [d for d in done if d[0]["content"] == ""]
         for key, rows in sorted(settle_rechecks(evidence, again).items()):
             for verdict, why in rows:
