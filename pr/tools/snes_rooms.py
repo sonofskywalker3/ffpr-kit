@@ -363,14 +363,19 @@ def pr_cells(pr_map):
     ts = _tsets(tm)
     z = [[0] * W for _ in range(H)]
 
-    def coll_at(x, y):
-        vals = [cl[y][x] for cl in colls if y < len(cl) and x < len(cl[0])]
-        if not vals:
-            return 1
-        return 0 if 0 in vals else vals[0]
+    def coll_row(y):
+        layers = [cl[y] for cl in colls if y < len(cl)]
+        if len(layers) == 1 and len(layers[0]) >= W:
+            return layers[0][:W]
+        out = []
+        for x in range(W):
+            vals = [row[x] for row in layers if x < len(row)]
+            out.append(1 if not vals else 0 if 0 in vals else vals[0])
+        return out
     drawn = [lay.get(n, z) for n in LAYERS]
     refs = {gid: _ref(gid, ts) for gid in {gid for rows in drawn for row in rows for gid in row}}
-    rows = [[(tuple([refs[rows[y][x]] for rows in drawn]), coll_at(x, y)) for x in range(W)] for y in range(H)]
+    rows = [list(zip(zip(*([refs[gid] for gid in rows[y][:W]] for rows in drawn), strict=True), coll_row(y), strict=True))
+            for y in range(H)]
     return rows, tm
 
 
@@ -431,11 +436,15 @@ def _most(counter, ok=None):
 class Tiles:
     """Counts from vanilla cells: the PR stack by (BG1, BG2, neighbours), (BG1, BG2), BG1; the
     collision by (BG1, BG2, SNES properties), (BG1, properties), properties."""
-    TABLES = ("ctx", "shape", "pair", "single", "vis", "vis_shape", "coll_pair", "coll_tile", "coll_props")
+    # (each named in full: what is kept of these stands on the code that ran, and a name worked out, getattr(self, name),
+    # could be any code's: keep_code.py)
+    TABLES = {"ctx": lambda t: t.ctx, "shape": lambda t: t.shape, "pair": lambda t: t.pair, "single": lambda t: t.single,
+              "vis": lambda t: t.vis, "vis_shape": lambda t: t.vis_shape, "coll_pair": lambda t: t.coll_pair,
+              "coll_tile": lambda t: t.coll_tile, "coll_props": lambda t: t.coll_props}
 
     def __init__(self):
-        for n in self.TABLES:
-            setattr(self, n, collections.defaultdict(collections.Counter))
+        self.ctx, self.shape, self.pair, self.single, self.vis, self.vis_shape, self.coll_pair, self.coll_tile, \
+            self.coll_props = (collections.defaultdict(collections.Counter) for _ in self.TABLES)
         self.cells = 0
         self.groups = collections.Counter()
         self.signatures = {}      # vis key -> coarse picture (Look.signature)
@@ -469,19 +478,21 @@ class Tiles:
         return self._void
 
     def merge(self, other):
-        for n in self.TABLES:
-            mine = getattr(self, n)
-            for k, c in getattr(other, n).items():
-                mine[k].update(c)
+        for table in self.TABLES.values():
+            mine = table(self)
+            for k, c in table(other).items():
+                sums = mine[k]
+                for what, n in c.items():       # (Counter.update asks every small counter what it is)
+                    sums[what] = sums.get(what, 0) + n
         self.cells += other.cells
         self.groups.update(other.groups)
         self.signatures.update(other.signatures)
         return self
 
     def _get(self, table, key, exclude):
-        c = getattr(self, table).get(key)
+        c = self.TABLES[table](self).get(key)
         if c and exclude is not None:
-            e = getattr(exclude, table).get(key)
+            e = self.TABLES[table](exclude).get(key)
             if e:
                 c = c - e
         return c or None
@@ -760,17 +771,23 @@ class Vanilla:
 def _learn_apart():
     """{("tier", key) or ("every",): the Tiles of that tier or of every room, pickled, and the tileset entries learning
     them registered (_recorded)}."""
+    import gc
     import pickle
+    gc.disable()        # (this process ends with it: looking for cycles among millions of small counts is a third of the time)
     v = Vanilla()
-    out = {}
+    out, same = {}, {}      # (many tiers hold the same rooms: a look's own, and the looser ones no other room joins)
     for what, maps in [(("every",), list(v.pairs))] + [(("tier", key), maps) for key, maps in v.by_key.items()]:
+        if tuple(maps) in same:
+            out[what] = same[tuple(maps)]
+            continue
+
         def learn_it(maps=maps):
             t = Tiles()
             for m in maps:
                 learn(v.us, v.pairs[m], into=t)
             return t
         t, reg = v._recorded(learn_it)
-        out[what] = pickle.dumps(t, protocol=pickle.HIGHEST_PROTOCOL), reg
+        out[what] = same[tuple(maps)] = pickle.dumps(t, protocol=pickle.HIGHEST_PROTOCOL), reg
     return out
 
 
