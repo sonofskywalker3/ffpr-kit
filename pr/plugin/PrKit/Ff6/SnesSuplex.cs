@@ -162,7 +162,7 @@ namespace PrKit.Ff6
                 int hitsOff = Hits(p, e, blitz, suplex, 30);
                 if (listed) ids.Add(monster);
                 string copy = CopyCheck(out bool copyOk);
-                bool ok = hitsOn == 0 && turned > 0 && hitsOff > 0 && copyOk;
+                bool ok = hitsOn == 0 && (turned > 0 || GameLists(monster)) && hitsOff > 0 && copyOk;
                 return $"[suplex] {mod.Name} SNES Suplex self-test {(ok ? "ok" : "FAILED")}: {who}'s Suplex on monster {monster} " +
                        $"({(listed ? "on" : "not on")} the mod's list of {ids.Count}): counted as can't-suplex {hitsOn}/30 hits " +
                        $"({turned} hits turned to misses), counted as suplexable {hitsOff}/30 hits; {copy}";
@@ -171,6 +171,13 @@ namespace PrKit.Ff6
             {
                 if (listed) ids.Add(monster); else ids.Remove(monster);
             }
+        }
+
+        // a monster of the game's own list: the game itself makes Suplex miss it, nothing is left to turn
+        static bool GameLists(int monster)
+        {
+            for (int i = 0; gameList != null && i < gameList.Length; i++) if (gameList[i]?.monster_id == monster) return true;
+            return false;
         }
 
         // a Coliseum copy on the list (ids 500+) names a listed regular in the game's own monster table (by name key:

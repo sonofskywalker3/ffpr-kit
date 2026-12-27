@@ -1693,7 +1693,7 @@ by its graphics pointer, not its pixels) for an input with no graphics.
   A mod whose seed gives other commands the same Suplex names them in `Copies`; one whose seed clears the
   bit on every monster answers `Everyone` (Beyond Chaos: `suplexwrecks`). `skillhits <ability> [n]` in the harness
   counts the game's own hit check on each monster of a battle, with the hooks on, and says how each try came out
-  (`Zero` is a blow that landed for no damage).
+  (`Zero` is a blow that landed for no damage; a try that picked another target isn't counted).
 - **Long Blitz inputs** (2026-12-27): the PR's row of input icons (`SpecialAbilityCommandImageController`) holds ten, its own
   longest input with the confirm press. A longer one threw while the battle windows were set up, and both stayed empty with
   no order to give. `SnesBlitzInputs` gives the row the icons it lacks, so an input may have any length.

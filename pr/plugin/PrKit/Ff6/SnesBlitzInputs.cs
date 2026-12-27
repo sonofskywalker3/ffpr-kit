@@ -61,7 +61,8 @@ namespace PrKit.Ff6
         // Where an input is shown (the Blitz list, its help, the prompt) the PR has a row of ten icons, enough for its own
         // longest (Bum Rush: nine and the confirm press). An input past that threw while the battle windows were set up, and
         // both stayed empty with no order to give (2026-12-27; a randomizer rolls up to ten buttons, eleven with the confirm).
-        // The row gets the icons it lacks first: copies of its last one, the same step apart.
+        // The row gets the icons it lacks first: copies of its last one, the same step apart. Their own Initalize stays
+        // uncalled, as for the row's own icons: it throws, since their key text isn't set.
         public static int IconsAdded;
         public static void Icons_Prefix(IconRow __instance, Il2CppSystem.Collections.Generic.List<SpecialAbilityCommandId> commandList)
         {
@@ -77,7 +78,6 @@ namespace PrKit.Ff6
                     icon.name = $"{last.name} {icons.Count + 1}";
                     if (icons.Count > 1 && parent.GetComponent<UnityEngine.UI.LayoutGroup>() == null)
                         icon.transform.localPosition = last.transform.localPosition * 2 - icons[icons.Count - 2].transform.localPosition;
-                    icon.Initalize();
                     icons.Add(icon);
                     IconsAdded++;
                     Hooks.NoteOnce("kit-blitz-icons", () => $"{Tag} Blitz inputs: an input of {commandList.Count} got a longer row of icons");
