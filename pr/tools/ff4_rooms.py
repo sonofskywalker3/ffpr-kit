@@ -598,9 +598,11 @@ class Learned:
             return [side + side + [v] * SIZE for _ in range(PAD)] + [side + row + side for row in rows] + \
                    [side + side + [v] * SIZE for _ in range(PAD)]
         inside = [(x, y) for y in range(SIZE) for x in range(SIZE)]
-        void = {(x + PAD, y + PAD) for x, y in inside if bg1[y][x] == fill and not tp[fill][0] & 7}
+        scene = not any(tp[v][0] & 7 for row in bg1 for v in row)      # (a scene's sea or sky, which nobody walks on: all of it shows)
+        void = {(x + PAD, y + PAD) for x, y in inside if bg1[y][x] == fill and not tp[fill][0] & 7 and not scene}
         mdl.outside = lambda x, y: (x, y) in void or not (PAD <= x < PAD + SIZE and PAD <= y < PAD + SIZE)
-        whole = mdl.convert(framed(bg1, fill + OUT), framed(bg2, back) if bg2 else None, {**tp, fill + OUT: (WALL, 0)})
+        whole = mdl.convert(framed(bg1, fill + OUT), framed(bg2, back) if bg2 else None, {**tp, fill + OUT: (WALL, 0)},
+                            **({"trim": None} if scene else {}))
         levels = Levels([[tp[v][0] for v in row] for row in bg1])
         lost = 0
         for x, y in levels.open["Bottom"]:
