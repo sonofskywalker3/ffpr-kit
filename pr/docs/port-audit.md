@@ -321,7 +321,10 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
   monster begins again (`Restart`: Omniscient, at any blow of a weapon) is fought from then on with that attack alone.
 - **Where a case starts**: from its trigger as the walker does, except that a step trigger whose object is an NPC's too
   (the floor before one who asks first: Ramuh) is stepped on (`fights.by_cell`), a question with the fight behind "no"
-  is answered so (`says_no`), and a fight a countdown starts is waited for after its event (`on_a_clock`).
+  is answered so (`says_no`), and a fight a countdown starts is waited for after its event (`on_a_clock`). A fight that
+  only begins under a party standing there once another event is over (Ramuh's, after the scene with his statue) is
+  started by that one: the mod's script names the two and the answers (`after=`), and the walker's word `then` lets the
+  second follow. A fight on board a vehicle comes last in its launch, with `fixture dismount` behind it (`aboard`).
 - **Running away** (`--flee`) holds the two escape keys: the game's own `SetIsAEscape` does nothing. Only fights the
   port lets a party run from are played, and a chest whose guard was run from has to stay shut. **A loss** (`--lose`)
   is a launch of its own, since the game goes to its title; a New Game then has to begin.
@@ -333,10 +336,16 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
   per battle: the line-ups in order, how long a living monster went undrawn or stood off the picture, the battle
   scripts and phases, the end, what the victory window counts up, the game's seconds. `film ... each fight \d+ form`
   takes one picture per line-up, on one sheet per fight. `fights step` then walks the party a cell
-  and waits until what that sets off (a way out of the room) is over.
+  and waits until what that sets off (a way out of the room) is over. The walker puts the party on the one it talks to,
+  who can stand in a wall: there the step is tried from the cells within two of it, and the line says so.
+- **Two floors in one room**: each has walls of its own, and the party keeps the floor of the way in it came by. The
+  walker takes it to the floor of the case's trigger (`floor GroundLayer to UpperLayer` in the record); `snesev floor
+  [upper|ground|bottom]` reads it, with the objects near it, or sets it. `snesev walkable` knows people and objects only,
+  not walls.
 - **What is a fault** (`fights.judge`): another party or other monsters than the port's; a living monster undrawn or
   off the picture for 3 s; an end other than a win; the event's end against the SNES's record of it
-  (`walker.against_snes`); a reward that came more than once; a party that can't walk afterwards.
+  (`walker.against_snes`); a reward that came more than once; a party that can't walk afterwards, or can't leave the
+  cell it stepped on.
 - **What a picture can't show**: a boss's stats. `--data` runs the column audit (`tools/audit/ff5.py`) over the seeds'
   monsters: the first port kept the game's attack count on 79 of a seed's bosses, and nobody had noticed.
 - **Results**: `build/audit/fights/results.json`, `fights.md` (the table), `shots/<seed>/<case>.png`.

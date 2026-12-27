@@ -43,6 +43,7 @@ namespace PrKit.Events
         // the walker's switch (SnesEventWalker): its case has started what it is about, and whatever else the party it put
         // there and its key presses touch is no part of the case: dropped, and so is what the cell would run after it
         internal static bool HoldActions;
+        internal static int[] HoldTarget;           // (the case's own objects until its turn: a key pressed on the way in can be one's answer)
         internal static bool HoldNext = true;       // (false: what the cell runs after the case's event is part of the case too)
         // talk events an event changed in this room visit: (SNES map, SNES object) -> event address (actor_event)
         static readonly Dictionary<(int, int), int> events = new Dictionary<(int, int), int>();
@@ -414,6 +415,11 @@ namespace PrKit.Events
                 var prop = __0.Property;
                 if (prop == null) return true;
                 int oid = prop.ObjectId, eid = prop.EntityId;
+                if (HoldTarget != null && Array.IndexOf(HoldTarget, eid) >= 0)
+                {
+                    LastRoute = $"map {MapScripts.MapId}: object {oid} entity {eid} before its turn: dropped (the walker's case)";
+                    return false;
+                }
                 if (HoldActions)
                 {
                     LastRoute = $"map {MapScripts.MapId}: object {oid} entity {eid} after the case's own: dropped (the walker's case)";
