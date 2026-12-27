@@ -1029,6 +1029,9 @@ unsupported); nothing is compiled any more (`sc_ai_bnw_NNN` are all shims). What
 - **Moves that act on their user** (PR range Self: Barrier Change 330, Flee 331, the possession 355):
   the user is always the target, whatever the script aimed at before. The possession's status (Fury) ends
   when the unit it watches dies: the one the script named, else the PR's random pick.
+- **Everyone dies with the boss** (`F5 xx 01/05 FF`): from then on nothing brings a monster back. The other
+  monsters idle, the PR's Soul Saver check (`sc_b_0939`: both back a second after both are down) is skipped, and
+  whoever still stands 12 s later dies too.
 - **Bosses whose PR battle script is harmless alongside BNW's AI** (profile `snes_ai_hybrid_scripts`,
   read in `tools/decomp/bosses2`): Soul Train's MagicTrainAnimStart (party pose), Doom Gaze's HP
   save, Fiend's FiendCounterAttack and Ifrit/Shiva's IfritMoveCheck (both act only on the PR AI's

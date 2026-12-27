@@ -138,6 +138,7 @@ namespace PrKit.Ff6
             if (updateConditionHp != null)
                 h.Patch(updateConditionHp, prefix: new HarmonyMethod(typeof(SnesAiHost), nameof(UpdateConditionHp_Prefix)));
             StatusTickHooks.RegisterRegen(h, ScriptedDeathRegen, priority: int.MaxValue);
+            EventSystemCalls.RegisterExact(h, SoulSaverCheck, SkipRevivalWhileErasing);
             EnemyLives.Provide(LivesLeft);   // a display's extra-lives count (SnesAiHostLives.cs)
             Log(": monsters' turns, counters and deaths run their SNES scripts" + (mod.Data != null ? $" ({mod.Data.Rules.Name} rules)" : ""));
         }
@@ -1155,7 +1156,15 @@ namespace PrKit.Ff6
             var q = Plan(f, m, snesId, slot, acts, units, lines, entries);
             // "everyone leaves/dies like a boss" (F5 xx 01/05 FF): the PR's erase-all, which ends the fight
             if (held && EraseAllIn(entries)) return EraseAfterLines(f, bc, MarkFinal, me, lines);
-            if (EraseAllIn(entries)) q.Insert(0, (EraseAll, null));
+            if (EraseAllIn(entries))
+            {
+                q.Insert(0, (EraseAll, null));
+                if (f.Next == null)
+                {
+                    StandStill(f, me);
+                    f.EraseAllAt = f.Clock + 12;   // anyone still standing after the erase-all dies
+                }
+            }
             else if (held)
             {
                 ApplyEntries(f, slot, snesId, entries);   // alive: now (a restore refills it)
@@ -1326,25 +1335,34 @@ namespace PrKit.Ff6
             if (raiseFinal) f.RaiseFinalOnKill.Add(ed.UniqueId);
             f.PendingKill.Add(ed.UniqueId);
             if (dropActs) DropWaitingActs(ed);
-            // the SNES kills every monster in this one action: the others' waiting turns go now, and nothing of
-            // theirs runs until they die with it (ErasingAll: idle turns, no counters, no death scripts)
-            if (!f.ErasingAll)
-            {
-                f.ErasingAll = true;
-                try
-                {
-                    var bm = BattlePlugManager.Instance();
-                    if (bm != null)
-                    foreach (var e in bm.GetEnemyUnits())
-                    {
-                        var other = e?.TryCast<BattleEnemyData>();
-                        if (other != null && other.UniqueId != ed.UniqueId && !IsDead(f, other)) DropWaitingActs(other);
-                    }
-                }
-                catch (Exception e) { Hooks.WarnOnce("enemy-ai-erase-drop", e); }
-                if (Verbose) Log($": unique {ed.UniqueId}: everyone dies like a boss: the other monsters stand still");
-            }
+            StandStill(f, ed);
         }
+
+        // The SNES kills every monster in this one action: the others' waiting turns go now, and nothing of
+        // theirs runs until they die with it (ErasingAll: idle turns, no counters, no death scripts).
+        static void StandStill(Fight f, BattleEnemyData dying)
+        {
+            if (f.ErasingAll) return;
+            f.ErasingAll = true;
+            try
+            {
+                var bm = BattlePlugManager.Instance();
+                if (bm != null)
+                foreach (var e in bm.GetEnemyUnits())
+                {
+                    var other = e?.TryCast<BattleEnemyData>();
+                    if (other != null && other.UniqueId != dying.UniqueId && !IsDead(f, other)) DropWaitingActs(other);
+                }
+            }
+            catch (Exception e) { Hooks.WarnOnce("enemy-ai-erase-drop", e); }
+            if (Verbose) Log($": unique {dying.UniqueId}: everyone dies like a boss: the other monsters stand still");
+        }
+
+        // The PR's battle script brings both Soul Savers back a second after both are down, and doesn't ask whether
+        // Wrexsoul's death took them: on a slow machine they stood up again before the win was counted, and the fight
+        // went on without him (2026-12-27).
+        const string SoulSaverCheck = "ソウルセイバーチェック";
+        static int? SkipRevivalWhileErasing(Last.Interpreter.MainCore _) => Active && Current?.ErasingAll == true ? 0 : null;
 
         // A boss held at 0 HP whose script ends in everyone dying like a boss, with lines before it (a mod's last
         // boss of a dungeon hit by the one command that beats it: its parting words, then the fight ends). Its own
