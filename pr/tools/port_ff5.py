@@ -477,6 +477,8 @@ class Port(SnesPort):
         party = self.idm.party
         pid_of = lambda f: party(f.id) if party(f.id) in t.rows else None  # noqa: E731
         self.hidden_forms(van, mod)
+        # a boss that changes form pays once (combat.json, kit PrKit/Ff5/FormRewards)
+        self.combat_settings = {**(self.combat_settings or {}), "next_forms": {str(k): v for k, v in BF.NEXT_FORMS.items()}}
         # flee ($80 = can't run), AP, music: each through the conversion vanilla's pairs show
         self.port_rows("monster_party props", "monster_party", van, mod, pid_of,
                        [("can't run", lambda f: int(bool(f.props["flee"] & 0x80)), "not_escape", None),
@@ -1600,6 +1602,7 @@ class Port(SnesPort):
             self.log("events: the mod changes no event (nothing for the VM)")
             return
         pkg["dialect"] = "event_dialect.json"
+        self.battle_places(pkg, rom, EV.Rom(van))
         self.port_bit_commands(pkg, rom)
         self.time_up_scenes(pkg)
         if getattr(self, "shop_redeems", None):
@@ -1751,6 +1754,51 @@ class Port(SnesPort):
                                 "done_rule": told}
         self.log(f"track: {len(key_items)} key items ({locks} locks), {len(checks)} checks ({placed} placed, "
                  f"{told} with a done rule)")
+
+    def battle_places(self, pkg, rom, vrom):
+        """An event battle is fought before its place's background (the one its command names, or the map's), whoever a mod
+        sends there; a PR party brings its own. So it gets the background of the party the PR has for the same battle at
+        the same place, else the one most of its battles there have. A party also met elsewhere (at random, or before
+        another background) keeps its row, and the battle gets a copy. Only the party a battle starts with counts: the
+        game loads no other background when a later one takes over. A battle fought in two places has one row: vanilla's
+        place, else the one more battles share."""
+        import ff5_events as EV
+        column = "battle_background_asset_id"
+        t, base = self.mm.table("monster_party"), self.gd.table("monster_party").rows
+        groups, fights, vfights = EV.battle_groups(vrom.data), EV.event_battles(rom), EV.event_battles(vrom)
+        shown = lambda k: (base.get(self.idm.party(groups[k][0])) or {}).get(column)  # noqa: E731
+        there = defaultdict(Counter)                  # a SNES background -> the PR's in vanilla's fights before it
+        for k, looks in sorted(vfights.items()):
+            for look in looks if shown(k) else ():
+                there[look][shown(k)] += 1
+        random = {int(v) for r in self.mm.table("monster_set").rows.values() for c, v in r.items() if re.fullmatch(r"monster_set\d+", c)}
+        rows, moved = {}, {}
+        for k, looks in sorted(fights.items()):
+            look = min(looks, key=lambda x: (x not in vfights.get(k, ()), -sum(there.get(x, Counter()).values()), x))
+            if look not in there or str(k) not in pkg["packs"]:
+                continue
+            want = shown(k) if look in vfights.get(k, ()) and shown(k) else there[look].most_common(1)[0][0]
+            pack = pkg["packs"][str(k)]
+            for side in (pack, pack.get("rare")):
+                party = (side or {}).get("party")
+                if party not in t.rows:
+                    continue
+                if (party, want) not in rows:
+                    if t[party][column] == want:
+                        rows[party, want] = party
+                    elif party in random or any(p == party for p, _want in rows):
+                        rows[party, want] = t.add({column: want}, copy_of=party)
+                    else:
+                        t.set(party, column, want)
+                        rows[party, want] = party
+                    if t[rows[party, want]][column] != (base.get(party) or {}).get(column):
+                        moved[str(k)] = rows[party, want]
+                side["party"] = rows[party, want]
+        if moved:
+            self.mm.write()              # (this stage runs after the tables' write)
+            self.report["battle_places"] = moved
+            self.log(f"battle places: {len(moved)} event battles before their place's background, "
+                     f"{sum(a != b for (a, _want), b in rows.items())} in a row of their own")
 
     BIT_CASE_BASE = 0x300000     # the package's bit-case entries (bit_cases)
 

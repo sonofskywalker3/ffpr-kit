@@ -78,6 +78,7 @@ class SnesPort:
     # it (kit CombatRules.PortSetting). A randomizer's seed sets these from its options:
     #   "rewards": {"experience": {"times", "max"}, "ability_points": {"times", "max"}}   PrKit/PortRewards
     #   "encounters": "every_step"                                                         PrKit/PortEncounters
+    #   "next_forms": {"monster": the one that takes over from it}                         PrKit/Ff5/FormRewards
     #   "battle_speed": 0-4 (the Config menu's, 0 slowest), for a new game                 PrKit/Events/PortStart
     combat_settings = None
 

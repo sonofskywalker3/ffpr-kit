@@ -492,6 +492,8 @@ class EventDialectTest(unittest.TestCase):
         cs, notes = EV.cases(bytes([0xFA, 0x16, 0x00, 0x5F, 0xFF, 1, 0]))          # $0516: another character byte
         self.assertEqual(cs[0][0], [(EV.UNMET, True)])
         self.assertEqual(notes["ram"], 1)
+        cs, notes = EV.cases(bytes([0xF6, 0xF7, 2, 0xFE, 3, 0xFF, 1, 0]))          # the button, facing down: met, and counted
+        self.assertEqual((cs[0][0], notes["button"]), ([["facing", "==", [2]], (3, True)], 1))
 
 
 @unittest.skipUnless(HAVE_ROM, "needs the RPGe ROM")
@@ -1090,6 +1092,8 @@ class OwnClearsTest(unittest.TestCase):
         # a trigger that waits for the party's next step doesn't run under a party a warp put on it
         self.assertTrue(all(EV.quiet_on_arrival([[392, 1], [b, 0]]) for b in d["step_clears"]))
         self.assertFalse(EV.quiet_on_arrival([[392, 1], [0x1F1, 0]]))
+        # the trigger under a party that stands still runs as soon as an event sets what it waits for
+        self.assertEqual(d["cell_after_event"], 1)
 
 
 class UnusedGearTest(unittest.TestCase):
@@ -1178,6 +1182,16 @@ class BattleFormsTest(unittest.TestCase):
         self.assertEqual(BF.chain(g, f), [[0], [1], [2]])
         self.assertEqual(BF.chain(g, F5.Formation(1, [2, 1] + [None] * 6, {"visible": 0x80})), [[2]])
 
+    def test_the_games_own_forms(self):
+        import ff5_battle_forms as BF
+        # each boss's forms are one line that ends, so only its last one is paid for
+        for form in BF.NEXT_FORMS:
+            line = [form]
+            while line[-1] in BF.NEXT_FORMS:
+                line.append(BF.NEXT_FORMS[line[-1]])
+                self.assertLess(len(line), 9)
+            self.assertIn(line[-1], (305, 334))
+
     def test_script(self):
         import ff5_battle_forms as BF
         import port_ff5
@@ -1246,6 +1260,40 @@ class BossPartiesTest(unittest.TestCase):
         self.assertEqual(t[478]["script_name"], t[504]["script_name"])
         self.assertEqual(self.members(p, 504), [(6, 299)])
         self.assertEqual(p.mm.table("monster")[357]["monster_flag_group_id"], "5")
+
+    def places(self, swaps):
+        """{event battle: (its party, that party's background)}, the report and the port, once {battle: formation} of
+        swaps are written into the event battle table."""
+        import ff5_events as EV
+        mod = bytearray(self.van)
+        for battle, formation in swaps.items():
+            for at in (0, 2):
+                j = EV.hirom(0xD07800) + 4 * battle + at
+                mod[j:j + 2] = formation.to_bytes(2, "little")
+        p = self.port(mod)
+        p.mm.write = lambda: None
+        t = p.mm.table("monster_party")
+        pkg = {"packs": EV.FE.packs(EV.battle_groups(mod), set(t.rows), EV.RARE_ODDS, p.idm.party)}
+        p.battle_places(pkg, EV.Rom(bytes(mod)), EV.Rom(self.van))
+        return {int(k): (r["party"], t[r["party"]]["battle_background_asset_id"]) for k, r in pkg["packs"].items()}, p.report.get("battle_places"), p
+
+    def test_a_battle_is_fought_before_its_places_background(self):
+        import ff5_events as EV
+        before, moved, p = self.places({})
+        self.assertIsNone(moved)
+        # two bosses in each other's place
+        groups = EV.battle_groups(self.van)
+        now, moved, p = self.places({2: groups[4][0], 4: groups[2][0]})
+        self.assertEqual((now[2], now[4]), ((before[4][0], before[2][1]), (before[2][0], before[4][1])))
+        self.assertNotEqual(before[2][1], before[4][1])
+        # monsters also met at random (formation 1): a row of its own, the random battle's stays
+        now, moved, p = self.places({12: 1})
+        t, van = p.mm.table("monster_party"), p.gd.table("monster_party").rows
+        party = p.idm.party(1)
+        self.assertNotIn(now[12][0], van)
+        self.assertEqual(now[12][1], before[12][1])
+        self.assertEqual(t[party]["battle_background_asset_id"], van[party]["battle_background_asset_id"])
+        self.assertEqual(t[now[12][0]]["monster1"], van[party]["monster1"])
 
     def test_forms_one_after_another(self):
         nothing = bytes.fromhex("00000000fe80ff")

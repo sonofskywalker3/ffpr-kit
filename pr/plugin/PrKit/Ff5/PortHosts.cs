@@ -15,6 +15,8 @@ namespace PrKit
             try { Ff5.OriginalAtb.Start(Harmony); }
             catch (Exception e) { Kit.Error($"[atb] host: {e}"); }
             Ff5.BattleForms.Enable(Harmony);
+            try { Ff5.FormRewards.Start(Harmony); }
+            catch (Exception e) { Kit.Error($"[rewards] forms: {e}"); }
             Ff5.EndingCards.Enable(Harmony);
         }
 
