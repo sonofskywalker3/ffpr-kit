@@ -134,6 +134,7 @@ mod's event anyway, where a warp really lands. The walker plays them, many to a 
 into the gate.
 
     python -B tools/cd_audit.py walk [--only NAME ...] [--machine laptop+cd] [--limit N] [--dry] [--event N ...]
+    python -B tools/cd_audit.py walk --starts [STATE ...] [--event N ...]      (see "Start states")
 
 That one command, port by port: runs the audits, takes every high or medium finding that has no evidence yet,
 records the SNES events the cases are set against, builds the host DLL from this kit (`kit.py build-all --only
@@ -164,6 +165,7 @@ The game's side is the harness command `snesev walk` (`PrKit/Events/SnesEventWal
 
     snesev walk base                                   the story state every case starts from (after New Game)
     snesev walk start ID MAP POINT SNESMAP e<entity>|c<x>,<y>|enter [bits=HEX] [set=+N,-N] [face=D] [secs=N] [near=X,Y]
+                      [party=ID,..] [down=ID,..] [leader=ID] [keep]
     snesev walk status                                 "walk ID: <phase>", then "walk done ID | line; line; ..."
 
 A case puts the game back (a fight ended, a scene ended, the remaster's story and chest flags, the party, the bag,
@@ -204,11 +206,13 @@ asked by hand never showed (`snesev talk e<entity>` asks by hand still: no proof
 says no side let the party in and the router was asked for the cell. `own nothing answers` is a step no event took, `own action started`
 one the remaster's own object took, `stuck the party can't step on the cell` a cell the room's collision closes.
 
-What the walker can't do: it starts every case from a New Game's story state, so a script that needs a later state
-is `absent` or ends at once (the same state a ported game is in unless one of the remaster's own scenes ran); the
+What the walker can't do: it starts every case from a New Game's story state (or that one with another party, "Start
+states" below), so a script that needs a later state is `absent` or ends at once (the same state a ported game is in unless one of the remaster's own scenes ran); the
 party stands on the object's own cell; a question is answered with its first choice; jobs, spells and abilities
 gained by one case stay for the next (the party, the bag and the gil are put back). A scene that leaves the field in
-its own state with nothing running is `stuck the field's state is Event`, and ends at the next case's room load.
+its own state with nothing running is `stuck the field's state is Event`, and ends at the next case's room load. `stuck the
+interpreter never let go of <script>` is a script whose end failed inside the game (FF V: nobody in the place of the one
+who walks for the party): the game takes no script after it, so the walker frees it for the next case.
 
 A run of one port: about 90 s to launch, install and start a New Game, then 4-6 s for a case that only loads a room
 (`look`, `enter`, an object that isn't there) and 6-30 s for one that plays a scene or a fight (a scripted fight is
@@ -225,6 +229,67 @@ missing.
 Two NPCs on one cell are story variants, one shown at a time. A `routed` case takes the one whose case list holds
 the event and sets the show flags that way (`walker.shown`: its own on, the others of the cell off), because the
 router gives the cell's talk to the first NPC shown.
+
+### Start states
+
+Most scenes that broke in a finished port broke for the party the player brought, not for the scene: one that waits
+for somebody who left, adds a fifth member or takes away somebody who was never there. A New Game's party shows none of
+that, so `walk --starts` plays the scenes that can depend on who is there from the parties a player can really bring.
+It is a module of the game's (`Profile.party`; FF V: `tools/audit/party_ff5.py`), read from the package:
+
+- **The scenes** (`scenes`): every event a trigger starts that adds or removes a character, moves, shows or hides one's
+  figure (by the figures the package names on that map), or asks or changes something of one by number (HP, MP, a
+  status, their data, a name). What an event does decides, not what the story says it is about.
+- **The parties** (`parties`): from a New Game, every party scene whose trigger's flags can stand is run on the party
+  until nothing new comes out, in any order, because the order of a seed's checks is open. That gives each party with
+  the shortest way to it, and for each party scene the parties it can meet. A party nothing makes is never played.
+- **The plays** (`plays`), each a start state's name and its scenes:
+
+| State | Party | Scenes |
+|---|---|---|
+| `full` | the New Game's | all of them: what the others are held to |
+| `krile` | Krile where Galuf was | all but the party scenes she can't meet |
+| `trio` | Faris away (asleep at Tule's inn), Bartz knocked out, Lenna walking for the party | the same |
+| `tower-NNN` | a part of the party alone in the Fork Tower | the tower's |
+| `walks-N` | the fullest one the scene can meet, with character N walking for it | each scene that sends N away (or puts Krile in Galuf's place) |
+| `chainN`, `chainN-krile` | whatever the scene before left | the party scenes one after another on the way to each party and back, with nothing put back between |
+
+`party=` puts a party together the way the port's own scenes do: New Game's four in their places, Krile through the
+change that makes Galuf's record hers, then whoever is away leaves and their place stays empty. `down=` knocks out,
+`leader=` picks who walks, and `keep` starts a case from what the last one left: no story state, party or flags put
+back. The party is level 60 in these runs: a member alone at level 1 falls to a boss's first blow, and the case then says
+that the game was over before the event was. A chain is never split between launches. A party that can't be put back between two cases ends the case as
+`walk error`, not as a result. The record gains `members 1,2,5,4` (who is
+there, in order), `placeless N` (with the player, in no place of the party), `down N` and `up N`, `cell X,Y`, and the
+first `[Error` line the game logged while the case ran.
+
+The SNES record of a start (`party_ff5.records`) comes from the same recorder: the start's own event commands (B7, BB)
+run behind the New Game's, the scenes before it run in their order, then the scene itself. One with a fight stands in
+a chain with its party and flag commands alone. The verdict is `against_snes`'s with three more questions: is the same
+party there in the same order, are the same members knocked out, and does the party end on the same cell as it does
+from `full` (the SNES doesn't care who walks in front; one step to the side is the way in, no difference). A scene
+whose last warp leaves the party on another step trigger starts that one at once, on the SNES and in the game
+(`party_ff5.goes_on`): both events are run for the record. Evidence is kept as `start/<state>/event:<N>`.
+
+**An end on another cell, often off the map (`86,-32`), is the figure of whoever walks.** A script of the remaster moves
+the party's figures, one per member there when it starts, and at its end the party stands where the figure of whoever
+walks for it stands. That figure is also the character's own (`-2` is Lenna's), so a scene that sends her aside takes the
+party with her when she walks; and somebody who takes over in the middle of a script has a figure nobody placed. FF V's
+`PartyPlaces.cs` lets the first member walk in such a scene (the SNES's party is Bartz there) and places whoever takes
+over; a game whose player can't pick who walks has neither fault.
+
+`--only DIR` takes a port folder as it is (one made before a fix, to see its fault again), kept out of the evidence;
+`--blind` plays without a graphics device, faster on a machine that other runs share (a second of game time takes 60
+frames, and with graphics three games at once draw 10 to 45): the way to play these, since nothing here is judged by a
+picture. Leave the clock at the runner's own: at `turbo 3` a New Game never loads its first map, and the game's white
+flash (`Flash`) never ends, so its scene never does.
+`--dll FILE` takes a host build made already; `--logs FILE ...` judges the run logs of the same cases again without
+playing them. All of a seed's starts: about 600 cases. Name the states to queue them one by one (`--starts full`, then
+`--starts krile`, ...): each is a batch of its own, and other runs get the machine in between.
+
+**A scene that names no character isn't on the list.** A line somebody of the party speaks is only text in both games:
+it shows with or without them. The ending isn't either: its fights, scenes, credits and closing pictures run for minutes
+and end on the title screen, so it is played on its own, to the title, from a party with Galuf and from one with Krile.
 
 Before the walker, `native` cuts its own list: a trigger or NPC the mod left exactly as the original game has it
 (the same cell, case list and events, byte for byte: `ff5_events.vanilla_triggers`, from the two ROMs) is
