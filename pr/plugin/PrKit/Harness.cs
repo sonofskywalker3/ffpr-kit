@@ -491,6 +491,7 @@ namespace PrKit
                 "eventstate [CATEGORY:INDEX|item:CONTENT_ID ...]: read the active party, gil, flags and item counts");
             Add("veldtwalk", Ff6.HarnessStory.VeldtWalk, "veldtwalk: one step on the Veldt (the world map's Veldt ground, found by the game's " +
                 "own cell attribute): the party is put on it if it isn't there, then walks one cell, so a repeat draws a Veldt fight");
+            Add("veldtopen", Ff6.HarnessStory.VeldtOpen, "veldtopen: every fight the Veldt can have, as after meeting each party elsewhere (a new game's Veldt has none)");
 #endif
 #if FF4_BUILD || FF5_BUILD || FF6_BUILD
             Add("skipmoves", InterpreterCores.SkipMoves, "skipmoves [hidden|all|off]: a scene's puppet walk or one-shot animation " +

@@ -187,7 +187,9 @@ class StoryWalk:
                 if more is None:
                     self.problems[f"{name} has no {part}"] += 1
                     continue
-                for n, o, p in _Room({}, more).objects:
+                found = _Room({}, more)
+                r.ranges += found.ranges
+                for n, o, p in found.objects:
                     cell, hidden, beat = people.get(p.get("entity_id"), NOWHERE)
                     if hidden:
                         continue

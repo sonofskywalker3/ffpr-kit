@@ -38,6 +38,21 @@ class Walk(SW.StoryWalk):
         return self._ground
 
 
+class Shown(Walk):
+    """A room of which the game shows only a part."""
+    def __init__(self):
+        super().__init__({})
+        self._rooms = {}
+
+    def doc(self, room, name):
+        tile = lambda kind, x, y, w=1, h=1: {"x": 16 * x, "y": 16 * y, "width": 16 * w, "height": 16 * h,  # noqa: E731
+                                             "properties": [{"name": "object_type", "value": kind}]}
+        return {"collision": {"layers": []}, "entity_default": {"layers": [
+            {"type": "objectgroup", "name": "GroundObject", "objects": [tile(27, 36, 2, 25, 24), tile(0, 44, 20)]}]}}.get(name)
+
+    room = SW.StoryWalk.room
+
+
 def start(cell=(1, 0, 0)):
     st = M.State()
     st.party, st.roster = [1], {1}
@@ -45,6 +60,9 @@ def start(cell=(1, 0, 0)):
 
 
 class Scenes(unittest.TestCase):
+    def test_a_cell_as_the_game_counts_it(self):
+        self.assertEqual(Shown().room("Room", (), {}).in_game(44, 20), (8, 18))
+
     def test_where_a_scene_leaves_people(self):
         w = Walk({"sc": [op("SetPuppet", i=[0, 8, 5]), op("SetPuppet", i=[1, SW.PARTY, 9]), op("Exit"), op("Nop"),
                          label("a"), op("SetPos", i=[3, 1]), op("Move", i=[2, 1]), op("Exit"),

@@ -160,6 +160,17 @@ namespace PrKit.Ff6
                    $"step {veldtSteps} {(veldtRight ? "right" : "left")} ({press})";
         }
 
+        // A new game has met nobody, so its Veldt draws nothing ("no party here"): every fight of its list, as after
+        // meeting each party elsewhere.
+        internal static string VeldtOpen(string[] args)
+        {
+            var beast = Last.Map.Encount.BeastFieldEncount.Instance();
+            int known = beast?.targetGroupPartyIdTable?.Count ?? 0;
+            if (known == 0 || beast.openFlags == null) return "error: veldtopen: the Veldt has no list yet (load a map first)";
+            VeldtEncounters.OpenAllParties(beast);
+            return $"veldtopen: {beast.openFlags.Count(f => f)} of the Veldt's fights open, from {known} parties";
+        }
+
         static string FieldNpc(string[] args)
         {
             if (args.Length is not (1 or 3) || !int.TryParse(args[0], out int scriptId))
