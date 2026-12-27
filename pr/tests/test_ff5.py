@@ -1433,6 +1433,8 @@ class BossPartiesTest(unittest.TestCase):
         mod[j:j + 4] = (groups[event][0].to_bytes(2, "little")) * 2
         at = F5.Game(self.van).span("treasure_prop")[0] + 4 * cave.index
         mod[at + 2] = 0x80 | own.battle & 0x3F
+        town = next(c for c in van.chests() if c.battle is None and self.look(c.map) == 0)
+        mod[at + 4 * (town.index - cave.index) + 2] = 0x80 | own.battle & 0x3F
         p = self.port(mod)
         p.mm.write = lambda: None
         p.port_chests()
@@ -1453,6 +1455,9 @@ class BossPartiesTest(unittest.TestCase):
         self.assertEqual(shown[own.map], native[self.look(own.map)])
         self.assertEqual(shown[cave.map], native[self.look(cave.map)])
         self.assertNotEqual(shown[own.map], shown[cave.map])
+        # a town's chest is fought over in the field, though the one story fight before that look has a forest's background
+        self.assertEqual(self.look(town.map), 0)
+        self.assertEqual(shown[town.map], {"1"})
         # and the event with those monsters keeps its own place's
         self.assertEqual(t[pkg["packs"][str(event)]["party"]][column], p.gd.table("monster_party")[p.idm.party(groups[event][0])][column])
 

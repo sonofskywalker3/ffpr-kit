@@ -1903,6 +1903,10 @@ class Port(SnesPort):
         self.log(f"track: {len(key_items)} key items ({locks} locks), {len(checks)} checks ({placed} placed, "
                  f"{told} with a story bit of their own, {self.report['track']['ruled']} with a rule), {len(hints)} hints")
 
+    # the open field's background: the SNES's first (also every town's, where no map names another), and the PR's (its
+    # foot_information's for grass). The game's one story fight before it is also fought in a forest, and has that one
+    FIELD_LOOK = (0, "1")
+
     def battle_places(self, pkg, rom, vrom):
         """An event battle is fought before its place's background (the one its command names, or the map's), whoever a mod
         sends there; a PR party brings its own. So it gets the background of the party the PR has for the same battle at
@@ -1919,6 +1923,7 @@ class Port(SnesPort):
         for k, looks in sorted(vfights.items()):
             for look in looks if shown(k) else ():
                 there[look][shown(k)] += 1
+        there[self.FIELD_LOOK[0]] = Counter({self.FIELD_LOOK[1]: 1})
         for look, own in self.own_box_looks(vrom, base, column).items():
             if look not in there:                     # no event is fought there: the PR's own boxes in such places
                 there[look] = own
