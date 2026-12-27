@@ -26,6 +26,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -280,7 +281,12 @@ def run(profile, only=None, audits=None, show_all=False, limit=40):
     counts = Counter((f["audit"], f["rule"], f["severity"]) for f in by_key.values())
     for (a, rule, sev), n in sorted(counts.items(), key=lambda kv: (kv[0][0], ORDER[kv[0][2]], kv[0][1])):
         print(f"  {a:9} {rule:18} {sev:7} {n}")
-    print(f"known (baseline): {len(known)}; fixed since the baseline: {len(fixed)}; new: {len(new)}")
+    unseen = sorted((f for f in known if not looked_at(accepted[f["key"]])), key=lambda f: (ORDER[f["severity"]], f["key"]))
+    print(f"known (baseline): {len(known)}, {len(unseen)} of them never looked at; fixed since the baseline: {len(fixed)}; new: {len(new)}")
+    for f in unseen[:10]:
+        print(f"  NOBODY LOOKED  {f['severity']:6} {f['key']}\n         {f['text']}")
+    if len(unseen) > 10:
+        print(f"  ... {len(unseen) - 10} more: run --all")
     for k in fixed[:20]:
         print(f"  FIXED (take it out of the baseline): {k}")
     shown = doc["findings"] if show_all else [f for f in doc["findings"] if f["key"] in set(doc["new"])]
@@ -292,15 +298,28 @@ def run(profile, only=None, audits=None, show_all=False, limit=40):
     return 1 if new else 0
 
 
+def looked_at(why):
+    """Whether a baseline reason is one: "untriaged" and its like say that nobody checked."""
+    return not re.search(r"\b(untriaged|not (yet )?(reviewed|checked|triaged)|unreviewed)\b", why, re.I)
+
+
 def accept(profile, pairs, new=None):
-    """Write findings into the baseline: KEY "why" pairs, or every new finding of the last run with one reason."""
+    """Write findings into the baseline: KEY "why" pairs, or every new finding of the last run with one reason. A
+    high one needs a reason that says somebody looked."""
     acc = baseline(profile)
+    path = os.path.join(profile.work, "report.json")
+    last = {"new": [], "findings": []}
+    if new is not None or os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            last = json.load(f)
     if new is not None:
-        with open(os.path.join(profile.work, "report.json"), encoding="utf-8") as f:
-            pairs = [x for k in json.load(f)["new"] for x in (k, new)]
+        pairs = [x for k in last["new"] for x in (k, new)]
+    high = {f["key"] for f in last["findings"] if f["severity"] == "high"}
     if len(pairs) % 2:
         raise SystemExit('accept takes KEY "why" pairs')
     for k, why in zip(pairs[::2], pairs[1::2]):
+        if k in high and not looked_at(why):
+            raise SystemExit(f"{k} is high and \"{why}\" is no reason: look at it, then fix it or say why it is right")
         acc[k] = why
     os.makedirs(os.path.dirname(profile.baseline), exist_ok=True)
     with open(profile.baseline, "w", encoding="utf-8", newline="\n") as f:

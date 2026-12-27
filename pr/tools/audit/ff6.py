@@ -163,5 +163,30 @@ def spell_effects(profile, shipped=None, beside=None, added=None):
     return run
 
 
+def damage(rom, data=None):
+    """audit(port): what every attack deals in the port against what the mod's own ROM makes of it, by running the ROM's
+    battle code (romjudge.attacks; a dozen seconds). It needs no word from the mod about what its code does, so it also
+    finds what a porter's tables have wrong, or left as the template had it.
+
+      differs   the port's damage or healing isn't the ROM's
+      unknown   the row runs code of the PR's nobody has compared with the ROM's routine
+
+    A finding is also an attack the mod's plugin computes itself: that goes in the baseline, with where it is computed and
+    what a game showed. rom: the mod's ROM, or rom(port). data(port): the plugin's data as the port ships it, or None."""
+    from .model import finding
+
+    def run(port):
+        from collections import namedtuple
+        from romjudge import attacks as A
+        table = namedtuple("Rows", "rows")
+        rules, ability = A.plugin_data(data(port) if data else {})
+        got = A.compare(rom(port) if callable(rom) else rom, lambda name: table(port.table(name)), rules, ability=ability)
+        return [finding("damage", v.what, f"ability:{v.ability}", "high" if v.what == "differs" else "medium",
+                        f"ability {v.ability} (attack {v.spell:02X} {v.name}): {'' if v.ratio is None else f'x{v.ratio:.2f}: '}{v.text}",
+                        ability=v.ability, spell=v.spell)
+                for v in got if v.what in ("differs", "unknown")]
+    return run
+
+
 REPORT_BAD = (r"Traceback \(most recent call last\)", r"^\s*warning:", r"^\s*error:", r"\bskipped\b", r"\bfailed\b",
               r"not found")      # a porter's report line that says something was left out
