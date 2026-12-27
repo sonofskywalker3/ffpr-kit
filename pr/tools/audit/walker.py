@@ -359,16 +359,21 @@ def _error(block):
     return "logged " + (said.split("] ", 1)[-1].split("Il2CppException: ")[-1][:110] + " " + where.split(" (")[0].split(" [0x")[0][:110]).strip().replace("; ", ", ")
 
 
+OVER = "[snesev] end its game ended"        # (SnesEventRunner: the VM's event when its game goes)
+
+
 def read_log(path):
     """{case id: [record lines]} from a run's log (the game's lines "[walk] walk done ID | line; line"), with the first
-    error the game logged while the case ran ("logged ...": its words, and where it came from)."""
-    out, error, block = {}, None, None
+    error the game logged while the case ran ("logged ...": its words, and where it came from), and "over" when the
+    game was over in the middle of the case's event."""
+    out, error, block, over = {}, None, None, False
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if line.startswith("["):
                 error, block = error or _error(block), [line] if line.startswith("[Error") else None
             elif block is not None:
                 block.append(line)
+            over = over or OVER in line
             if "[walk] walk " not in line:
                 continue
             m = DONE.search(line.rstrip())
@@ -377,7 +382,9 @@ def read_log(path):
                                    [x.strip() for x in m.group(3).split("; ") if x.strip()])
                 if error:
                     out[m.group(2)].append(error)
-                error = None
+                if over:
+                    out[m.group(2)].append("over")
+                error, over = None, False
     return out
 
 
@@ -629,6 +636,8 @@ def judge(seed, case, lines, records, reads, full=None):
     if best is None:
         return "confirmed", f"no SNES record to set it against; in the game ({how}): {gave or 'nothing'}"
     e, diffs = best
+    if diffs and "over" in lines:       # (a party too weak for the fight, or a scene that ends the game where the SNES's goes on)
+        diffs = ["the game was over before the event was (a fight the walker lost? play it again)"]
     if not diffs:
         return "harmless", f"in the game ({how}) it leaves what the SNES event {e} leaves ({gave or 'nothing given'})"
     return "confirmed", f"in the game ({how}) against SNES event {e}: " + "; ".join(diffs)

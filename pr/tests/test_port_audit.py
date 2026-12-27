@@ -1321,6 +1321,10 @@ class StartCases(Tmp):
                                          "--- BEGIN ---\n  at Last.Map.Other.Run (int x) [0x0]\n[Error  : Unity] another\n"
                                          "[Info   :Host] [walk] walk done c0001 | members 1; placeless 5; up 2\n")
         got = walker.read_log(log)
+        lost = write(self.tmp, "lost.log", "[Info   :Host] [snesev] end its game ended\n"
+                                           "[Info   :Host] [walk] walk done c0000 | battle; map 189 3 4\n"
+                                           "[Info   :Host] [walk] walk done c0001 | battle\n")
+        self.assertEqual(walker.read_log(lost), {"c0000": ["battle", "map 189 3 4", "over"], "c0001": ["battle"]})
         self.assertEqual(got["c0000"], ["members 1,2", "cell 3,4"])
         self.assertEqual(got["c0001"][-1], "logged Exception: NullReferenceException: b at Last.Map.Other.Run")
         g = walker.game_shape(got["c0001"])
