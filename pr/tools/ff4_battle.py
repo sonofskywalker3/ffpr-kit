@@ -263,6 +263,8 @@ def settings(port, rules):
     result = {"ff4_battle": out}
     if rules.get("tally"):
         result["battle_tally"] = tally(port, rules["tally"])
+    if rules.get("wide_numbers"):
+        result["wide_numbers"] = True
     if rules.get("any_gear"):
         r = rules["any_gear"]
         users = {port.idm.item(i): who for i, who in r.get("users", {}).items()}
