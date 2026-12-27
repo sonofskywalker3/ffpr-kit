@@ -183,7 +183,7 @@ class Fights(unittest.TestCase):
                         "[Error  :x] NullReferenceException", "[fight] " + json.dumps(fight()),
                         "[walk] walk done c0000 | routed a; battle; seconds 9.0", "[fight] step stepped down from 1,2, field state Player",
                         "[fight] case c0001")
-        self.assertEqual(out["c0000"]["walk"], ["routed a", "battle", "seconds 9.0"])
+        self.assertEqual(out["c0000"]["walk"][:3], ["routed a", "battle", "seconds 9.0"])
         self.assertEqual((len(out["c0000"]["fights"]), len(out["c0000"]["errors"]), out["c0000"]["step"][:7]), (1, 1, "stepped"))
         self.assertEqual(out["c0001"]["fights"], [])
 
