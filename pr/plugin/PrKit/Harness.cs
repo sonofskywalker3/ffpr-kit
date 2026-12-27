@@ -1743,7 +1743,8 @@ namespace PrKit
         // flakes); checked every 15 frames, living members only (a KO stays a KO)
         static bool keepAlive, keepFit;
 
-        // the statuses that stop a member acting or aiming, KO among them
+        // the statuses that stop a member acting or aiming, KO among them (with these go all the game counts as fallen,
+        // Condition.GameOverTarget: Omega sends the party out of the battle one by one)
         static readonly Last.Defaine.ConditionType[] Disabling =
         {
             Last.Defaine.ConditionType.UnableFight, Last.Defaine.ConditionType.Mineralization, Last.Defaine.ConditionType.SlowlyMineralization,
@@ -1758,10 +1759,11 @@ namespace PrKit
         {
             var p = u?.BattleUnitDataInfo?.Parameter;
             if (p == null) return false;
-            var has = new HashSet<Last.Defaine.ConditionType>();
-            if (p.CurrentConditionList != null) foreach (var c in p.CurrentConditionList) if (c != null) has.Add((Last.Defaine.ConditionType)c.ConditionType);
+            HashSet<Last.Defaine.ConditionType> has = new HashSet<Last.Defaine.ConditionType>(), fallen = new HashSet<Last.Defaine.ConditionType>();
+            if (p.CurrentConditionList != null) foreach (var c in p.CurrentConditionList) if (c != null)
+                    { has.Add((Last.Defaine.ConditionType)c.ConditionType); if (c.GameOverTarget != 0) fallen.Add((Last.Defaine.ConditionType)c.ConditionType); }
             bool changed = false;
-            foreach (var t in Disabling) if (has.Contains(t)) { cc.InterruptRemoveCondition(u, t); changed = true; }
+            foreach (var t in Disabling.Union(fallen)) if (has.Contains(t)) { cc.InterruptRemoveCondition(u, t); changed = true; }
             if (p.CurrentHP < p.ConfirmedMaxHp()) { p.CurrentHP = p.ConfirmedMaxHp(); changed = true; }
             return changed;
         }

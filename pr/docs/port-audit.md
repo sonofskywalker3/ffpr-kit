@@ -317,8 +317,9 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
   under `keepalive fit`, the frame clock at `turbo 4`. The monsters keep their own HP and nothing ends the battle but
   the game. An event the game doesn't come back from (the last fight, its ending) is the last of its launch, played to
   the end of the battle. When the party's blows have hurt nobody for 20 s of the game (three images of a monster, where
-  only a hit on all three counts), it makes one attack on everybody; the record's `all` counts them. A battle a
-  monster begins again (`Restart`: Omniscient, at any blow of a weapon) is fought from then on with that attack alone.
+  only a hit on all three counts), it makes one attack on everybody; the record's `all` counts them. After three of
+  those (Omega dodges nearly every blow), and in a battle a monster begins again (`Restart`: Omniscient, at any blow of
+  a weapon), the party fights on with that attack alone.
 - **Where a case starts**: from its trigger as the walker does, except that a step trigger whose object is an NPC's too
   (the floor before one who asks first: Ramuh) is stepped on (`fights.by_cell`), a question with the fight behind "no"
   is answered so (`says_no`), and a fight a countdown starts is waited for after its event (`on_a_clock`). A fight that

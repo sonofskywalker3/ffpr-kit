@@ -68,6 +68,7 @@ namespace PrKit
         const float Unhurt = 20f;           // game seconds of blows that hurt nobody before the party hits everybody
         const float SlideIn = 12f;          // ... a monster may take to slide into the picture the first time
         const float Between = 4f;           // ... between two of those attacks in a battle fought without blows
+        const int Misses = 3;               // so many of those attacks, and the rest of the battle is fought without blows
         static bool on, auto, flee, registered;
         static int count;
         static string caseName = "";
@@ -247,7 +248,7 @@ namespace PrKit
             bool done = false;
             if (who != null) HitAll(battle, who, foes, ref done);
             if (!done) return;
-            f.All++;
+            if (++f.All >= Misses) f.NoBlows = true;
             Harness.Note($"fight {f.N}: {(f.NoBlows ? "no blows" : $"nobody hurt for {Unhurt:0} s")}, an attack on all");
         }
 
