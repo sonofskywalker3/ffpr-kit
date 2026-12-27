@@ -60,6 +60,7 @@ namespace PrKit.Ff4
         static readonly List<Rider> riders = new List<Rider>();
         static HashSet<int> castAfter = new HashSet<int>(), muted = new HashSet<int>();
         static readonly HashSet<int> cast = new HashSet<int>();                          // the weapons' spells
+        static readonly HashSet<IntPtr> hit = new HashSet<IntPtr>();                     // whom the last blow at them didn't miss
         static readonly Dictionary<IntPtr, int> struck = new Dictionary<IntPtr, int>();  // what the blow and its casts did so far
         static int together;
         static IntPtr repeated;      // the act that is itself the second one
@@ -185,7 +186,7 @@ namespace PrKit.Ff4
                 SnesRegen.Acted(who, act.abilityList[0]);
                 if (raises.TryGetValue(ability, out string life)) Raise(life);
                 if (hero == null) return;
-                SnesThief.Mug(hero, ability, Targets(act));
+                SnesThief.Mug(hero, ability, Targets(act).Where(u => hit.Contains(u.BattleUnitDataInfo?.Parameter?.Pointer ?? IntPtr.Zero)));
                 bool second = act.Pointer == repeated;
                 repeated = IntPtr.Zero;
                 Casts(act, who, hero, ability);
@@ -220,7 +221,11 @@ namespace PrKit.Ff4
             }
         }
 
-        internal static void Struck(CharacterParameterBase target, int damage) => struck[target.Pointer] = Math.Max(0, damage);
+        internal static void Struck(CharacterParameterBase target, bool missed, int damage)
+        {
+            if (missed) hit.Remove(target.Pointer); else hit.Add(target.Pointer);
+            struck[target.Pointer] = missed ? 0 : Math.Max(0, damage);
+        }
 
         // what a weapon's cast may still do to who was struck
         internal static int Within(CalcControllerProvider calc, int value)

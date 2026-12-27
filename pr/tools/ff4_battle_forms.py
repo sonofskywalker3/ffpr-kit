@@ -24,7 +24,8 @@ def forms(port, rows, rules):
     where, counts = seats(port)
     through = rules.get("through", {})
     return {**{k: v for k, v in does.items() if v}, "seats": where, "counts": counts,
-            "guarded": [party(b) for b in rules.get("guarded", ())], 
+            "guarded": [party(b) for b in rules.get("guarded", ())],
+            "ghosts": sorted(pid for pid, b in port.battles.items() if b.get("transparent")),
             "through": {"items": rows.contents(*through.get("items", ())),
                         "abilities": sorted(row for slot in through.get("attacks", ()) for row in rows.rows_of(slot))}}
 
