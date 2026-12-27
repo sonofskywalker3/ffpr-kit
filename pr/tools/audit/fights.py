@@ -33,7 +33,7 @@ from audit.events import Events                                          # noqa:
 from audit.model import finding                                          # noqa: E402
 
 SECONDS = 240       # real seconds the walker gives each part of a case, its battle not counted
-GONE = 3.0          # game seconds a living monster may go undrawn or off the picture (a form changing, a move's own fade)
+GONE = 5.0          # game seconds a living monster may go undrawn or off the picture (a form changing, a move's own fade: Pantera splits in 4)
 TURNS = 6           # batches a port's fights get: one the game doesn't come back from takes the rest of its launch with it
 SLOTS = range(1, 10)
 LINE = re.compile(r"\[fight\] (case \S+|step .*|\{.*\})\s*$")

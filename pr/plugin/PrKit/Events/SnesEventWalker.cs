@@ -643,6 +643,7 @@ namespace PrKit.Events
                             if (player != null && stand is { } own) Place(fc, own.X, own.Y);
                             else if (player != null)
                                 player.transform.position = new Vector3(hit.transform.position.x, hit.transform.position.y, player.transform.position.z);
+                            if (player != null) ToFloorOf(fc, hit, CellOf(fc, hit));
                         }
                         catch (Exception) { }
                         int routed = SnesEventRouter.Routed;
