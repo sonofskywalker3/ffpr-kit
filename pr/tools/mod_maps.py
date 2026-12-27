@@ -1288,7 +1288,7 @@ class Builder:
             R.put_objects(ent, layer, objects)
         os.makedirs(dest, exist_ok=True)
         with open(here, "w", encoding="utf-8") as f:
-            json.dump(ent, f, ensure_ascii=False)
+            f.write(json.dumps(ent, ensure_ascii=False))
         folder = rel.split("/")
         R.add_keys(out, group, self.keys_name, [(f"{pr}/entity_default", f"{'/'.join(folder[:-1])}/{pr}/entity_default")])
 

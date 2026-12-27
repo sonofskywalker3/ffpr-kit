@@ -431,6 +431,70 @@ def port_item_effects(van, mod, tables, sp):
     return {"item": ch} if ch else {}
 
 
+ITEM_TARGETS = 0x0E   # a consumable record's targeting byte, as a spell's byte 0
+
+
+class _Targets:
+    def __init__(self, targets):
+        self.targets = targets
+
+
+def port_item_targets(van, mod, tables, sp):
+    """Who a mod's consumable can be used on, from its targeting byte (byte 14) where the mod changed it. The rows
+    kept the PR's own range: a mod that makes every consumable but Dried Meat one-side-only ($03, the readme:
+    items "hard-coded not to work on enemies") still let a Potion or Phoenix Down aim at a monster
+    (range 7, as vanilla's $01). The byte goes through the spells' learned byte -> range table (vanilla's Antdot,
+    Remedy and Regen are $03: one ally); the menu range follows the battle one where the row is usable there."""
+    ch = set()
+    for iv, ib in zip(S.items(van), S.items(mod)):
+        if (ib.id < 0xE8 or ib.type != "item" or iv.raw[ITEM_TARGETS] == ib.raw[ITEM_TARGETS]
+                or not (ib.raw[0] & (ITEM_BATTLE | ITEM_MENU))):   # unusable (a mod's Scrap): its row stays
+            continue
+        m = M.item(ib.id)
+        if not m or m[0] != "item" or m[1] not in tables["item"].rows:
+            continue
+        row, t = tables["item"][m[1]], _Targets(ib.raw[ITEM_TARGETS])
+        was = (row["renge_id"], row["battle_renge_id"], row["menu_renge_id"])
+        for col in ("renge_id", "battle_renge_id"):
+            if row[col] != "0":
+                setv(row, col, sp.range_for(col, t, row[col]), ch)
+        if row["menu_renge_id"] != "0" and row["battle_renge_id"] != "0":
+            setv(row, "menu_renge_id", row["battle_renge_id"], ch)
+        now = (row["renge_id"], row["battle_renge_id"], row["menu_renge_id"])
+        if now != was:
+            log(f"item {m[1]} ({ib.name.strip()}): targets ${iv.raw[ITEM_TARGETS]:02X} -> ${ib.raw[ITEM_TARGETS]:02X}, "
+                f"ranges {'/'.join(was)} -> {'/'.join(now)}")
+    return {"item": ch} if ch else {}
+
+
+def port_item_use(van, mod, tables):
+    """Where a mod's consumable can be used, from byte 0 (bit 5 battle, bit 6 menu) where the mod took a use away.
+    port_item_effects sets it only on the fixed heals it rebuilds, so the rest kept the PR row's functions: a mod
+    that makes X-Potion, X-Ether and Elixir battle only and Scrap (a Sleeping Bag's slot) usable nowhere still
+    let them heal from the menu (Scrap restored the whole party in the field). The row loses that side's
+    function group and range, as vanilla's battle-only Megalixir has none (its renge_id is the side left). A use the
+    mod adds is only logged: it needs a function the row lacks."""
+    ch = set()
+    for iv, ib in zip(S.items(van), S.items(mod)):
+        if ib.id < 0xE8 or ib.type != "item":
+            continue
+        m = M.item(ib.id)
+        if not m or m[0] != "item" or m[1] not in tables["item"].rows:
+            continue
+        row = tables["item"][m[1]]
+        for kind, flag in (("battle", ITEM_BATTLE), ("menu", ITEM_MENU)):
+            if ib.raw[0] & flag or row[f"{kind}_function_group_id"] == "0":
+                if ib.raw[0] & flag and not iv.raw[0] & flag and row[f"{kind}_function_group_id"] == "0":
+                    log(f"item {m[1]} ({ib.name.strip()}): usable in {kind} in the mod, not ported (the row has "
+                        f"no {kind} function)")
+                continue
+            setv(row, f"{kind}_function_group_id", 0, ch)
+            setv(row, f"{kind}_renge_id", 0, ch)
+            other = "menu" if kind == "battle" else "battle"   # renge_id is the side left (Megalixir's, a Tent's)
+            setv(row, "renge_id", row[f"{other}_renge_id"] if row[f"{other}_function_group_id"] != "0" else 0, ch)
+            log(f"item {m[1]} ({ib.name.strip()}): not usable in {kind} (byte 0 ${ib.raw[0]:02X})")
+    return {"item": ch} if ch else {}
+
 def drop_fields(items):
     rs, cs, rd, cd = items
 
@@ -1635,7 +1699,10 @@ def _main(profile):
     # porter's ids move (a mod's Red Bull and Slim Jim, 2026-11-25)
     cures = port_item_cures(mod, tables, sp, getattr(profile, "item_status_cures", ()))
     changed.setdefault("item", set()).update(cures)
-    for name, ids in list(port_item_effects(van, mod, tables, sp).items()) + list(sp.changed.items()):
+    for name, ids in (list(port_item_effects(van, mod, tables, sp).items())
+                      + list(port_item_targets(van, mod, tables, sp).items()) + list(sp.changed.items())):
+        changed.setdefault(name, set()).update(ids)
+    for name, ids in port_item_use(van, mod, tables).items():
         changed.setdefault(name, set()).update(ids)
     # spells' element sets no vanilla spell has: after every other attribute group, so those keep their ids
     for name, ids in sp.add_element_groups().items():

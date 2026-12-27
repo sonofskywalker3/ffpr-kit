@@ -1302,23 +1302,45 @@ class HostCommandsTest(unittest.TestCase):
         self.assertEqual(EV.vehicle_ops(0xA1, bytes([1]), mn), None)
         if os.path.exists(EV.F5.vanilla_rom_path()):
             # world 0 is the PR's map 1 (offset 0): the ship, then the airship slot drawn as the ship (graphic 21)
+            # (the vehicle's other rows leave the map first: the SNES has one of each)
             got = EV.vehicle_ops(0xD2, bytes([0x00, 0x54, 0x4F, 0xB5]), mn)
-            self.assertEqual(got[0]["operands"]["iValues"][:5], [2, 1, 84, 79, 0])
+            self.assertEqual(got[-1]["operands"]["iValues"][:5], [2, 1, 84, 79, 0])
+            self.assertEqual({o["mnemonic"] for o in got[:-1]}, {"LoseVehicle"})
             got = EV.vehicle_ops(0xD2, bytes([0x02, 0x57, 0x69, 0xD5]), mn)
-            self.assertEqual(got[0]["operands"]["iValues"][:5], [17, 19, 87, 105, 0])
+            self.assertEqual(got[-1]["operands"]["iValues"][:5], [17, 19, 87, 105, 0])
             self.assertIsNone(EV.vehicle_ops(0xD2, bytes([0x40, 1, 1, 0xB5]), mn))   # not a world map
 
 
+    def test_teleport(self):
+        """Teleport's return spot: the bit of a map command that says to note it, and the world map's arrival points."""
+        import types
+        import ff5_events as EV
+        import snes_event_common as SEC
+        for op in ("E0", "E1", "E3"):
+            arg = next(a for a in EV.dialect()["ops"][op]["args"] if a[0] == "parent")
+            self.assertEqual(arg[1:], ["b", {"at": 2, "mask": 0x40, "shift": 6}])
+        fe = types.SimpleNamespace(g=EV, points=lambda name: [(1, 12, 7), (0, 3, 3)])
+        maps = {"0": {"rooms": [{"id": 1, "name": "Map_10010", "dx": 2, "dy": 1}, {"id": 9, "name": "Map_x", "dx": 0, "dy": 0}]},
+                "40": {"rooms": [{"id": 2, "name": "Map_20010", "dx": 0, "dy": 0}]}}
+        added = {"1": [{"point": 50, "x": 22, "y": 31, "snes_map": 0}, {"point": 51, "x": 5, "y": 5, "snes_map": 40}]}
+        self.assertEqual(SEC.FrontEnd.world_arrivals(fe, maps, added), {"0": [[10, 6, 1, 1], [20, 30, 1, 50]]})
+
     def test_party_and_sound(self):
-        """B7 (a character joins or leaves) -> the PR's named party SysCalls; D0 (the sound driver's interrupts) ->
+        """B7 (a character joins or leaves) -> the kit's own SysCall (PartyPlaces.cs); D0 (the sound driver's interrupts) ->
         per-track volume in the event host, and PR StopBGM / StopSE commands."""
         import ff5_events as EV
         import port_ff5
         mn = port_ff5.script_op
-        self.assertEqual(EV.party_ops(bytes([0x0B]), mn)[0]["operands"]["sValues"][0], "パーティ加入：ファリス")
-        self.assertEqual(EV.party_ops(bytes([0x80]), mn)[0]["operands"]["sValues"][0], "パーティ離脱：バッツ")
-        self.assertEqual(EV.party_ops(bytes([0x0C]), mn)[0]["operands"]["sValues"][0], "パーティ加入：クルル")
+        self.assertEqual(EV.party_ops(bytes([0x0B]), mn)[0]["operands"]["sValues"][0], "KIT:member +4")
+        self.assertEqual(EV.party_ops(bytes([0x80]), mn)[0]["operands"]["sValues"][0], "KIT:member -1")
+        self.assertEqual(EV.party_ops(bytes([0x0C]), mn)[0]["operands"]["sValues"][0], "KIT:member +5")
         self.assertIsNone(EV.party_ops(bytes([0x07]), mn))
+        self.assertEqual([EV.party_call(t) for t in ("KIT:member +4", "KIT:member -5", "KIT:learn 3")], [3, 0x84, None])
+        full, krile = frozenset((0, 1, 2, 3)), frozenset((0, 1, 4, 3))
+        self.assertEqual(EV.party_after(full, 0x0C), krile)                    # she takes Galuf's place
+        self.assertEqual(EV.party_after(krile, 0x02), krile)                   # and is still the one there
+        self.assertEqual(EV.party_after(full, 0x84), frozenset((0, 1, 3)))      # either name takes out who is there
+        self.assertEqual(EV.party_after(frozenset((0,)), 0x02), frozenset((0, 2)))
         self.assertEqual(EV.dialect()["ops"]["D0"]["prim"], "sound_driver")
         self.assertEqual(EV.spc_ops(bytes([0x81, 0x80]), mn), {"ops": [], "bgm_fade": [0.0, 2.1298]})
         self.assertEqual(EV.spc_ops(bytes([0x80, 0x1F]), mn), {"ops": [], "bgm_fade": [1.0, 0.2662], "se_fade": [1.0, 0.2662]})

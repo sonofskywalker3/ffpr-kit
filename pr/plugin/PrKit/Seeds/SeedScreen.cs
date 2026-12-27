@@ -1040,8 +1040,8 @@ namespace PrKit.Seeds
             GUI.Box(R(w - 250, 10, 236, 40), C(""), sPanel);
             Label(w - 244, 10, 218, 40, corner, sCorner ??= Style(24, Color.white, TextAnchor.MiddleRight));
             if (Timer.CornerRace() is not (string text, int sign)) return;
-            GUI.Box(R(w - 440, 10, 186, 40), C(""), sPanel);
-            Label(w - 434, 10, 168, 40, text, sign < 0 ? sAhead ??= Style(20, new Color(0.55f, 1f, 0.55f), TextAnchor.MiddleRight)
+            GUI.Box(R(w - 490, 10, 236, 40), C(""), sPanel);
+            Label(w - 484, 10, 218, 40, text, sign < 0 ? sAhead ??= Style(20, new Color(0.55f, 1f, 0.55f), TextAnchor.MiddleRight)
                 : sign > 0 ? sBehind ??= Style(20, new Color(1f, 0.6f, 0.55f), TextAnchor.MiddleRight) : sEven ??= Style(20, Color.white, TextAnchor.MiddleRight));
         }
 
@@ -1064,8 +1064,9 @@ namespace PrKit.Seeds
             if (!Open && Time.unscaledTime < toastUntil && toast != "")
             {
                 FindFont();
-                GUI.Box(R((w - 900) / 2, 30, 900, 48), C(""), sPanel);
-                Label((w - 900) / 2 + 20, 30, 860, 48, toast, LeftValue());
+                float y = Timer?.CornerText() != null ? 58 : 30;    // clear of the clock and the gap beside it
+                GUI.Box(R((w - 900) / 2, y, 900, 48), C(""), sPanel);
+                Label((w - 900) / 2 + 20, y, 860, 48, toast, LeftValue());
             }
             if (!Open) { DrawCorner(w); return; }
             if (editing != null && e != null) EditKeys(e);

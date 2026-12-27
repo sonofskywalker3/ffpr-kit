@@ -34,7 +34,8 @@ why).
 | `native` | event-VM ports | a scene, reward or trigger of the remaster's that still runs beside the mod's events |
 | `rooms` | event-VM ports | an SNES map the player can get to that no PR room stands for; a warp with no arrival, or one on another cell; a PR door that leads elsewhere than its SNES exit |
 | `rewards` | event-VM ports | a reward slot nothing gives, or that two things give |
-| `compare` (`snes`) | FF V event-VM ports | every event a player can start, run on the SNES and on the port's VM: flags, map, fights, gil and rewards that differ |
+| `compare` (`snes`) | FF V event-VM ports | every event a trigger, a timer or an item starts, every way it can go, run on the SNES and on the port's VM: flags, map, fights, gil, rewards, questions and a game that is over that differ, what the event leaves behind it (`left-*`: party, vehicles, timer, who is hidden, a dark picture), and an event nobody could compare (`unrecorded`) |
+| `lasting` (part of `compare`) | the same | such a state that only a later event takes back, and a way for the player to get out with it still on that the SNES doesn't have |
 
 `columns` and `native` report candidates: a porter or a mod may leave something on purpose. `compare` reports facts
 about the SNES game (it found that FF V's `gil_add` gives ten times its operand).
@@ -59,6 +60,91 @@ log); `open_port(folder)` returns a `model.Port`, with `under=[...]` for a rando
 ports a fixed FF VI mod and writes what `columns` reads. The profiles in the mod repositories are the examples:
 `cd_audit.py` (Career Day), `wc_audit.py`, `bc_audit.py`, `bnw_audit.py`, `ted_port_audit.py`.
 
+## Every way an event goes
+
+The recorder plays an event as a player would, with what the event waits for given to it (`snes_ff5.Hands`), and the
+offline VM is given the same. One way to play one event is a `snes_ff5.Play`:
+
+- **answers**: a yes/no question (`F0`), an inn's offer (`AD`) and the name a mod's own command asks for (`name_check`: the name
+  it compares, or the one that is there). The first run takes the first answer to everything; the port's run says how many
+  questions came, and each is then played the other way too, with what is asked behind it.
+- **draw**: the number every random draw (`F1`) of the event gives, one play for each it can give.
+- **gil**: what the party has: a new game's, and enough for an inn that asks more.
+
+A shop is left without buying. An event runs until it ends, stands still at one command for `STILL` frames or takes `BUDGET`
+of them; one that ends the game (the credits, a game over) is `over` there. The baseline's key of a play other than the
+plain one has the play behind the event: `snes/flags/event:<digest>-a1` (answered no), `-d2` (each draw 2), `-a0-g50500`
+(yes, with 50500 gil).
+
+**An event that isn't compared fails the run**: `unrecorded`, high, with the command the SNES run stood at. First teach the
+recorder to get past it. Where it can't, play the event in the game (`walk --event N`), judge it against its own
+commands, and put the key in the baseline with why the recorder can't and what the game showed. An event with more
+than `MOST` ways is said the same way.
+
+A long shown timer is the remaster's own in FF V (`ff5_events.TIME_UP`), and its script stands in for the event: the VM's run
+isn't what plays there. That script is read instead, for the one thing those events do: the game is over at its end.
+
+## What an event leaves behind it
+
+An event can set every flag right and still leave the player wrong: a party member who should have gone, a vehicle that
+stands where it was, a party nobody sees. Until 2026-12-26 `compare` scored flags, the last map, fights, gil and rewards
+only and named the rest beside a flag difference, so such an event passed. Now both sides' states at the event's end are
+read and set side by side (`audit/left.py`), each kind its own rule:
+
+| Rule | What | On the SNES (FF V's RAM, `snes_ff5.state`) | Counts as |
+|---|---|---|---|
+| `left-party` | who is in the party | the four slots at `$0500` (Krile sits in Galuf's) | high |
+| `left-riding` | the vehicle the party rides | `$0ADC` | high; low in a room, where the party walks whatever it says |
+| `left-vehicles` | where the other vehicles stand | `$0ADD`, 4 bytes each | high |
+| `left-timer` | the timer: its event, whether it shows, the frames left | `$0AFB` | high; the frames may differ by the event's own length |
+| `left-hidden` | the party isn't drawn | `$0BBD` | high |
+| `left-people` | which people of the map are drawn | each object's flags, `$1485` on | medium; info when only a switch did it |
+| `left-dark` | the picture is black once its fade is over | `$0B43`, `$0B45` | high; info when the trigger under the party goes on and fades in |
+| `left-tint` | a colour stays over the picture | `$0B44`, `$0B46` | medium; info while the port draws no tints (the dialect's `limit`) |
+
+The port's side isn't the game: the offline VM writes down each act of the event that lasts (`vmrun`'s `acts`), and
+`left.play` works out what they leave, from the state the SNES run started with. What a PR command does to a state is
+`snes_ff5.Facts`, from the porter's own tables (`ff5_events`), so a vehicle or a party call the porter adds is
+known there too. What the engine does by itself (a warp lights the picture and draws the people by their switches)
+is written once at the top of `left.py`.
+
+What it can't tell, so nothing is said about it:
+
+- **The circle mask** over the picture (`$1690` on) is recorded and not compared: the port draws circles its own way.
+- **Tints** are read on the SNES; the port draws none, so each is said and doesn't count.
+- **Every mix of answers and draws at once.** An event with two draws gets the same number for both.
+- **Where a run starts.** The recorder always starts on foot, with Bartz, Lenna, Galuf and Faris and a New Game's
+  vehicles and flags. An event that takes the party's vehicle away, or one that goes by who is there, is only seen from there.
+- **Whether the remaster's commands do what the table says** (that a boarding call boards, that a black fade stays over a
+  map change) is the game's to show: the walker or a test batch.
+
+### States that last (`lasting`)
+
+Most of the Worlds Collide port's bugs were a state one scene set and a later scene undid, carried out of the stretch
+between the two (`tools/wc_state_audit.py` is that mod's own list). `audit/lasting.py` is the rule for any event-VM port. For each event
+whose run in the port leaves part of the party behind, a vehicle on no map, a timer, or the party or the picture
+unseen, it walks from the map the event ends on, through the exits and through every event that doesn't take the state
+back, and looks for a way to a world map: walking out, the Warp spell on a map where it works, an item whose use
+runs an event (Career Day's WarpShard, the package's `item_events`, with the maps that refuse it).
+
+- `way-out` (high): the player can get out in the port and not on the SNES. The remaster has its own say on where Warp works
+  (`map.csv`'s `moving_availability`; the SNES has a bit in the map's properties), so this is where the two can part.
+- `as-snes` (info): the SNES has a way out as well. The mod's own doing; read it when a player reports such a state.
+
+A party or a vehicle that no event near gives back isn't a stretch, but the story moving on, and isn't listed. The walk ignores the
+flags an event needs and the walls in a room, so "no way out" is sure and a way out is a place to look at.
+
+`tests/test_audit_left.py` holds the check to its job: a made-up port that leaves everything right passes, and each undo or party
+change taken out of it makes the audit command end with 1.
+
+### The records
+
+A record (`compare.record_path`) now also keeps the RAM the states are read from (`snes_ff5.WINDOWS`), raw, so a later reading of
+it needs no new recording. `snes_ff5.VERSION` is in the file's name (`<key>.v3.json`, with the play behind the key:
+`<key>-a1.v3.json`): a checkout with an older recorder goes on using its own files in the shared folder. Raise it when `WINDOWS`
+or what the recorder does changes. `FINISHED` is the oldest version whose finished, plain plays are still good (`compare.kept`),
+so teaching the recorder more doesn't cost every event again.
+
 ## In the train
 
 `data/regress.json` (the workshop) runs a mod's audit as the last step of its seed check, in a checkout of the mod
@@ -74,6 +160,7 @@ mod's event anyway, where a warp really lands. The walker plays them, many to a 
 into the gate.
 
     python -B tools/cd_audit.py walk [--only NAME ...] [--machine laptop+cd] [--limit N] [--dry] [--event N ...]
+    python -B tools/cd_audit.py walk --starts [STATE ...] [--event N ...]      (see "Start states")
 
 That one command, port by port: runs the audits, takes every high or medium finding that has no evidence yet,
 records the SNES events the cases are set against, builds the host DLL from this kit (`kit.py build-all --only
@@ -95,7 +182,7 @@ New Game of the port, and one case after another.
 | `look` | `native/unfired` with nothing on the cell | the room is loaded and the objects within 2 cells listed | never: the record is the evidence that nothing answers there |
 | `routed` | a `snes` difference on a routed trigger, `--event N` or `--trigger M:X,Y` | its PR object's action, or for a step trigger answered by cell one step onto the cell, from the flags the SNES run started with | the game agrees with the SNES |
 
-`--event N` plays an SNES event whether a finding names it or not (from the trigger `compare` starts it at) and
+`--event N[:ANSWERS]` plays an SNES event whether a finding names it or not (from the trigger `compare` starts it at) and
 prints what the game did beside the verdict: the way to look at one event in the game. `--trigger M:X,Y` (or
 `@FILE`, a JSON list of `[map, x, y]`) plays the trigger at that cell of SNES map M, whatever answers it, against the
 event of its case list that does the most: the proof that a trigger the port answers itself starts in the game.
@@ -104,6 +191,7 @@ The game's side is the harness command `snesev walk` (`PrKit/Events/SnesEventWal
 
     snesev walk base                                   the story state every case starts from (after New Game)
     snesev walk start ID MAP POINT SNESMAP e<entity>|c<x>,<y>|enter [bits=HEX] [set=+N,-N] [face=D] [secs=N] [near=X,Y]
+                      [party=ID,..] [down=ID,..] [leader=ID] [keep]
     snesev walk status                                 "walk ID: <phase>", then "walk done ID | line; line; ..."
 
 A case puts the game back (a fight ended, a scene ended, the remaster's story and chest flags, the party, the bag,
@@ -144,11 +232,15 @@ asked by hand never showed (`snesev talk e<entity>` asks by hand still: no proof
 says no side let the party in and the router was asked for the cell. `own nothing answers` is a step no event took, `own action started`
 one the remaster's own object took, `stuck the party can't step on the cell` a cell the room's collision closes.
 
-What the walker can't do: it starts every case from a New Game's story state, so a script that needs a later state
-is `absent` or ends at once (the same state a ported game is in unless one of the remaster's own scenes ran); the
-party stands on the object's own cell; a question is answered with its first choice; jobs, spells and abilities
+What the walker can't do: it starts every case from a New Game's story state (or that one with another party, "Start
+states" below), so a script that needs a later state is `absent` or ends at once (the same state a ported game is in unless one of the remaster's own scenes ran); the
+party stands on the object's own cell; a question is answered with its first choice unless the case says otherwise (a
+finding behind another answer, or `--event 166:1`: event 166, answered no; the answer is given to the VM, the game's own
+window isn't pressed); jobs, spells and abilities
 gained by one case stay for the next (the party, the bag and the gil are put back). A scene that leaves the field in
-its own state with nothing running is `stuck the field's state is Event`, and ends at the next case's room load.
+its own state with nothing running is `stuck the field's state is Event`, and ends at the next case's room load. `stuck the
+interpreter never let go of <script>` is a script whose end failed inside the game (FF V: nobody in the place of the one
+who walks for the party): the game takes no script after it, so the walker frees it for the next case.
 
 A run of one port: about 90 s to launch, install and start a New Game, then 4-6 s for a case that only loads a room
 (`look`, `enter`, an object that isn't there) and 6-30 s for one that plays a scene or a fight (a scripted fight is
@@ -165,6 +257,67 @@ missing.
 Two NPCs on one cell are story variants, one shown at a time. A `routed` case takes the one whose case list holds
 the event and sets the show flags that way (`walker.shown`: its own on, the others of the cell off), because the
 router gives the cell's talk to the first NPC shown.
+
+### Start states
+
+Most scenes that broke in a finished port broke for the party the player brought, not for the scene: one that waits
+for somebody who left, adds a fifth member or takes away somebody who was never there. A New Game's party shows none of
+that, so `walk --starts` plays the scenes that can depend on who is there from the parties a player can really bring.
+It is a module of the game's (`Profile.party`; FF V: `tools/audit/party_ff5.py`), read from the package:
+
+- **The scenes** (`scenes`): every event a trigger starts that adds or removes a character, moves, shows or hides one's
+  figure (by the figures the package names on that map), or asks or changes something of one by number (HP, MP, a
+  status, their data, a name). What an event does decides, not what the story says it is about.
+- **The parties** (`parties`): from a New Game, every party scene whose trigger's flags can stand is run on the party
+  until nothing new comes out, in any order, because the order of a seed's checks is open. That gives each party with
+  the shortest way to it, and for each party scene the parties it can meet. A party nothing makes is never played.
+- **The plays** (`plays`), each a start state's name and its scenes:
+
+| State | Party | Scenes |
+|---|---|---|
+| `full` | the New Game's | all of them: what the others are held to |
+| `krile` | Krile where Galuf was | all but the party scenes she can't meet |
+| `trio` | Faris away (asleep at Tule's inn), Bartz knocked out, Lenna walking for the party | the same |
+| `tower-NNN` | a part of the party alone in the Fork Tower | the tower's |
+| `walks-N` | the fullest one the scene can meet, with character N walking for it | each scene that sends N away (or puts Krile in Galuf's place) |
+| `chainN`, `chainN-krile` | whatever the scene before left | the party scenes one after another on the way to each party and back, with nothing put back between |
+
+`party=` puts a party together the way the port's own scenes do: New Game's four in their places, Krile through the
+change that makes Galuf's record hers, then whoever is away leaves and their place stays empty. `down=` knocks out,
+`leader=` picks who walks, and `keep` starts a case from what the last one left: no story state, party or flags put
+back. The party is level 60 in these runs: a member alone at level 1 falls to a boss's first blow, and the case then says
+that the game was over before the event was. A chain is never split between launches. A party that can't be put back between two cases ends the case as
+`walk error`, not as a result. The record gains `members 1,2,5,4` (who is
+there, in order), `placeless N` (with the player, in no place of the party), `down N` and `up N`, `cell X,Y`, and the
+first `[Error` line the game logged while the case ran.
+
+The SNES record of a start (`party_ff5.records`) comes from the same recorder: the start's own event commands (B7, BB)
+run behind the New Game's, the scenes before it run in their order, then the scene itself. One with a fight stands in
+a chain with its party and flag commands alone. The verdict is `against_snes`'s with three more questions: is the same
+party there in the same order, are the same members knocked out, and does the party end on the same cell as it does
+from `full` (the SNES doesn't care who walks in front; one step to the side is the way in, no difference). A scene
+whose last warp leaves the party on another step trigger starts that one at once, on the SNES and in the game
+(`party_ff5.goes_on`): both events are run for the record. Evidence is kept as `start/<state>/event:<N>`.
+
+**An end on another cell, often off the map (`86,-32`), is the figure of whoever walks.** A script of the remaster moves
+the party's figures, one per member there when it starts, and at its end the party stands where the figure of whoever
+walks for it stands. That figure is also the character's own (`-2` is Lenna's), so a scene that sends her aside takes the
+party with her when she walks; and somebody who takes over in the middle of a script has a figure nobody placed. FF V's
+`PartyPlaces.cs` lets the first member walk in such a scene (the SNES's party is Bartz there) and places whoever takes
+over; a game whose player can't pick who walks has neither fault.
+
+`--only DIR` takes a port folder as it is (one made before a fix, to see its fault again), kept out of the evidence;
+`--blind` plays without a graphics device, faster on a machine that other runs share (a second of game time takes 60
+frames, and with graphics three games at once draw 10 to 45): the way to play these, since nothing here is judged by a
+picture. Leave the clock at the runner's own: at `turbo 3` a New Game never loads its first map, and the game's white
+flash (`Flash`) never ends, so its scene never does.
+`--dll FILE` takes a host build made already; `--logs FILE ...` judges the run logs of the same cases again without
+playing them. All of a seed's starts: about 600 cases. Name the states to queue them one by one (`--starts full`, then
+`--starts krile`, ...): each is a batch of its own, and other runs get the machine in between.
+
+**A scene that names no character isn't on the list.** A line somebody of the party speaks is only text in both games:
+it shows with or without them. The ending isn't either: its fights, scenes, credits and closing pictures run for minutes
+and end on the title screen, so it is played on its own, to the title, from a party with Galuf and from one with Krile.
 
 Before the walker, `native` cuts its own list: a trigger or NPC the mod left exactly as the original game has it
 (the same cell, case list and events, byte for byte: `ff5_events.vanilla_triggers`, from the two ROMs) is
@@ -229,6 +382,12 @@ One PR object can stand for several of these (an NPC and the step cell before it
 remaster made one object). The router takes the one whose case list runs an event now, and among several the step cell
 the party stands on (`SnesEventRouter.Pick`).
 
+An object acts for the cell it stands on. Where the remaster made one object of two step triggers side by side, a step
+on the cell it doesn't stand on started nothing, or its event came a cell late, when the other had none to run (Career
+Day: nine events, among them the quake timer before the Fork Tower's last tablets). `FrontEnd.untie_beside` takes that tie away, and the cell is a
+step cell as in the table. A tie to such an object left in a package is `native/unfired`. Not where the room's own walls
+close the cell, and not for a button object with an NPC on its cell (pressed from the step cell, it starts that cell's event).
+
 An object only stands for a trigger where the player can meet it. The remaster keeps many of a room's objects on story
 layouts (`ev_*.json`) which the room's load script adds, or hides, by its own scenario flags, and a port sets none of
 those but the package's `native_flags`. `tools/room_layouts.py` (`Layouts`, any game's) walks the load script under the
@@ -256,6 +415,7 @@ NPC keeps the show switch of its own script (`npc_switch`). The package lists bo
 - Beyond Chaos's `tests/test_bc_events.py` runs its scripts in Worlds Collide's `tests/test_wc.py` script machine, so
   it only runs in the workshop; its audit leaves it out.
 - `compare` is FF V only. An FF IV or FF VI event-VM port needs its own recorder (`snes_ff5.py` is the pattern: a
-  scratch start that runs one event, and the RAM it changed).
+  scratch start that runs one event, the RAM it changed, `state()` and `Facts` for what it leaves). `left.py` and
+  `lasting.py` are any game's.
 - Only the walker plays the game, and only FF V event-VM candidates (`native`, `snes`): `columns` lists
   candidates, and a choice is answered one way.
