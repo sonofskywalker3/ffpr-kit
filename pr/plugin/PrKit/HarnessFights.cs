@@ -16,7 +16,7 @@ namespace PrKit
     //   fights on [auto]     every battle from now on is written down; auto: the party fights by auto battle, asked for
     //                        again whenever a form or a script turned it off, with an attack on every monster at once
     //                        whenever its blows have hurt nobody for a while (a game that has one: Ff5/HarnessFights.cs)
-    //   fights flee on|off   the party runs from each battle once it plays, as with the escape keys held (off: it fights)
+    //   fights flee on|off   the party runs from each battle once it plays, the two escape keys held (off: it fights)
     //   fights off           no more
     //   fights               the battle under way as JSON, else the last one ("none" before any)
     //   fights clear         the count starts again
@@ -88,7 +88,7 @@ namespace PrKit
                 case "case":
                     caseName = a.Length > 1 ? a[1] : "";
                     if (now != null) now.Held = true;
-#if PRKIT_PORTS
+#if PRKIT_PORTS && (FF4_BUILD || FF5_BUILD)
                     Events.SnesEventWalker.Command(new[] { "walk", "stop" });      // (the case before never came to its end)
 #endif
                     Kit.Info("[fight] case " + caseName);
@@ -171,7 +171,7 @@ namespace PrKit
             var integ = Last.Interpreter.Integrator.Instance;
             string script = MapScripts.MainCoreAlive(integ) ? integ.scriptName ?? "" : "";
             if (script.Length > 0 && !f.Scripts.Contains(script)) f.Scripts.Add(script);
-            if (flee) Last.UI.BattleUIManager.Instance?.SetIsAEscape(true);
+            if (flee) { if (Time.frameCount % 20 == 0) Harness.HoldKey("pageup+pagedown", 24); }
             else if (auto && Time.frameCount % 20 == 0) FightOn();
             f.StillNow += Time.deltaTime;
             f.Still = Math.Max(f.Still, f.StillNow);
