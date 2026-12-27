@@ -1593,6 +1593,28 @@ def _register(out, group, name, map_id, script_id, like, sc, map_row, extras=(),
     return assets
 
 
+def add_layers(tm, wanted):
+    """The tile layers a room draws on ({name: its rows of gids}), added to a PR tilemap where it has none by that name:
+    many of the game's maps leave out a layer they don't use (a cave without a CeilLayer...)."""
+    have = set()
+
+    def names(ls):
+        for lay in ls:
+            if lay.get("type") == "tilelayer":
+                have.add(lay["name"])
+            names(lay.get("layers", []))
+    names(tm["layers"])
+    group_layer = next((lay for lay in tm["layers"] if lay.get("type") == "group" and lay.get("layers")), None)
+    for n in LAYERS:
+        if n in wanted and n not in have and group_layer:
+            proto = next(lay for lay in group_layer["layers"] if lay.get("type") == "tilelayer")
+            new = _tilelayer(proto, wanted[n])
+            new["name"], new["id"] = n, tm.get("nextlayerid", 100)
+            tm["nextlayerid"] = new["id"] + 1
+            group_layer["layers"].append(new)
+            group_layer["layers"].sort(key=lambda lay: LAYERS.index(lay["name"]) if lay["name"] in LAYERS else 9)
+
+
 def write_map(out, group, name, map_id, script_id, like, room, objects, tilesets=None, map_row=None,
               keep_backdrop=True):
     """A new map `name` (Map_<group number>_<n>) in `group`, made like the PR map `like` (its layer
@@ -1620,24 +1642,7 @@ def write_map(out, group, name, map_id, script_id, like, room, objects, tilesets
                 lay.update(_tilelayer(lay, layers.get(lay["name"]) or [[0] * room.width for _ in range(room.height)]))
             redo(lay.get("layers", []))
     redo(tm["layers"])
-    # every layer the room draws, even where `like` has none (a cave without a CeilLayer...)
-    have = set()
-
-    def names(ls):
-        for lay in ls:
-            if lay.get("type") == "tilelayer":
-                have.add(lay["name"])
-            names(lay.get("layers", []))
-    names(tm["layers"])
-    group_layer = next((lay for lay in tm["layers"] if lay.get("type") == "group" and lay.get("layers")), None)
-    for n in LAYERS:
-        if n not in have and any(any(r) for r in layers.get(n, [])) and group_layer:
-            proto = next(lay for lay in group_layer["layers"] if lay.get("type") == "tilelayer")
-            new = _tilelayer(proto, layers[n])
-            new["name"], new["id"] = n, tm.get("nextlayerid", 100)
-            tm["nextlayerid"] = new["id"] + 1
-            group_layer["layers"].append(new)
-            group_layer["layers"].sort(key=lambda lay: LAYERS.index(lay["name"]) if lay["name"] in LAYERS else 9)
+    add_layers(tm, {n: layers[n] for n in LAYERS if any(any(r) for r in layers.get(n, []))})
     with open(os.path.join(src, "collision.json"), encoding="utf-8") as f:
         coll = json.load(f)
 
@@ -1738,20 +1743,28 @@ def clone_map(out, src_pr, name, map_id, script_id, objects, map_row=None, patch
     return _register(out, group, name, map_id, script_id, src_pr, _map_script(src, src_pr, name), map_row, extras, rows)
 
 
+def with_atlases(tilesets, patch, group):
+    """A PR map's "tilesets" with those of the map group's atlases that a patch ({cell: (refs stack, collision)}) draws from
+    and the map lacks."""
+    out = list(tilesets or ())
+    for name in sorted({r[0] for refs, _ in patch.values() for r in refs if r} - {atlas_of(ts) for ts in out}):
+        entry = _group_entry(name, group) if group else None
+        if entry is not None:
+            out.append(dict(copy.deepcopy(entry), firstgid=max(t["firstgid"] + t["tilecount"] for t in out)))
+    return out
+
+
 def _put_patch(tm, coll, patch, group=None, level="GroundObject"):
     """Cells of a PR tilemap and its collision redrawn: {(x, y): (refs stack, collision)}. An atlas of the map's
-    group the map didn't use joins its "tilesets"; a ref on any other keeps the map's tile on that layer.
+    group the map didn't use joins its "tilesets"; a ref on any other keeps the map's tile on that layer. A layer the
+    map left out is added when the patch draws on it.
     A room the game made for a scene alone has no collision layer: a patch that opens floor there gives it one, all
     wall but for the patch, on the level its doors and arrivals are on (`level`: object_layer)."""
+    tm["tilesets"] = with_atlases(tm["tilesets"], patch, group)
     first = {atlas_of(ts): ts["firstgid"] for ts in tm["tilesets"]}
-    for name in sorted({r[0] for refs, _ in patch.values() for r in refs if r} - set(first)):
-        entry = _group_entry(name, group) if group else None
-        if entry is None:
-            continue
-        entry = dict(copy.deepcopy(entry), firstgid=max(t["firstgid"] + t["tilecount"] for t in tm["tilesets"]))
-        tm["tilesets"].append(entry)
-        first[name] = entry["firstgid"]
     W = tm["width"]
+    empty = [[0] * W for _ in range(tm["height"])]
+    add_layers(tm, {n: empty for i, n in enumerate(LAYERS) if any(refs[i] and refs[i][0] in first for refs, _ in patch.values())})
 
     def put(ls):
         for lay in ls:

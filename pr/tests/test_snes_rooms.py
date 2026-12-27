@@ -182,6 +182,16 @@ class TilePlan(unittest.TestCase):
         self.R._put_patch(tm, coll, {(2, 1): ((0, 0, 0, 0), 0)})
         self.assertEqual([lay["data"] for lay in coll["layers"]], [[1, 1, 1, 1, 0, 0]])
 
+    def test_a_patch_on_a_layer_the_room_left_out(self):
+        """Many rooms have no BottomLayer or CeilLayer: cells drawn there bring the layer (they were black holes)."""
+        ground = {"id": 3, "name": "GroundLayer", "type": "tilelayer", "width": 2, "height": 2, "data": [5, 5, 5, 5]}
+        tm = {"tilesets": [{"name": "a", "firstgid": 1, "tilecount": 9}], "width": 2, "height": 2, "nextlayerid": 7,
+              "layers": [{"id": 1, "name": "TileGroup", "type": "group", "layers": [ground]}]}
+        coll = {"id": 6, "name": "CollisionGroup", "type": "group", "layers": []}
+        self.R._put_patch(tm, coll, {(1, 0): ((("a", 2), 0, 0, ("z", 1)), 1)})
+        self.assertEqual([(lay["name"], lay["id"], lay["data"]) for lay in tm["layers"][0]["layers"]],
+                         [("BottomLayer", 7, [0, 3, 0, 0]), ("GroundLayer", 3, [5, 0, 5, 5])])
+
 
 class AtlasVariants(unittest.TestCase):
     """One atlas name can be another image in each map group: a tile learned there never stands for this group's."""

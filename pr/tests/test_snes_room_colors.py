@@ -109,7 +109,7 @@ class Redrawn(unittest.TestCase):
         self.assertEqual(R.atlas_of({"name": "map024"}), "map024")
 
     def test_an_atlas_of_the_group_joins_the_map(self):
-        tm = {"width": 2, "tilesets": [tiles("map105", "map105", 1)], "layers": [one_layer(n, 2, 1) for n in R.LAYERS]}
+        tm = {"width": 2, "height": 1, "tilesets": [tiles("map105", "map105", 1)], "layers": [one_layer(n, 2, 1) for n in R.LAYERS]}
         coll = {"layers": [one_layer("coll", 2, 1)]}
         R._group_entries["a test's group"] = {"map024": tiles("map024", "map024", 1)}
         try:
