@@ -5,6 +5,8 @@ using System.Linq;
 using HarmonyLib;
 using Last.Data.User;
 using Last.Defaine.User;
+using Last.Entity.Field;
+using Last.Interpreter;
 using Last.Management;
 using Last.Map;
 using Corps = Last.Interpreter.Instructions.External.Corps;
@@ -25,6 +27,8 @@ namespace PrKit.Ff5
     //   - in a scene with the members' own figures, or one that changes the party, the first one there walks (the SNES's
     //     party is Bartz: event command B1 02), and the player's pick again after it. To the remaster "the party" and the own
     //     figure of whoever walks are one figure: a scene that sent Lenna aside took the party with her;
+    //   - who takes over walking inside a script stands where the one before them stood (the remaster places the figures of
+    //     those who are there when a script starts, and nobody else's: the party ended off the map);
     //   - joining when present and leaving when absent do nothing (the remaster throws for somebody it never met).
     public static class PartyPlaces
     {
@@ -37,6 +41,7 @@ namespace PrKit.Ff5
         static readonly Dictionary<int, int> left = new();
         static int walked, standIn;
         static bool scene;          // a scene plays: the first one there walks
+        static FieldEntity stood;   // the figure of who walked last, while nobody does (one leaves, then another joins)
 
         public static void Enable(Harmony h)
         {
@@ -71,6 +76,7 @@ namespace PrKit.Ff5
         // whoever walks then can change; within one the remaster goes on with the figure it began with.
         static void Scene(Events.PrScriptBuilder script)
         {
+            stood = null;
             if (scene) return;
             var places = PartyRecords.Places();
             int walks = Walks(places);
@@ -95,14 +101,35 @@ namespace PrKit.Ff5
             var places = PartyRecords.Places();
             if (places.Contains(Galuf) && places.Contains(Krile)) Native.SecededCharacter(Galuf, false);
             int walks = Walks(PartyRecords.Places());
+            var before = Figure() ?? stood;
             string did = args[0][0] == '+' ? Join(who) : Leave(who);
             did += Walk(walks, PartyRecords.Places());
+            Stand(before);
             return $"{Command} {args[0]}: {did}; party {string.Join(",", PartyRecords.Places())}";
         }
 
         // who walks for the party: the remaster keeps their place
         static int Walks(List<int> places) =>
             SaveMapManager.Instance?.SaveData is { } map && map.PlayableCharacterCorpsId is var at && at >= 0 && at < places.Count ? places[at] : 0;
+
+        // the figure that is the party in the script that runs (nobody walks: none)
+        static FieldEntity Figure() =>
+            Walks(PartyRecords.Places()) != 0 && Integrator.Instance is { entityAccessor: { } field } script
+                ? field.GetFieldEntity(script.GetPartyLeaderPuppetEntityID()) : null;
+
+        // Whoever walks now stands where the figure of who walked before stands, as the remaster's scripts place them
+        static void Stand(FieldEntity before)
+        {
+            var now = Figure();
+            stood = now == null ? before : null;
+            if (now == null || before == null || now.Pointer == before.Pointer) return;
+            now.OverwriteEntityPosition(before);
+            Integrator.Instance.CopyEntityLayer(now, before);
+            now.LookAt(before.GetNormalizedDirectionVector());
+            if (!before.gameObject.activeInHierarchy) return;
+            now.Show();
+            before.Hide();
+        }
 
         // After a change, was: who walked before it. The remaster picks somebody itself when that one leaves, but not while the
         // whole party is gone for a moment (one leaves, then another joins): at the script's end it then finds nobody in the
