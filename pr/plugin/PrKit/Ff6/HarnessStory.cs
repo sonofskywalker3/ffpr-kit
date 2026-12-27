@@ -41,6 +41,7 @@ namespace PrKit.Ff6
                 "would pick (0 = the first choice); no argument: the menus answered so far and the answers left");
             Harness.Register("story", Story, "story [flags CAT:I=V ... | undo | join ID ... | leave ID ...]: a story-state fixture: set story flags " +
                 "(the values before remembered; undo puts them back) and party members, then warp into a room (tools/story_layers.py)");
+            Harness.Register("veldtopen", VeldtOpen, "veldtopen: every fight the Veldt can have, as after meeting each party elsewhere (a new game's Veldt has none)");
             Harness.Register("storyteach", Teach, "storyteach <character status id> <ability id> [level]: teach an ability to a recruited character in memory (a level under 100: partly learned)");
             Harness.Register("storyskill", ReadSkill, "storyskill <character status id> <ability id>: read learned copies in the save list and command menu");
             Harness.Register("storyprogress", Progress, "storyprogress [seconds steps]: read or stage playtime and steps in memory");
@@ -162,7 +163,7 @@ namespace PrKit.Ff6
 
         // A new game has met nobody, so its Veldt draws nothing ("no party here"): every fight of its list, as after
         // meeting each party elsewhere.
-        internal static string VeldtOpen(string[] args)
+        static string VeldtOpen(string[] args)
         {
             var beast = Last.Map.Encount.BeastFieldEncount.Instance();
             int known = beast?.targetGroupPartyIdTable?.Count ?? 0;
