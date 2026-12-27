@@ -339,7 +339,7 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
 
 - **What it plays**: each event a trigger, an item or the New Game starts that fights (events that do the same count
   once, `--every` plays them all), a battle group's rarer formation as a case of its own, every monster-in-a-box, and
-  the rarer formation of a box (put straight into a battle). The first `--whole` seeds in full; a later seed only the
+  the rarer formation of a box (`box:ROOM:eN:second`: put straight into a battle). The first `--whole` seeds in full; a later seed only the
   line-ups no earlier one had, since its porter and its battle scripts are the same. `--beside SEED` names seeds
   played before: only what they don't have.
 - **How**: the mod's script gives the party (Career Day: four of level 99, a Ragnarok each). They fight by auto battle
@@ -370,7 +370,8 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
   and waits until what that sets off (a way out of the room) is over. The walker puts the party on the one it talks to,
   who can stand in a wall: there the step is tried from the cells within two of it, and the line says so.
 - **Two floors in one room**: each has walls of its own, and the party keeps the floor of the way in it came by. The
-  walker takes it to the floor of the case's trigger (`floor GroundLayer to UpperLayer` in the record); `snesev floor
+  walker takes it to the floor of the case's trigger (`floor GroundLayer to UpperLayer` in the record), for a trigger
+  without an object to the floor whose walls let somebody step on it (Istory Falls); `snesev floor
   [upper|ground|bottom]` reads it, with the objects near it, or sets it. `snesev walkable` knows people and objects only,
   not walls; `snesev steps X Y` tells from which sides the walls let the party onto a cell (the game's own route
   search), and the walker steps onto a trigger from such a side. `hold=N` keeps the direction pressed for N frames, as
@@ -380,7 +381,8 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
   also owns the step before him (an NPC trigger of that object itself) is talked to.
 - **What is a fault** (`fights.judge`): another party or other monsters than the port's; a living monster undrawn or
   off the picture for 5 s (Pantera splits in 4; one just raised has 12 s: its HP is back before the raise is shown); an end other than a win; the event's end against the SNES's record of it
-  (`walker.against_snes`); a reward that came more than once; a party that can't walk afterwards, or can't leave the
+  (`walker.against_snes`); a reward that came more than once; more EXP than all its monsters are worth together (one
+  its friends raise again pays once); a party that can't walk afterwards, or can't leave the
   cell it stepped on.
 - **What a picture can't show**: a boss's stats. `--data` runs the column audit (`tools/audit/ff5.py`) over the seeds'
   monsters: the first port kept the game's attack count on 79 of a seed's bosses, and nobody had noticed.
