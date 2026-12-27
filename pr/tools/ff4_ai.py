@@ -199,7 +199,7 @@ def more(game, rows, species):
         "stats": [bytes((r["multiplier"], r["percent"], r["base"])).hex() for r in game.img.read("monsterAttackDefense")],
         "songs": {str(s): bgm for s, bgm in sorted(SM.load()[0].items())},
         "species": {str(bit): s for bit, s in sorted((species or {}).items())},
-        "flees": {str(rows(m.id)): m.defense[1] for m in game.monsters() if rows(m.id) and not m.props["boss"] and m.defense[1]},
+        "flees": {str(row): m.defense[1] for m in game.monsters() for row in rows(m.id) if not m.props["boss"] and m.defense[1]},
         "flee": FLEE, "commands": {str(c): a for c, a in COMMANDS.items()},
     }
 
@@ -232,6 +232,10 @@ def package(mod, van, idm, line_key, chars=None, port=None, species=None):
             return b"|".join(parts)
         if body(t, s) != body(vt, v.props["script"]) or body(t, c) != body(vt, v.props["counter"]) or t["cond_hp"] != vt["cond_hp"]:
             changed.append(pid)
+        egg = getattr(port, "eggs", {}).get(m.id)            # the same monster, met in its egg
+        if egg:
+            monsters[str(egg)] = monsters[str(pid)]
+            changed += [egg] * (pid in changed)
     ab = abilities(van, idm)
     if port:
         ab.update({slot: port.spell_row(slot) for slot in range(0xC0) if port.spell_row(slot)})
@@ -243,7 +247,7 @@ def package(mod, van, idm, line_key, chars=None, port=None, species=None):
         "nothing": NOTHING, "fight": FIGHT, "status": dict(STATUS),
         "lines": {str(n): line_key(n) for n in range(256)},
         "characters": {str(k): v for k, v in (chars or {}).items()},
-        "run": changed, **more(game, row_of, species),
+        "run": changed, **more(game, lambda i: [r for r in (row_of(i), getattr(port, "eggs", {}).get(i)) if r], species),
     }
     return {"version": 1, "game": "ff4", "dialect": dialect}, changed
 

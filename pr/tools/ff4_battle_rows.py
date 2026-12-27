@@ -61,7 +61,7 @@ class BattleRows:
         content = self.table("content")
         values = {"mes_id_name": "None", "mes_id_battle": "None", "mes_id_description": "None", "icon_id": 0, "type_id": 4, "type_value": ability}
         if text is not None:
-            values["mes_id_name"] = self.key(f"ABILITY_{ability}", text)
+            values["mes_id_name"] = self.key(f"ABILITY_{ability}", text) if text else "None"
         elif like is not None:
             row = next((r for r in content.rows.values() if r["type_id"] == "4" and r["type_value"] == str(like)), None)
             if row:
@@ -69,7 +69,7 @@ class BattleRows:
         return content.add(values)
 
     def ability(self, copy_of, name=None, **columns):
-        """A new ability row; name None: the copied one's."""
+        """A new ability row; name None: the copied one's, "": nothing is shown."""
         t = self.table("ability")
         new = t.add(columns, copy_of=copy_of)
         t.set(new, "sort_id", new)
@@ -262,9 +262,9 @@ class BattleRows:
     # --- monsters ---------------------------------------------------------------------------------
     def thefts(self, slots=3):
         """What Steal can take from each monster: the first things of its drop list."""
+        from ff4_battle import monsters_of
         t = self.table("monster")
-        for m in self.port.mod.monsters():
-            row = self.port.monster_row(m.id)
+        for m, row in monsters_of(self.port):
             if row not in t.rows:
                 continue
             for k in range(slots):

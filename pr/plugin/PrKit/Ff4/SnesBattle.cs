@@ -14,6 +14,7 @@ namespace PrKit.Ff4
     // nothing here is hooked. Each rule stands in a file of its own (Snes*.cs) and takes its part of the block:
     //   hit_limit         the most one hit does (SnesFight)
     //   fight             the SNES's own arithmetic for a weapon's hit (SnesFight)
+    //   blows             {monster: {"elements", "conditions"}}: what a monster's plain blow carries (SnesFight)
     //   sweeps            {ability: {...}}: the attacks on every monster at once
     //   monsters, mixed   how the monsters evade blows and spells; battles whose monsters are put together anew (SnesMonsters)
     //   swings            how many swings a hand shows (SnesSwings)
@@ -24,6 +25,10 @@ namespace PrKit.Ff4
     //   regen             the party-wide healing over time (SnesRegen)
     //   opening, late     an act before anyone's, battles the party starts late in (SnesOpening)
     //   pass_turn         a key that lets a fighter's turn go by (SnesPassTurn)
+    //   magnetism         the maps where metal gear stops its wearer (SnesMagnet)
+    //   growth            items that raise several numbers for good (SnesGrowth)
+    //   auto              battles that play themselves (SnesAuto)
+    //   forms             monsters that come, turn into others or can't be touched (SnesForms)
     // Harness: `ff4battle` (what is on), `ff4calc` (every calculated hit with its inputs).
     public static class SnesBattle
     {
@@ -55,6 +60,10 @@ namespace PrKit.Ff4
                 Part("regen", () => SnesRegen.Apply(h));
                 Part("salve", () => SnesSalve.Apply(h));
                 Part("pass turn", () => SnesPassTurn.Apply(h));
+                Part("forms", () => SnesForms.Apply(h));
+                Part("auto", () => SnesAuto.Apply(h));
+                Part("magnetism", () => SnesMagnet.Apply(h));
+                Part("growth", () => SnesGrowth.Apply(h));
                 return null;
             });
         }

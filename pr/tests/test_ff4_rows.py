@@ -40,7 +40,7 @@ class WholeVanilla(unittest.TestCase):
             cls.van = SP.unheader(f.read())
         cls.port = p = whole(cls.van, cls.van)
         p.run(write=False, only=["port_spells", "add_items", "port_items", "port_monsters", "port_formations", "port_encounters",
-                                 "port_shops", "port_bestiary"])
+                                 "port_shops", "port_bestiary", "port_levels"])
 
     def other(self, table, *columns):
         """The PR's own rows of a table the port gave another number in one of these columns."""
@@ -52,6 +52,13 @@ class WholeVanilla(unittest.TestCase):
                                     "intelligence", "throw_flag", "two_handed_flag", "magnetic_force", "wear_function_group_id"), [])
         self.assertEqual(self.other("armor", "defense", "evasion_rate", "ability_defense", "ability_evasion_rate", "strength", "agility",
                                     "vitality", "parts_group_id", "magnetic_force", "wear_condition_group_id", "resistance_species"), [])
+
+    def test_the_late_levels_pick_from_the_roms_gains(self):
+        # the PR has the ROM's eight picks of each character, with 0 where the ROM takes a point away
+        mine, base = self.port.mm.table("parameter_set").rows, self.port.gd.table("parameter_set").rows
+        self.assertEqual(len(mine), len(base))
+        for i, r in base.items():
+            self.assertEqual({c: int(v) for c, v in r.items()}, {c: max(0, int(v)) for c, v in mine[i].items()}, i)
 
     def test_world_battles_are_the_remasters(self):
         sets = [f"monster_set{k}{x}" for k in range(1, 9) for x in ("", "_rate")]

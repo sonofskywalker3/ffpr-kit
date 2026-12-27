@@ -179,6 +179,8 @@ def build(rom_path=None, gd=None, verbose=True):
                   min_score=6.6, pair_score=used),
          "ability", "spells", threshold=6.0)
 
+    out["spells"]["131"] = 214                        # Hatch, which only the PR's own scripts for the eggs name
+
     # characters: CharProp slots -> character_status rows
     cs = list(gd.table("character_status"))
 

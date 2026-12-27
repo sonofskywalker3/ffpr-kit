@@ -125,6 +125,48 @@ class Vanilla(unittest.TestCase):
         bosses = {str(self.port.monster_row(m.id)) for m in self.port.van.monsters() if m.props["boss"]}
         self.assertFalse(bosses & set(d["flees"]))
 
+    def test_monsters_that_come_later(self):
+        from ff4_battle_forms import forms
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from test_ff4_rows import whole
+        port = whole(self.rom, self.rom)
+        port.run(write=False, only=["port_spells", "port_monsters", "port_formations"])
+        rows, party = BattleRows(port), port.mm.table("monster_party").rows
+        got = forms(port, rows, {"guarded": [0x1B6], "through": {"items": [0xC8]}})
+        self.assertEqual((got["guarded"], got["through"]["items"]), ([0x1B7], [port.content_of_item(0xC8)]))
+        hiding = 0
+        for pid, b in port.battles.items():
+            where, counts = got["seats"][str(pid)], got["counts"][str(pid)]
+            self.assertEqual(len({s[0] for s in where}), len(b["monsters"]), pid)
+            self.assertLessEqual(len(where), sum(counts[:3]))
+            for m, (slot, row, kind) in zip(b["monsters"], where):
+                self.assertEqual(int(party[pid][f"monster{slot}"]), 0 if m.get("hidden") else row, pid)
+                self.assertLessEqual(kind, m["type"])
+                if m.get("place"):
+                    k, x, y = m["place"]
+                    for axis, name, n in (0, "x", x), (1, "y", y):
+                        at = port.CELL_FEET[slot][axis] + port.OFFSET_PX[axis] * int(party[pid][f"monster{slot}_{name}_position"])
+                        self.assertAlmostEqual(at, port.CELL_FEET[k][axis] + port.OFFSET_PX[axis] * n, delta=0.5)
+            hiding += any(m.get("hidden") for m in b["monsters"])
+        self.assertGreater(hiding, 40)
+        calls = port.mm.table("ability").rows[got["call"][0]]
+        self.assertEqual((calls["battle_function_group_id"], calls["process_prog"]), (str(rows.function_group((19,))), "None"))
+
+    def test_battles_that_play_themselves(self):
+        from ff4_battle_forms import autos
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from test_ff4_rows import whole
+        port = whole(self.rom, self.rom)
+        port.run(write=False, only=["port_spells", "port_monsters", "port_formations"])
+        got = autos(port, BattleRows(port), {"own": 14, "twin": 0x5E})
+        self.assertEqual(sorted(map(int, got)), [236, 239, 241, 244, 246, 254, 436, 437])
+        self.assertEqual([a["command"] for a in got["241"]["acts"]], [26, 1])                       # Yang: Kick, Fight
+        self.assertEqual([a["ability"] for a in got["244"]["acts"]], [port.spell_row(s) for s in (0x26, 0x1F, 0x25, 0x22, 0x2F)])
+        self.assertEqual((got["436"]["who"], len(got["436"]["acts"]), got["436"]["own"][3]),
+                         (14, 4, {"command": 18, "ability": port.spell_row(0x5E)}))
+        self.assertEqual(got["437"]["own"][1]["item"], port.content_of_item(0xC8))
+        self.assertNotIn("own", got["244"])
+
     def test_thefts(self):
         self.rows.thefts()
         t, base = self.port.mm.table("monster").rows, GAME.table("monster").rows

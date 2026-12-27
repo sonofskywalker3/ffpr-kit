@@ -6,6 +6,7 @@ using System.Text.Json;
 using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Last.Battle;
+using Last.Data;
 using Last.Data.Master;
 using Last.Data.User;
 using Last.Defaine;
@@ -15,9 +16,11 @@ namespace PrKit.Ff4
 {
     // What an act of the party brings with it beside its own calculation, as a mod's code adds it on the SNES ("acts" of
     // the port's "ff4_battle"; ids are the PR's, `when` an event switch, `unless` one that must be clear):
-    //   "casts": {"after": [ability..], "muted": [condition type..], "weapons": {"<content>": {"chance": 70, "ability": 900}}}
-    //        a weapon that struck casts its spell on the same target, `chance` of 100, the right hand's first
+    //   "casts": {"after": [ability..], "muted": [condition type..], "together": 16383, "weapons": {"<content>": {"chance": 70, "ability": 900}}}
+    //        a weapon that struck casts its spell on the same target, `chance` of 100, the right hand's first; the blow and
+    //        its casts do `together` to one target at most
     //   "own_hp": {"<ability>": {"divide": 1, "back_row_half": true}}     that spell does what its caster has left in HP
+    //   "by_stat": {"<ability>": "Intelligence"}     that healing counts this number of its caster's, not the one of its school
     //   "instead": [{"ability": 174, "held": [content..], "act": 901}]    another act while one of those is in hand,
     //              [{"ability": 330, "boss": true, "act": 902}]            or when it is aimed at a boss
     //   "aims": {"<ability>": [character_status..]}                       it goes to those members, whomever it was aimed at
@@ -48,6 +51,7 @@ namespace PrKit.Ff4
 
         static readonly Dictionary<int, Cast> casts = new Dictionary<int, Cast>();
         static readonly Dictionary<int, OwnHp> ownHp = new Dictionary<int, OwnHp>();
+        static readonly Dictionary<int, string> byStat = new Dictionary<int, string>();
         static readonly Dictionary<int, Price> prices = new Dictionary<int, Price>();
         static readonly Dictionary<int, HashSet<int>> again = new Dictionary<int, HashSet<int>>();
         static readonly List<(int Ability, HashSet<int> Held, bool Boss, int Act)> instead = new List<(int, HashSet<int>, bool, int)>();
@@ -55,6 +59,9 @@ namespace PrKit.Ff4
         static readonly Dictionary<int, string> raises = new Dictionary<int, string>();
         static readonly List<Rider> riders = new List<Rider>();
         static HashSet<int> castAfter = new HashSet<int>(), muted = new HashSet<int>();
+        static readonly HashSet<int> cast = new HashSet<int>();                          // the weapons' spells
+        static readonly Dictionary<IntPtr, int> struck = new Dictionary<IntPtr, int>();  // what the blow and its casts did so far
+        static int together;
         static IntPtr repeated;      // the act that is itself the second one
 
         public static string Apply(Harmony h)
@@ -64,9 +71,11 @@ namespace PrKit.Ff4
             {
                 castAfter = SnesBattle.Numbers(c, "after");
                 muted = SnesBattle.Numbers(c, "muted");
+                together = SnesBattle.Number(c, "together", int.MaxValue);
                 foreach (var (weapon, r) in SnesBattle.Rows(c, "weapons"))
                     casts[weapon] = new Cast { Chance = SnesBattle.Number(r, "chance"), Ability = SnesBattle.Number(r, "ability") };
             }
+            cast.UnionWith(casts.Values.Select(x => x.Ability));
             foreach (var (ability, r) in SnesBattle.Rows(acts, "own_hp"))
                 ownHp[ability] = new OwnHp { Divide = Math.Max(1, SnesBattle.Number(r, "divide", 1)), BackRowHalf = SnesBattle.Flag(r, "back_row_half") };
             foreach (var (ability, r) in SnesBattle.Rows(acts, "prices"))
@@ -81,6 +90,8 @@ namespace PrKit.Ff4
                 instead.Add((SnesBattle.Number(r, "ability"), SnesBattle.Numbers(r, "held"), SnesBattle.Flag(r, "boss"), SnesBattle.Number(r, "act")));
             if (acts.TryGetProperty("aims", out var to))
                 foreach (var p in to.EnumerateObject()) aims[int.Parse(p.Name)] = SnesBattle.Numbers(to, p.Name);
+            if (acts.TryGetProperty("by_stat", out var by))
+                foreach (var p in by.EnumerateObject()) byStat[int.Parse(p.Name)] = p.Value.GetString();
             if (acts.TryGetProperty("raises", out var up))
                 foreach (var p in up.EnumerateObject()) raises[int.Parse(p.Name)] = p.Value.GetString();
             foreach (var r in SnesBattle.List(acts, "riders"))
@@ -168,6 +179,7 @@ namespace PrKit.Ff4
                 var hero = Hero(who);
                 SnesBattle.Tell(() => $"act {Harness.Who(who)}: ability {ability} type {act.abilityList[0].TypeId}, command {act.Command?.Id ?? 0}, {act.CurrentActType}, " +
                     $"{act.TargetUnitDatas?.Length ?? 0} targets, {act.CurrentTargetType}");
+                SnesForms.Acted(who, ability, Targets(act));
                 Ride(act, who, ability);
                 SnesRegen.Acted(who, act.abilityList[0]);
                 if (raises.TryGetValue(ability, out string life)) Raise(life);
@@ -197,14 +209,26 @@ namespace PrKit.Ff4
             for (int slot = 1; slot <= 2; slot++)
             {
                 int content = SnesFight.Worn(hero, slot)?.ContentId ?? 0;
-                if (!casts.TryGetValue(content, out var cast)) continue;
+                if (!casts.TryGetValue(content, out var spell)) continue;
                 int roll = SnesBattle.Dice(0, 99);
-                bool on = roll < cast.Chance;
-                SnesBattle.Tell(() => $"weapon {content} of {Harness.Who(who)}: {roll} under {cast.Chance}: {(on ? "ability " + cast.Ability : "no cast")}");
+                bool on = roll < spell.Chance;
+                SnesBattle.Tell(() => $"weapon {content} of {Harness.Who(who)}: {roll} under {spell.Chance}: {(on ? "ability " + spell.Ability : "no cast")}");
                 if (!on) continue;
                 var targets = Targets(act).Where(Stands).ToList();
-                if (targets.Count > 0) Queue(who, targets, PrKit.Master.Get<Ability>(cast.Ability), null);
+                if (targets.Count > 0) Queue(who, targets, PrKit.Master.Get<Ability>(spell.Ability), null);
             }
+        }
+
+        internal static void Struck(CharacterParameterBase target, int damage) => struck[target.Pointer] = Math.Max(0, damage);
+
+        // what a weapon's cast may still do to who was struck
+        internal static int Within(CalcControllerProvider calc, int value)
+        {
+            if (value <= 0 || !cast.Contains(calc.ability?.Id ?? 0) || calc.target == null) return value;
+            struck.TryGetValue(calc.target.Pointer, out int before);
+            int now = Math.Min(value, Math.Max(0, together - before));
+            struck[calc.target.Pointer] = before + now;
+            return now;
         }
 
         internal static Il2CppReferenceArray<BattleUnitData> Array(List<BattleUnitData> units)
@@ -276,6 +300,16 @@ namespace PrKit.Ff4
                     if (r.Condition > 0) SnesBattle.Tell(() => $"rider of ability {ability} on {Harness.Who(u)}: condition {r.Condition}");
                 }
             }
+        }
+
+        // healing by another number of its caster's: the SNES's hits, each four times the power and up to half as much again
+        internal static int? Healing(CalcControllerProvider calc)
+        {
+            var a = calc.attack;
+            if (a == null || calc.ability == null || calc.userCharaData == null || !byStat.TryGetValue(calc.ability.Id, out string name)) return null;
+            int stat = name == "Spirit" ? a.ConfirmedSpirit() : a.ConfirmedIntelligence(), power = 4 * calc.ability.StandardValue;
+            int hits = Math.Max(1, SnesFightRules.Hits(Math.Min(255, calc.ability.AccuracyRate + stat / 2), stat / 4 + 1, SnesBattle.Dice));
+            return Math.Min(SnesHitLimit.Now, (power + SnesBattle.Dice(0, Math.Min(255, power / 2))) * hits / SnesMonsters.Shares(calc));
         }
 
         // the damage of a spell that has its own rule; null: the game's

@@ -36,6 +36,7 @@ namespace PrKit.Ff4
         byte[] targeting = Array.Empty<byte>();                                  // SNES attack -> the first byte of its record
         byte[][] stats = Array.Empty<byte[]>();                                  // E9-EB: hits, rate, base
         int nothing = 226, fight = 1, flee;
+        readonly Dictionary<int, int> fights = new Dictionary<int, int>();       // the plain blow of a monster that has another
         public Func<int, int> ElementOf = _ => 0;                                // PR ability -> SNES element bits
 
         public string Game => "ff4";
@@ -66,7 +67,7 @@ namespace PrKit.Ff4
             if (d.TryGetProperty("characters", out var ch)) foreach (var p in ch.EnumerateObject()) charIds[int.Parse(p.Name)] = p.Value.GetInt32();
             foreach (var x in d.GetProperty("run").EnumerateArray()) runs.Add(x.GetInt32());
             if (d.TryGetProperty("moon_maps", out var mm)) foreach (var x in mm.EnumerateArray()) moonMaps.Add(x.GetInt32());
-            foreach (var (table, name) in new[] { (songs, "songs"), (species, "species"), (flees, "flees") })
+            foreach (var (table, name) in new[] { (songs, "songs"), (species, "species"), (flees, "flees"), (fights, "fights") })
                 if (d.TryGetProperty(name, out var map)) foreach (var p in map.EnumerateObject()) table[int.Parse(p.Name)] = p.Value.GetInt32();
             if (d.TryGetProperty("targeting", out var tg)) targeting = Hex(tg.GetString() ?? "");
             stats = Rows(d, "stats");
@@ -143,11 +144,15 @@ namespace PrKit.Ff4
         bool Valid(SnesAiUnit u) => u != null && u.Present && u.Alive && !Status(u, 0, 0xC0) && !Status(u, 2, 0x82) && !Status(u, 3, 0x80);
 
         List<SnesAiUnit> Chars(SnesAiBattle b) => b.PartyUnits.Where(Valid).OrderBy(u => u.Slot).ToList();
-        List<SnesAiUnit> Mons(SnesAiBattle b) => b.Monsters.Where(Valid).OrderBy(u => u.Slot).ToList();
+        List<SnesAiUnit> Mons(SnesAiBattle b) => b.Monsters.Where(Valid).OrderBy(Seat).ToList();
 
-        // the battle's monster groups: each SNES monster type in the order it first appears
+        // where a monster sits in the SNES's formation; without one, as they came
+        static int Seat(SnesAiUnit u) => SnesForms.Order(u.Cell) is int n and >= 0 ? n : u.Slot;
+
+        // the battle's monster groups: the formation's three kinds; without one, each monster in the order it first appears
         int Group(SnesAiBattle b, SnesAiUnit u)
         {
+            if (SnesForms.Kind(u.Cell) is int kind and >= 0) return kind;
             var ids = b.Monsters.OrderBy(x => x.Slot).Select(x => x.PrId).Distinct().ToList();
             return ids.IndexOf(u.PrId);
         }
@@ -278,6 +283,8 @@ namespace PrKit.Ff4
             return abilities.TryGetValue(attack, out int a) ? a : -1;
         }
 
+        int Blow(SnesAiUnit u) => fights.TryGetValue(u.PrId, out int own) ? own : fight;
+
         SnesAiUnit Pick(SnesAiBattle b, List<SnesAiUnit> l) => l.Count == 0 ? null : l[b.Rng.Next(l.Count)];
 
         // SetMonsterTarget: an attack without an F9. The record's bits: 80 meant for the enemy, 40 all of them, none of
@@ -403,14 +410,17 @@ namespace PrKit.Ff4
             }
             if (skipped || cmd < 0 || cmd == 0xE1) { plan.Acts.Add(new SnesAiAct { Ability = nothing }); return !skipped; }
             if (cmd == 0xC5 || cmd == 0xCE) target = Chars(b);   // Dark and Kick strike everyone
-            if (target == null)
+            // whom a "targeting" act singled out comes before everything else (03/B68F)
+            if (SnesForms.Aimed(self.Pr) is List<Last.Battle.BattleUnitData> aimed)
+                target = b.Units.Where(u => u.Pr != null && aimed.Any(x => x.Pointer == u.Pr.Pointer)).ToList();
+            if (target == null || target.Count == 0)
             {
                 target = Default(b, self, cmd == 0xC2 ? attack : -1);
                 if (target != null && target.Count == 0) target = null;
             }
             int ability;
             if (cmd == 0xC2) ability = Ability(attack);
-            else if (cmd == 0xC0) ability = fight;
+            else if (cmd == 0xC0) ability = Blow(self);
             else ability = commands.TryGetValue(cmd, out int a) ? a : fight;
             if (ability < 0) { why.Add($"attack {attack:X2}: no PR ability"); ability = fight; }
             plan.Acts.Add(new SnesAiAct { Ability = ability, Targets = target });
@@ -435,7 +445,7 @@ namespace PrKit.Ff4
             var me = M(b, self);
             if (Status(self, 1, 0x04))   // Berserk: Fight a random character
             {
-                plan.Acts.Add(new SnesAiAct { Ability = fight });
+                plan.Acts.Add(new SnesAiAct { Ability = Blow(self) });
                 plan.Trace = "berserk";
                 return plan;
             }

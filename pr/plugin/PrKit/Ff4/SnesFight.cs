@@ -46,6 +46,7 @@ namespace PrKit.Ff4
         static HashSet<int> doublers = new HashSet<int>();
         static readonly Dictionary<int, int> fixedItems = new Dictionary<int, int>(), criticalRates = new Dictionary<int, int>();
         static readonly List<Pierce> pierces = new List<Pierce>();
+        static readonly Dictionary<int, (HashSet<int> Elements, int[] Conditions)> blows = new Dictionary<int, (HashSet<int>, int[])>();
         static readonly Dictionary<int, Sweep> sweeps = new Dictionary<int, Sweep>();
         static readonly Dictionary<int, Sure> sure = new Dictionary<int, Sure>();
 
@@ -71,6 +72,7 @@ namespace PrKit.Ff4
                             HitRate = SnesBattle.Number(p.Value, "hit_rate"), Critical = SnesBattle.Flag(p.Value, "critical"),
                             NoRows = SnesBattle.Flag(p.Value, "no_rows"), NoEvasion = SnesBattle.Flag(p.Value, "no_evasion"),
                         };
+            foreach (var (monster, r) in SnesBattle.Rows("blows")) blows[monster] = (SnesBattle.Numbers(r, "elements"), SnesBattle.NumberList(r, "conditions"));
             foreach (var (ability, r) in SnesBattle.Rows("sweeps"))
                 sweeps[ability] = new Sweep
                 {
@@ -172,6 +174,7 @@ namespace PrKit.Ff4
                 var a = __instance.attack;
                 var t = __instance.target;
                 if (a == null || t == null) return;
+                if (SnesForms.Untouched(__instance, __result)) return;
                 int ability = __instance.ability?.Id ?? 0;
                 if (sweeps.TryGetValue(ability, out var sweep)) { SweepResult(__instance, __result, sweep, ability); return; }
                 if (BattleUtility.HavePhysicalInvalidationCondition(t.ConfirmedConditionList())) return;   // an image or a barrier took it
@@ -185,6 +188,7 @@ namespace PrKit.Ff4
             if (!on || __result == null) return;
             try
             {
+                if (SnesForms.Untouched(__instance, __result)) return;
                 int ability = __instance.ability?.Id ?? 0;
                 if (sweeps.TryGetValue(ability, out var sweep)) SweepResult(__instance, __result, sweep, ability);
             }
@@ -197,12 +201,13 @@ namespace PrKit.Ff4
             if (!on || __result == null) return;
             try
             {
+                if (SnesForms.Untouched(__instance, __result)) return;
                 int item = __instance.item?.ContentId ?? 0;
                 if (item > 0 && fixedItems.TryGetValue(item, out int damage) && __result.GetHitType() is HitType.Hit or HitType.Critical)
                     __result.SetValue(damage);
                 else if (OwnAmount?.Invoke(__instance) is int amount)
                 {
-                    amount = Math.Clamp(amount, 1, limit);
+                    amount = SnesActs.Within(__instance, Math.Clamp(amount, 1, limit));
                     __result.SetStatus(amount, HitType.Hit, Math.Max(1, __result.GetHitCount()), __result.GetConditions(), false);
                     __result.SetValue(amount);
                 }
@@ -275,9 +280,10 @@ namespace PrKit.Ff4
             int type = Type(calc, hero, right, left, a, species);
             var blow = SnesFightRules.Fight(by, on, element, type, limit, SnesBattle.Dice);
             int damage = blow.Damage;
+            if (hero != null) SnesActs.Struck(t, blow.Missed ? 0 : damage);
 
             var conditions = new Il2CppSystem.Collections.Generic.List<Condition>();
-            if (!blow.Missed && hero != null) Inflict(calc, t, right, left, by.HitRate, on.EvadeRate, blow.Hits, conditions);
+            if (!blow.Missed) Inflict(a, t, hero != null, right, left, by.HitRate, on.EvadeRate, blow.Hits, conditions);
             result.GetConditions()?.Clear();
             result.SetStatus(damage, blow.Missed ? HitType.Miss : blow.Critical ? HitType.Critical : HitType.Hit, blow.Hits, conditions, false);
             result.SetValue(damage);
@@ -330,10 +336,15 @@ namespace PrKit.Ff4
         static readonly int[] VeryWeak = { 0x191, 0x193 }, Weak = { 1 }, Immune = { 0x192 }, Strong = { 2, 4 };
 
         // the elements: very weak first, then weak, immune, strong, as the SNES asks
+        static readonly (HashSet<int> Elements, int[] Conditions) Bare = (new HashSet<int>(), System.Array.Empty<int>());
+
+        static (HashSet<int> Elements, int[] Conditions) MonsterBlow(CharacterParameterBase a) =>
+            blows.TryGetValue(SnesBattle.UnitOf(a)?.GetMonster()?.Id ?? 0, out var b) ? b : Bare;
+
         static int Element(OwnedCharacterData hero, Weapon right, Weapon left, CharacterParameterBase a, CharacterParameterBase t)
         {
             var attack = new HashSet<int>();
-            if (hero == null) attack = Set(a.ConfirmedActiveAttributeList());
+            if (hero == null) attack = MonsterBlow(a).Elements;
             else
                 foreach (var w in new[] { right, left })
                 {
@@ -369,24 +380,20 @@ namespace PrKit.Ff4
             return SnesFightRules.Plain;
         }
 
-        // the weapons' statuses: all of them or none, by what the hit rate has over the evasion; never a boss
-        static void Inflict(CalcControllerProvider calc, CharacterParameterBase t, Weapon right, Weapon left, int hitRate, int evade, int hits,
+        // the statuses of the weapons or of a monster's blow: all of them or none, by what the hit rate has over the evasion;
+        // never a boss
+        static void Inflict(CharacterParameterBase a, CharacterParameterBase t, bool hero, Weapon right, Weapon left, int hitRate, int evade, int hits,
                             Il2CppSystem.Collections.Generic.List<Condition> conditions)
         {
-            var groups = new[] { right, left }.Where(w => w != null && w.AdditionalConditionGroupId > 0).Select(w => w.AdditionalConditionGroupId).Distinct().ToList();
-            if (groups.Count == 0) return;
+            var all = hero ? new[] { right, left }.Where(w => w != null && w.AdditionalConditionGroupId > 0).Select(w => w.AdditionalConditionGroupId).Distinct()
+                                                  .SelectMany(g => GroupMasterUtility.GetConditionMasters(g).ToArray()).ToList()
+                           : MonsterBlow(a).Conditions.Select(c => PrKit.Master.Get<Condition>(c)).ToList();
+            if (all.Count == 0) return;
             if (SnesBattle.UnitOf(t)?.GetMonster()?.Boss > 0) return;
             if (!SnesFightRules.Inflicts(hitRate, evade, hits, SnesBattle.Dice)) return;
             var immune = t.ConfirmedResistanceCondtionList();
-            var add = new List<Condition>();
-            foreach (int g in groups)
-                foreach (var c in GroupMasterUtility.GetConditionMasters(g))
-                {
-                    if (c == null) continue;
-                    if (immune != null && immune.ContainsKey(c.Id)) return;
-                    add.Add(c);
-                }
-            foreach (var c in add) conditions.Add(c);
+            if (all.Any(c => c != null && immune != null && immune.ContainsKey(c.Id))) return;
+            foreach (var c in all) if (c != null) conditions.Add(c);
         }
 
         static void SweepResult(CalcControllerProvider calc, ICalcResult result, Sweep rule, int ability)

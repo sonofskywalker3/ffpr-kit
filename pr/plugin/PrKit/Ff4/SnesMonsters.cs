@@ -101,8 +101,9 @@ namespace PrKit.Ff4
         // The game's result for a spell on anyone: a monster's evasion and the limit. The game rolled the caster's hits.
         internal static void Spell(CalcControllerProvider calc, ICalcResult result)
         {
-            if (result == null || result.GetHitType() is not (HitType.Hit or HitType.Critical or HitType.Recovery)) return;
+            if (result == null || SnesForms.Untouched(calc, result) || result.GetHitType() is not (HitType.Hit or HitType.Critical or HitType.Recovery)) return;
             int value = result.GetValue(true);
+            if (SnesActs.Healing(calc) is int own) result.SetValue(value = value < 0 ? -own : own);
             if (Of(calc.target) is Monster m)
             {
                 int landed = Math.Max(1, result.GetHitCount()), left = Left(calc, m, landed, out int evaded);
@@ -116,7 +117,8 @@ namespace PrKit.Ff4
                     result.SetValue(value);
                 }
             }
-            if (Math.Abs(value) > SnesHitLimit.Now) result.SetValue(Math.Sign(value) * SnesHitLimit.Now);
+            int most = SnesActs.Within(calc, Math.Clamp(value, -SnesHitLimit.Now, SnesHitLimit.Now));
+            if (most != value) result.SetValue(most);
         }
 
         // a status: the game only says that it took, so the hits behind it are rolled again, one of them sure
@@ -124,7 +126,7 @@ namespace PrKit.Ff4
         {
             try
             {
-                if (__result == null || __result.GetHitType() == HitType.Miss || Of(__instance.target) is not Monster m || m.MagicTimes == 0) return;
+                if (__result == null || SnesForms.Untouched(__instance, __result) || __result.GetHitType() == HitType.Miss || Of(__instance.target) is not Monster m || m.MagicTimes == 0) return;
                 var a = __instance.attack;
                 if (a == null) return;
                 bool item = __instance.item != null, monster = __instance.userCharaData == null;
@@ -138,7 +140,7 @@ namespace PrKit.Ff4
             catch (Exception e) { Hooks.WarnOnce("ff4 monster status", e); }
         }
 
-        static void Miss(ICalcResult result)
+        internal static void Miss(ICalcResult result)
         {
             result.SetStatus(0, HitType.Miss, 0, new Il2CppSystem.Collections.Generic.List<Last.Data.Master.Condition>(), false);
             result.SetValue(0);
@@ -162,7 +164,7 @@ namespace PrKit.Ff4
         }
 
         // by how many the game divided the damage: not where the spell always strikes all (range 2 and 4)
-        static int Shares(CalcControllerProvider calc) => calc.ability?.BattleRengeId is 2 or 4 ? 1 : Math.Max(1, calc.numTarget);
+        internal static int Shares(CalcControllerProvider calc) => calc.ability?.BattleRengeId is 2 or 4 ? 1 : Math.Max(1, calc.numTarget);
 
         // ---- the battle put together anew ---------------------------------------------------------------------------
         static void Mix(BattlePlugManager battle)
