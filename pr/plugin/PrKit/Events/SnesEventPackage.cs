@@ -281,6 +281,8 @@ namespace PrKit.Events
         public readonly Dictionary<string, HashSet<int>> MapSets = new Dictionary<string, HashSet<int>>();
         public readonly HashSet<int> Owned = new HashSet<int>();                 // SNES maps whose triggers the VM runs
         public readonly Dictionary<int, Ops> PrOps = new Dictionary<int, Ops>(); // command address -> PR ops
+        // "save_mark": the words the save list puts beside a file with any of these switches on (SaveMarks)
+        public (int[] Switches, string Says)? SaveMark;
         // "ride_off": the transportation the party rides as an event warps it -> the PR ops that take it off first
         public readonly Dictionary<int, Ops> RideOff = new Dictionary<int, Ops>();
         // "vehicle_calls": {transportation: the game's own SysCall that puts the party on it, from the cell they share}
@@ -665,6 +667,8 @@ namespace PrKit.Events
                     foreach (var c in cells.EnumerateArray())
                         p.ridingCells[(c[0].GetInt32(), c[1].GetInt32(), c[2].GetInt32())] = c[3].EnumerateArray().Select(v => v.GetInt32()).ToHashSet();
             }
+            if (e.TryGetProperty("save_mark", out var sm) && sm.ValueKind == JsonValueKind.Object)
+                p.SaveMark = (sm.GetProperty("switches").EnumerateArray().Select(x => x.GetInt32()).ToArray(), sm.GetProperty("says").GetString());
             if (e.TryGetProperty("ride_off", out var ro) && ro.ValueKind == JsonValueKind.Object)
                 foreach (var x in ro.EnumerateObject()) p.RideOff[int.Parse(x.Name)] = ReadOps(x.Value);
             if (e.TryGetProperty("scene_back", out var sb) && sb.ValueKind == JsonValueKind.Object)

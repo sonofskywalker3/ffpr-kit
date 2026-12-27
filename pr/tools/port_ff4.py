@@ -49,9 +49,10 @@ class Port(SnesPort):
 
     def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, read_font=True, combat=None, font=None,
                  attack_looks=None, weapon_likes=None, party_art=None, phrases=None, words=(), places=None, rooms=(),
-                 messages=None, classes=None, credits=(), battle=None, people=None):
+                 messages=None, classes=None, credits=(), battle=None, people=None, save_mark=None):
         super().__init__(name, "ff4", gd, idmap or M4.load(), out, combat)
         self.battle = battle             # the mod's own battle rules (ff4_battle.py)
+        self.save_mark = save_mark       # the words beside a file of the save list and the switches that ask for them (Events/SaveMarks.cs)
         self.people = people or {}       # what the mod's code does with its people (ff4_people.People's rule, own, looks)
         self.van = F4.Game(vanilla_data if vanilla_data is not None else open(F4.vanilla_rom_path(), "rb").read())
         self.mod = F4.Game(mod_data, font=font)
@@ -910,7 +911,7 @@ class Port(SnesPort):
                          dialog_key=lambda key: dialogue_key(self.name, key), texts=self.composer.compose, parties=parties, items=items,
                          songs=songs, sounds=sounds, ambience=SM.AMBIENCE,
                          spells=self.learned_ability, spell_lists={k: sorted(v) for k, v in who.items()}, shops=self.shop_ids(),
-                         people=people, scenes=getattr(getattr(self, "map_port", None), "scenes", None), walkers=EV.walkers([(k, pid) for s, k in enumerate(self.mod.actor_ids())
+                         save_mark=self.save_mark, people=people, scenes=getattr(getattr(self, "map_port", None), "scenes", None), walkers=EV.walkers([(k, pid) for s, k in enumerate(self.mod.actor_ids())
                                                             if (pid := self.idm.character(s)) is not None]))
         self.figures = people.write_rows(self.mm.table("mapobject"))
         rom = EV.Rom(mod, van)
