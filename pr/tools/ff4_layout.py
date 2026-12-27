@@ -18,6 +18,7 @@ reading it raises LayoutError.
 """
 import copy
 import os
+import re
 import sys
 from collections import Counter
 
@@ -168,6 +169,20 @@ DESCRIPTION = {"first": 0x01A7BA, "end": 0x01A7BE, "base": 0x01A7C3, "index": 0x
 CLASS_LISTS = (0x0389EC, 0x03F0B2)                 # 3 spell lists a class
 CLASS_NAME = 0x018FE9
 
+SELL = {"never": (0x01C927, 0x01C92B), "never_from": 0x01C92F, "one_gil": (0x01C983, 0x01C97F)}   # CMP # in the sell menu
+
+# The magic effects' handlers (bank 03) that treat an attack slot or an item differently: a list of compares behind
+# LDA $352A (an item?) and LDA $26D2 (which). Found by the code around the compares, so a mod's shifted routine is found too.
+_SLOTS = rb"((?:\xc9.\xf0.)*\xc9.)"                 # CMP #a / BEQ .. / CMP #b
+EXCEPTIONS = {
+    # name: (the code, which of its groups are attack slots, which are items)
+    "misses_floating": (rb"\xad\x04\x27\x29\x40\xf0.\xad\x2a\x35\xd0.\xad\xd2\x26" + _SLOTS + rb"\xd0.\x60\xad\xd2\x26" + _SLOTS, 1, 2),
+    "saps_undead_only": (rb"\xad\x2a\x35\xd0.\xad\xd2\x26" + _SLOTS + rb"\xd0.\xf0.\xad\xd2\x26" + _SLOTS + rb"\xd0.\xad\x40\x27\x29\x80", 1, 2),
+    "fills_one_target": (rb"\xad\x2a\x35\xd0.\xad\xd2\x26" + _SLOTS + rb"\xd0.\xad\x06\x39\xc9\x01", 1, None),
+    "raises_to_full": (rb"\xad\x2a\x35\xd0.\xad\xd2\x26" + _SLOTS + rb"\xf0.\xad\x16\x27", 1, None),
+    "cures_all": (rb"\xad\x2a\x35\xf0.\xad\xd2\x26" + _SLOTS + rb"\xf0.\x4c..\xad\xd2\x26" + _SLOTS + rb"\xf0.\x4c", 2, 1),
+}
+
 LOAD_LONG = {0xAF, 0xBF}
 
 
@@ -308,6 +323,23 @@ class Layout:
             return []
         raw = self.bytes(self.place["EquipStatTbl"], 16)
         return [tuple(b - 256 if b & 0x80 else b for b in raw[k:k + 2]) for k in range(0, 16, 2)]
+
+    def sell_rules(self):
+        """{"never": item ids the shops don't buy, "one_gil": those they pay 1 gil for}; the rest sells for half its price."""
+        c = lambda at: self.operand(at, 0xC9)  # noqa: E731
+        lo, hi = map(c, SELL["one_gil"])
+        return {"never": {c(at) for at in SELL["never"]} | set(range(c(SELL["never_from"]), 256)), "one_gil": set(range(lo, hi))}
+
+    def exceptions(self):
+        """{name of EXCEPTIONS: (attack slots, item ids)} the magic effects' code treats differently."""
+        bank, out = self.data[0x18000:0x20000], {}
+        for name, (code, spells, items) in EXCEPTIONS.items():
+            hits = list(re.finditer(code, bank, re.S))
+            if len(hits) != 1:
+                raise LayoutError(f"magic effects: {len(hits)} places compare attacks as \"{name}\" does")
+            ids = lambda g: set(hits[0].group(g)[1::4]) if g else set()  # noqa: E731,B023
+            out[name] = ids(spells), ids(items)
+        return out
 
     # --- names and levels, by the ROM's own routines --------------------------------------------
     def attack_name(self, attack, ram=None):
