@@ -98,7 +98,7 @@ class NativeScripts:
         for no NPC of the mod's either (the ties are settled by now): a scene the port still plays for what it shows of
         the room (a wall opens), or the room's own timer, would bring them in, and from then on they act when they touch
         the party. They are cut as well. (FF V's Pyramid of Moore: its snakes come out of the wall a second after the
-        party is in, and their touch starts the original's battle by number. Career Day has no snakes there and gave that
+        party is in, and their touch starts the original's battle by number. A mod with no snakes there gave that
         number to its last battle.) -> how many."""
         mine, theirs, count, names, weights = rom.npcs(), vrom.npcs(), 0, self.names(), self.weights()
         for m in owned:
