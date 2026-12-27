@@ -1122,7 +1122,7 @@ class OwnClearsTest(unittest.TestCase):
         self.assertTrue(all(EV.quiet_on_arrival([[392, 1], [b, 0]]) for b in d["step_clears"]))
         self.assertFalse(EV.quiet_on_arrival([[392, 1], [0x1F1, 0]]))
         # the trigger under a party that stands still runs as soon as an event sets what it waits for
-        self.assertEqual(d["cell_after_event"], 1)
+        self.assertEqual((d["cell_after_event"], d["view_follows_party"]), (1, 1))
 
 
 class LeftToTheGameTest(unittest.TestCase):

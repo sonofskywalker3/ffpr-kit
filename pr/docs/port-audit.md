@@ -369,7 +369,9 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
 - **Two floors in one room**: each has walls of its own, and the party keeps the floor of the way in it came by. The
   walker takes it to the floor of the case's trigger (`floor GroundLayer to UpperLayer` in the record); `snesev floor
   [upper|ground|bottom]` reads it, with the objects near it, or sets it. `snesev walkable` knows people and objects only,
-  not walls.
+  not walls; `snesev steps X Y` tells from which sides the walls let the party onto a cell (the game's own route
+  search), and the walker steps onto a trigger from such a side. `hold=N` keeps the direction pressed for N frames, as
+  a player's thumb does: the party has to stay with the scene.
 - **What is a fault** (`fights.judge`): another party or other monsters than the port's; a living monster undrawn or
   off the picture for 3 s; an end other than a win; the event's end against the SNES's record of it
   (`walker.against_snes`); a reward that came more than once; a party that can't walk afterwards, or can't leave the

@@ -41,24 +41,44 @@ namespace PrKit.Events
         public void Add(string mnemonic, object[] i = null, string[] s = null, double[] r = null, string comment = "") =>
             main.Add(Make(mnemonic, i, s, r, 1, "", comment));
 
+        // the scripts' entity for what the screen shows: it starts where the party stands and moves like a figure. The
+        // remaster's own scenes give it the party's steps; without them the party walks off the screen.
+        public const int View = 0;
+
         // a puppet block: entity plays `body` (Move, LookAt, Wait, Show, Hide ... as type-2 ops); the main code calls it,
-        // and goes on at once when not `wait` (an SNES queue without its wait bit; FinishPuppet waits for it later)
-        public void Puppet(int entity, List<Op> body, bool wait, string comment = "")
+        // and goes on at once when not `wait` (an SNES queue without its wait bit; FinishPuppet waits for it later).
+        // `view`: what the view (entity 0) does meanwhile
+        public void Puppet(int entity, List<Op> body, bool wait, string comment = "", List<Op> view = null)
         {
-            if (body == null || body.Count == 0) return;
+            var parts = new List<(int Entity, List<Op> Body)>();
+            if (body?.Count > 0) parts.Add((entity, body));
+            if (view?.Count > 0) parts.Add((View, view));
+            if (parts.Count == 0) return;
             string name = $"Puppet_{++puppets:0000}";
-            var block = new List<Op>
+            var block = new List<Op> { Make("Nop", kind: 2, label: name) };
+            for (int k = 0; k < parts.Count; k++)
+                block.Add(Make("SetPuppet", new object[] { k, parts[k].Entity, $"@{name}_{k}" }, kind: 2));
+            block.Add(Make("ExecPuppet", kind: 2));
+            block.Add(Make("Return", kind: 2));
+            for (int k = 0; k < parts.Count; k++)
             {
-                Make("Nop", kind: 2, label: name),
-                Make("SetPuppet", new object[] { 0, entity, $"@{name}_0" }, kind: 2),
-                Make("ExecPuppet", kind: 2),
-                Make("Return", kind: 2),
-                Make("Nop", kind: 2, label: name + "_0"),
-            };
-            foreach (var o in body) { o.Kind = 2; block.Add(o); }
-            block.Add(Make("Exit", kind: 2));
+                block.Add(Make("Nop", kind: 2, label: $"{name}_{k}"));
+                foreach (var o in parts[k].Body) { o.Kind = 2; block.Add(o); }
+                block.Add(Make("Exit", kind: 2));
+            }
             blocks.Add((name, block));
             main.Add(Make("Call", wait ? new object[] { "@" + name } : new object[] { "@" + name, 1 }, comment: comment));
+        }
+
+        // a puppet block before all that gathered
+        public void First(int entity, List<Op> body)
+        {
+            int n = main.Count;
+            Puppet(entity, body, true);
+            if (main.Count == n) return;
+            var call = main[n];
+            main.RemoveAt(n);
+            main.Insert(0, call);
         }
 
         // ops made elsewhere (a package's per-command PR ops): copied in, their own blocks' labels made unique here
