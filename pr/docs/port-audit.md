@@ -358,7 +358,8 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
   second follow. A fight on board a vehicle comes last in its launch, with `fixture dismount` behind it (`aboard`).
 - **Running away** (`--flee`) holds the two escape keys: the game's own `SetIsAEscape` does nothing. Only fights the
   port lets a party run from are played, and a chest whose guard was run from has to stay shut. **A loss** (`--lose`)
-  is a launch of its own, since the game goes to its title; a New Game then has to begin.
+  is a launch of its own, since the game goes to its Game Over menu: the runner answers "Return to Title" there, and
+  a New Game then has to begin.
 - **A fight that hangs** is ended by force when the next case starts, its end written down as "Held", so the launch
   goes on. A case behind it that still got no battle is played again in a new launch (`fights.held_up`, at most
   `TURNS` batches). The walker's limit per case is `SECONDS`; its wait in the batch must

@@ -187,6 +187,7 @@ namespace PrKit
             var end = battle.BattleEndJugment?.GetEndJugment().ToString();
             if (end != null && end != "None") f.End = end;
             if (phase == "WinResult" && f.Exp < 0) Spoils(f, battle);
+            if (phase == "GameOverPopup") { Close(f.End); return; }      // (the fight is over; the menu waits for an answer)
             if (phase != "Play") return;
 
             var integ = Last.Interpreter.Integrator.Instance;

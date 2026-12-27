@@ -262,7 +262,9 @@ AFTER = ["film end", "fights step"]
 ASHORE = ["fixture dismount", "sleep 2"]        # no warp to the next case ever ends for a party in the air
 WAYS = {"win": "Win", "flee": "Escape", "lose": "Lose"}      # how a case is to end
 # after a lost battle: the game over, back at the title, and a New Game whose own first event runs
-LOST = ["until title window 120 every 1 repeat press action", "sleep 3", *walker.START[2:8]]
+# the Game Over menu's second line ("Load", "Return to Title"), then its question, which starts on "No"; then a New Game
+LOST = ["sleep 3", "press down", "sleep 1", "press action", "sleep 1", "press up", "sleep 1", "press action",
+        "until title window 120 every 1 repeat press action", "sleep 3", *walker.START[2:8]]
 
 
 def can_flee(seed, party):
