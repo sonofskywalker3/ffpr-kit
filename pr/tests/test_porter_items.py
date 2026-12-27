@@ -348,6 +348,45 @@ class GroupIds(unittest.TestCase):
         self.assertIn((6, "1", "0"), groups.members(400))
         self.assertEqual(len(groups.new_rows), 1)
 
+    def cure_row(self, **bytes_):
+        """port_item_cures for one item in Gold Needle's slot ($F4, PR item 13): (its row, its functions, the
+        conditions it lifts)."""
+        sp = self.porter({10: {"id": "10"}}, {5: {"id": "5", "group_id": "3"}})
+        row = {"id": "13", "standard_value": "0", "battle_function_group_id": "7", "menu_function_group_id": "7"}
+        lifts = S.Item(0xF4, "Cure", item(**{"b0": port.ITEM_BATTLE | port.ITEM_MENU, **bytes_}))
+        with mock.patch.object(port.S, "items", return_value={0xF4: lifts}), \
+                mock.patch.object(port.P, "Table", return_value=types.SimpleNamespace(rows={})):
+            changed = port.port_item_cures(None, {"item": {13: row}}, sp, (0xF4,))
+        self.assertEqual(changed, {13})
+        self.assertEqual(row["battle_function_group_id"], row["menu_function_group_id"])
+        functions = PS.fsig(sp.fg, int(row["battle_function_group_id"]))
+        group = next(f[1] for f in functions if f[0] == 12)
+        return row, functions, {int(r["condition_id"]) for r in sp.cg if int(r["group_id"]) == group}
+
+    def test_an_item_that_only_lifts_statuses(self):
+        row, functions, conditions = self.cure_row(b19=port.ITEM_LIFT, b21=0x04)                  # Poison
+        self.assertEqual([f[0] for f in functions], [12])
+        self.assertEqual(conditions, {10, 88})                                                    # and its worn twin
+        self.assertEqual(row["standard_value"], "0")
+
+    def test_an_item_that_heals_and_lifts_statuses(self):
+        heal = port.ITEM_LIFT | port.ITEM_HP
+        row, functions, conditions = self.cure_row(b19=heal | port.ITEM_FRACTION, b20=4, b21=0x04, b23=0x04)
+        self.assertEqual([list(f)[:3] for f in functions][0], [1, 1, 2])                          # the heal comes first
+        self.assertEqual([f[0] for f in functions], [1, 12])
+        self.assertEqual(conditions, {10, 88, 25})
+        self.assertEqual(row["standard_value"], str(port.STAND_IN_MAX // 4))                      # 4/16 of the stand-in
+        self.assertEqual(self.cure_row(b19=heal, b20=50, b21=0x04)[0]["standard_value"], "50")    # a fixed heal: itself
+        both = self.cure_row(b19=heal | port.ITEM_MP, b20=50, b21=0x04)[1]
+        self.assertEqual([list(f)[:3] for f in both][:2], [[1, 1, 2], [1, 1, 3]])
+
+    def test_an_item_with_other_effects_is_refused(self):
+        for bytes_ in ({"b19": port.ITEM_HP, "b20": 4, "b21": 4}, {"b19": port.ITEM_LIFT},
+                       {"b19": port.ITEM_LIFT | port.ITEM_FRACTION, "b21": 4},
+                       {"b19": port.ITEM_LIFT | 0x02, "b21": 4}, {"b19": port.ITEM_LIFT, "b21": 4, "b27": 1}):
+            with self.subTest(bytes_), self.assertRaises(ValueError):
+                self.cure_row(**bytes_)
+
     def test_group_table_after_another_writers_rows(self):
         import groups as G
         t = self.Rows({1: {"id": "1", "group_id": "1", "condition_id": "3", "type_id": "1"}})
