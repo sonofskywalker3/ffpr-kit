@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -57,6 +58,15 @@ namespace PrKit.Events
                 try { SnesEventPrHost.AfterEvent?.Invoke(); }
                 catch (Exception e2) { Kit.Warn($"[snesev] {e2.Message}"); }
             }
+        }
+
+        // a test's own numbers for the events' random draws, in order; then the game's
+        internal static readonly Queue<int> Draws = new Queue<int>();
+        sealed class Drawn : Random
+        {
+            readonly Random game;
+            public Drawn(Random game) { this.game = game; }
+            public override int Next(int max) => Draws.Count > 0 ? Math.Min(Draws.Dequeue(), max - 1) : game.Next(max);
         }
 
         static string Resolve(string path) => Path.IsPathRooted(path) ? path : Path.Combine(Game.BepInExDir, path);
@@ -414,7 +424,7 @@ namespace PrKit.Events
 #endif
             Host.Room = room;
             if (room == null && (SnesEventRouter.Current() ?? Package.ByPrMap(MapScripts.MapId)) is { } hit && hit.SnesMap == snesMap) Host.Room = hit.Pr;
-            Vm = new SnesEventVm(Dialect, Package, State, Host) { SnesMap = snesMap, Rng = Host.Rng, Rewarded = PortTrack.Give, Said = PortTrack.Hear };
+            Vm = new SnesEventVm(Dialect, Package, State, Host) { SnesMap = snesMap, Rng = Draws.Count > 0 ? new Drawn(Host.Rng) : Host.Rng, Rewarded = PortTrack.Give, Said = PortTrack.Hear };
             foreach (var a in answers) Vm.Answers.Enqueue(a);
             Vm.Trace.Echo = l => Kit.Info("[snesev] " + l);
             Vm.Began = Began;

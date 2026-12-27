@@ -345,8 +345,9 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
   under `keepalive fit`, the frame clock at `turbo 4`. The monsters keep their own HP and nothing ends the battle but
   the game. An event the game doesn't come back from (the last fight, its ending) is the last of its launch, played to
   the end of the battle. When the party's blows have hurt nobody for 20 s of the game (three images of a monster, where
-  only a hit on all three counts), it makes one attack on everybody; the record's `all` counts them. A battle a
-  monster begins again (`Restart`: Omniscient, at any blow of a weapon) is fought from then on with that attack alone.
+  only a hit on all three counts), it makes one attack on everybody; the record's `all` counts them. After three of
+  those (Omega dodges nearly every blow), and in a battle a monster begins again (`Restart`: Omniscient, at any blow of
+  a weapon), the party fights on with that attack alone.
 - **Where a case starts**: from its trigger as the walker does, except that a step trigger whose object is an NPC's too
   (the floor before one who asks first: Ramuh) is stepped on (`fights.by_cell`), a question with the fight behind "no"
   is answered so (`says_no`), and a fight a countdown starts is waited for after its event (`on_a_clock`). A fight that
@@ -372,8 +373,11 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
   not walls; `snesev steps X Y` tells from which sides the walls let the party onto a cell (the game's own route
   search), and the walker steps onto a trigger from such a side. `hold=N` keeps the direction pressed for N frames, as
   a player's thumb does: the party has to stay with the scene.
+- **A fight left to chance** (the Gil Cave's turtle: a step in eight): `draws=` in the mod's script gives the event's
+  random draws in order, and the walker's word `draw=N,N` hands them to the event VM. A boss who must be talked to and
+  also owns the step before him (an NPC trigger of that object itself) is talked to.
 - **What is a fault** (`fights.judge`): another party or other monsters than the port's; a living monster undrawn or
-  off the picture for 3 s; an end other than a win; the event's end against the SNES's record of it
+  off the picture for 3 s (one just raised has 12 s: its HP is back before the raise is shown); an end other than a win; the event's end against the SNES's record of it
   (`walker.against_snes`); a reward that came more than once; a party that can't walk afterwards, or can't leave the
   cell it stepped on.
 - **What a picture can't show**: a boss's stats. `--data` runs the column audit (`tools/audit/ff5.py`) over the seeds'

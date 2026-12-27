@@ -189,6 +189,9 @@ class Fights(unittest.TestCase):
         self.assertEqual(fights.by_cell(seed(tile, npc), c), "c6,6")
         self.assertEqual(fights.by_cell(seed(tile), c), "e5")                      # an object of its own
         self.assertEqual(fights.by_cell(seed(tile, npc), dict(c, at=[8, 6])), "e5")     # the NPC's own event
+        on_it = seed(tile, npc)     # ... who stands on the step trigger's own cell
+        on_it.pkg["entries"] = {str(npc[3]): {"cases": [[[], 77]]}}
+        self.assertEqual([fights.by_cell(on_it, dict(c, events=[e])) for e in (77, 78)], ["e5", "c6,6"])
 
     def test_a_loss_is_a_launch_of_its_own_and_goes_on_to_a_new_game(self):
         todo = list(self.cases().values())[:2]
