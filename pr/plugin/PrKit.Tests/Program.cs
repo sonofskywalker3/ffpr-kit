@@ -38,6 +38,7 @@ static class Program
         Test("FF V: what stays on after a job or ability change (ReequipRules)", Ff5ReequipRules);
         Test("world map travel speeds (WorldTravelRules)", WorldTravelFactors);
         Test("SNES Suplex: the monsters it misses", SuplexRules);
+        Test("ability lists kept in order", AbilityOrders);
         Test("SNES party commands: assignments, an emptied party, the shown order", PartyPlans);
         Test("SNES ATB: fill rates, waits, Jump's air time", AtbRules);
         Test("SNES SwdTech: each mod's gauge + wait against the harness", SwdTechRules);
@@ -454,6 +455,16 @@ static class Program
     }
 
     // PrKit/Ff6/SnesSuplexRules.cs (tests/test_snes_rules.py checks the list against the US ROM)
+    static void AbilityOrders()
+    {
+        Eq(true, AbilityOrder.InOrder(new int?[0]), "an empty list is in order");
+        Eq(true, AbilityOrder.InOrder(new int?[] { 142, 155, 159 }), "sorted");
+        Eq(false, AbilityOrder.InOrder(new int?[] { 142, 155, 159, 149 }), "one learned at the end");
+        Eq(false, AbilityOrder.InOrder(new int?[] { 142, null, 159 }), "an empty place: the player's own order");
+        Eq("0,3,1,2", string.Join(",", AbilityOrder.Order(new int?[] { 142, 155, 159, 149 })), "the learned one goes to its place");
+        Eq("1,0,2", string.Join(",", AbilityOrder.Order(new int?[] { 7, 5, 7 })), "the same sort id: as they stood");
+    }
+
     static void SuplexRules()
     {
         var v = PrKit.Ff6.SnesSuplexRules.VanillaNoSuplex;
