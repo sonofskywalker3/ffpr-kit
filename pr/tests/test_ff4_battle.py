@@ -145,6 +145,29 @@ class Vanilla(unittest.TestCase):
         calls = port.mm.table("ability").rows[got["call"][0]]
         self.assertEqual((calls["battle_function_group_id"], calls["process_prog"]), (str(rows.function_group((19,))), "None"))
 
+    def test_what_a_monster_is_told_of_the_act_that_struck_it(self):
+        self.rows.command_sets()
+        got = FB.struck(self.port, self.rows, weapons={9999})
+        told = {int(k): tuple(v) for k, v in got["struck"].items()}
+        spell = self.port.spell_row
+        self.assertEqual(told[spell(0x1C)], (0xC2, 0x01))                 # Fire
+        self.assertEqual(told[spell(0x1F)][0], 0xC2)
+        self.assertEqual(told[spell(0x32)][0], 0xC4)                      # a call: Bomb's
+        self.assertEqual((told[166][0], told[215][0]), (0xC6, 0xDE))      # Jump, and its landing
+        self.assertEqual((told[177][0], told[465][0]), (0xCD, 0xDF))      # Focus, and its blow
+        self.assertEqual(told[9999], (0, 0))
+        self.assertTrue(all(k > 0 for k in told))
+        self.assertIn(1, set(got["struck_items"].values()))               # Red Fang
+
+    def test_the_remasters_scripted_marks_go(self):
+        import ff4_battle_forms as FF
+        monsters = self.port.mm.table("monster").rows
+        before = {i: r["initial_condition"] for i, r in monsters.items()}
+        FF.unmark(self.port)
+        changed = {int(i) for i, r in monsters.items() if r["initial_condition"] != before[i]}
+        self.assertEqual(changed, {182, 200, 201, 203, 206, 207, 217})
+        self.assertTrue(all(str(monsters[i if i in monsters else str(i)]["initial_condition"]) == "0" for i in changed))
+
     def test_battles_that_play_themselves(self):
         from ff4_battle_forms import autos
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

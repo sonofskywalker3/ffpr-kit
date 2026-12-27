@@ -5,12 +5,24 @@ reinforcement for an empty seat, or one form of a boss for the other. The PR's p
 later: seats() tells the kit, and gives each hidden monster a free slot of its party with its place and no monster in it.
 Which attacks do such things is read from their records (the routine's number).
 """
-from ff4_battle import attack_records, attack_rows, party
+from ff4_battle import LATER, attack_records, attack_rows, party
 
 ROUTINES = {"call": 0x29, "guard": 0x2E, "unguard": 0x2F, "change": 0x31, "end": 0x32, "aim": 0x33}
 # the PR's rows of these do something of their own (wake the fallen, strike at once): what happens here stands in for it
 OWN = ("call", "aim")
 NOTHING = (19,)
+# conditions some monsters of the PR start with for its own scripted fights: nothing hits them, everything does, nothing they
+# do misses. The SNES game has no such state: a guard comes and goes with the attacks above
+SCRIPTED = {"431", "443", "444"}
+
+
+def unmark(port):
+    """Takes the PR's scripted marks off the monsters' start conditions."""
+    types = {i: r["condition_type"] for i, r in port.mm.table("condition").rows.items()}
+    marked = {r["group_id"] for r in port.mm.table("condition_group").rows.values() if types.get(int(r["condition_id"] or 0)) in SCRIPTED}
+    monsters = port.mm.table("monster")
+    for i in [i for i, r in monsters.rows.items() if r["initial_condition"] in marked - {"0"}]:
+        monsters.set(i, "initial_condition", 0)
 
 
 def forms(port, rows, rules):
@@ -21,6 +33,7 @@ def forms(port, rows, rules):
     for row in (r for name in OWN for r in does[name]):
         ability.set(row, "battle_function_group_id", rows.function_group(NOTHING))
         ability.set(row, "process_prog", "None")
+    unmark(port)
     where, counts = seats(port)
     through = rules.get("through", {})
     return {**{k: v for k, v in does.items() if v}, "seats": where, "counts": counts,
@@ -53,6 +66,7 @@ def autos(port, rows, rules):
             return {"command": rows.commands[0x01], "item": rows.contents(value)[0], "all": True}
         code -= 0xC0
         if code == FUSED:
+            rows.struck_by[spell(rules["twin"])] = LATER[code]
             return {"command": rows.commands[code], "ability": spell(rules["twin"])}
         command = rows.commands[code]
         if isinstance(command, dict):              # a command that is another one for each who has it

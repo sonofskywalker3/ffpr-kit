@@ -158,6 +158,38 @@ def blows(port, rows):
     return carried, fights
 
 
+BLOW, MAGIC, CALL = 0xC0, 0xC2, 0xC4                  # what a monster is told of the act that struck it (+ the command)
+LATER = {0x06: 0x1E, 0x0D: 0x1F, 0x10: 0x20}          # commands whose act comes later: the landing, the strike, the pair's spell
+CALLED = (range(0x31, 0x40),)                         # the attacks that are told as a call (US game, 03/CD1B)
+
+
+def struck(port, rows, weapons=(), called=CALLED):
+    """The dialect's "struck": {PR ability: [command, elements]}, 0 for what a weapon casts (it belongs to its blow), and
+    "struck_items": {PR item row: elements}."""
+    masks, records = port.mod.img.read("attackElementStatus"), attack_records(port.mod.data, port.mod.rip)
+    slots = attack_rows(port, rows.copies)
+
+    def elements(slot):
+        n = records[slot][4] & 0x7F
+        return masks[n].get("element", 0) if n < len(masks) else 0
+
+    out = {row: CALL if any(s in r for r in called) else MAGIC for row, s in slots.items()}
+    commands = port.mm.table("command").rows
+    for code, pr in rows.commands.items():
+        if code <= 0x04:                              # Fight, Item and the three lists
+            continue
+        for command in pr.values() if isinstance(pr, dict) else (pr,):
+            own = int(commands[command]["ability_id"] or 0)
+            for row, number in [(own, code), *((a, LATER.get(code, code)) for a in rows.brings(own))]:
+                if out.get(row) != CALL:
+                    out[row] = BLOW + number
+    out.update({row: BLOW + number for row, number in rows.struck_by.items()})
+    out.update(dict.fromkeys(weapons, 0))
+    items = [(port.idm.item(i.id), i) for i in port.mod.items() if i.use]
+    return {"struck": {str(row): [c, elements(slots[row]) if row in slots else 0] for row, c in sorted(out.items()) if row},
+            "struck_items": {str(at[1]): i.element_status.get("element", 0) for at, i in items if at and at[0] == "item"}}
+
+
 def mixed(port, rules):
     """{PR party: what its monsters are put together from}."""
     monsters, out = port.mod.monsters(), {}
@@ -293,4 +325,7 @@ def settings(port, rules):
     if rules.get("arrivals"):
         result["ff4_battle"]["arrivals"] = {str(party(b)): {**a, "by": sorted(row for slot in a["by"] for row in rows.rows_of(slot))}
                                             for b, a in rules["arrivals"].items()}
+    if getattr(port, "ai_package", None):
+        weapons = result["ff4_battle"].get("acts", {}).get("casts", {}).get("weapons", {})
+        port.ai_package["dialect"].update(struck(port, rows, {w["ability"] for w in weapons.values()}, rules.get("called", CALLED)))
     return result

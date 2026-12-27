@@ -39,6 +39,10 @@ namespace PrKit.Ff4
         readonly Dictionary<int, int> fights = new Dictionary<int, int>();       // the plain blow of a monster that has another
         readonly Dictionary<int, int> pictures = new Dictionary<int, int>();     // F0's number -> the PR ability that shows it
         readonly Dictionary<int, int> back = new Dictionary<int, int>();         // attack -> the ability that shows the usual picture after it
+        // what a monster is told of the act that struck it: PR ability -> the command (0: a weapon's cast, part of its blow) and
+        // the elements; PR item row -> the elements
+        readonly Dictionary<int, (int Command, int Element)> told = new Dictionary<int, (int, int)>();
+        readonly Dictionary<int, int> toldItems = new Dictionary<int, int>();
         public Func<int, int> ElementOf = _ => 0;                                // PR ability -> SNES element bits
 
         public string Game => "ff4";
@@ -75,6 +79,8 @@ namespace PrKit.Ff4
             stats = Rows(d, "stats");
             flee = d.TryGetProperty("flee", out var fl) ? fl.GetInt32() : 0;
             SnesAiPort.Changer = Change;
+            if (d.TryGetProperty("struck", out var sk)) foreach (var p in sk.EnumerateObject()) told[int.Parse(p.Name)] = (p.Value[0].GetInt32(), p.Value[1].GetInt32());
+            if (d.TryGetProperty("struck_items", out var si)) foreach (var p in si.EnumerateObject()) toldItems[int.Parse(p.Name)] = p.Value.GetInt32();
             nothing = d.TryGetProperty("nothing", out var n) ? n.GetInt32() : nothing;
             fight = d.TryGetProperty("fight", out var f) ? f.GetInt32() : fight;
             for (int k = 0; k < 4; k++) status[k] = Enumerable.Repeat(-1, 8).ToArray();
@@ -90,7 +96,7 @@ namespace PrKit.Ff4
                 try
                 {
                     int attr = PrKit.Master.Get<Last.Data.Master.Ability>(ability)?.AttributeId ?? 0;
-                    return attr switch { 1 => 0x01, 2 => 0x02, 3 => 0x04, 8 => 0x08, 5 => 0x10, 4 => 0x20, _ => 0 };
+                    return attr is >= 1 and <= 6 ? 1 << (attr - 1) : 0;      // fire, ice, lightning, dark, holy, air
                 }
                 catch { return 0; }
             };
@@ -548,13 +554,34 @@ namespace PrKit.Ff4
             me.Ptr = i < act.Length && act[i] == 0xFE ? i + 1 : 0;
         }
 
+        // a monster's own act is a blow or magic, whichever command brings the same ability for the party; an item is magic
+        (int Command, int Element) Struck(SnesAiHit hit)
+        {
+            if (hit.Ability <= 0) return hit.Item > 0 ? (0xC2, toldItems.TryGetValue(hit.Item, out int of) ? of : 0) : (0xC0, 0);
+            bool theirs = hit.Attacker?.Party == false;
+            if (hit.Ability == fight || theirs && hit.Ability == Blow(hit.Attacker)) return (0xC0, 0);
+            var known = told.TryGetValue(hit.Ability, out var t) ? t : (Command: 0xC2, Element: ElementOf(hit.Ability));
+            return theirs ? (0xC2, known.Element) : known;
+        }
+
         public SnesAiPlan Counter(SnesAiBattle b, SnesAiUnit self, SnesAiHit hit)
         {
             if (!monsters.TryGetValue(self.PrId, out var mon) || !runs.Contains(self.PrId)) return null;
             var me = M(b, self);
             // the hit goes on the record first (counters see "this attack")
-            int command = hit.Ability == fight || hit.Ability <= 0 ? 0xC0 : 0xC2;
-            me.Retal.Add((hit.Attacker, command, hit.Ability > 0 ? ElementOf(hit.Ability) : 0));
+            var (command, element) = Struck(hit);
+            if (command == 0)
+            {
+                int last = me.Retal.Count - 1;
+                if (last >= 0 && me.Retal[last].Attacker is SnesAiUnit by && by.Party == hit.Attacker?.Party && by.Slot == hit.Attacker?.Slot)
+                {
+                    me.Retal[last] = (hit.Attacker, me.Retal[last].Command, me.Retal[last].Element | element);
+                    me.Damaged |= hit.Damaged;
+                    return null;                    // the blow has had its answer
+                }
+                command = 0xC0;
+            }
+            me.Retal.Add((hit.Attacker, command, element));
             if (me.Retal.Count > 4) me.Retal.RemoveAt(0);
             me.Damaged = hit.Damaged;
             int counters = SnesMonsters.Of(self.Pr) is SnesMonsters.Monster own && own.Counter >= 0 ? own.Counter : mon.Counter;
