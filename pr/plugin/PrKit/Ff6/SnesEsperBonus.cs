@@ -11,7 +11,9 @@ namespace PrKit.Ff6
     // (Serial.FF6.Management.MagicStoneData: type, value, text by magicite content id), so an esper whose
     // bonus changed answers as a vanilla esper with that bonus does (its "donor"). Four codes no vanilla
     // esper has: Speed +2 (Speed +1's, doubled), HP +100% (HP +10%'s, x10), and a mod's LV -1
-    // and LV +50% (half of the next level's EXP requirement). No bonus: an esper without one. Written for a mod
+    // and LV +50% (half of the next level's EXP requirement). No bonus: an esper without one. The PR gives two
+    // espers a bonus of its own that the SNES left without any (PrOnly): with a seed they have none either, as in
+    // its ROM. Written for a mod
     // (its -ebs/-ebr seed flags), in the kit
     // since 2026-11-20 for a second mod.
     public static class SnesEsperBonus
@@ -23,6 +25,10 @@ namespace PrKit.Ff6
         public static string LastBonus = "";
         static bool useExtendedLevels = true;
         [ThreadStatic] static bool busy;
+
+        // Quetzalli (Speed +1) and Alexander (Strength +2) by magicite content id: 0xFF on the SNES, a bonus in the PR
+        // ("esperlevels game" lists what the game's own espers add)
+        static readonly HashSet<int> PrOnly = new HashSet<int> { 77, 82 };
 
         const int Hp10 = 0, Hp100 = 6, LevelMinus1 = 7, Level50 = 8, Speed1 = 11, Speed2 = 12, None = 0xFF;
 
@@ -42,8 +48,8 @@ namespace PrKit.Ff6
                 n++;
             }
             Kit.Info($"{Tag} esper bonuses: {n} of 4 lookups hooked");
-            Harness.Register("esperlevels", _ => Levels(),
-                "esperlevels: a level gained with each esper worn, on copies of a character: what it adds to a level gained without one");
+            Harness.Register("esperlevels", a => Levels(a.Length > 0 && a[0] == "game"),
+                "esperlevels [game]: a level gained with each esper worn, on copies of a character: what it adds to a level gained without one; game = the game's own bonuses, whatever the seed says");
             if (!extendedLevels) return;
             var level = AccessTools.Method(typeof(Last.Systems.StatusUpProvider), "Execution");
             if (level != null)
@@ -59,7 +65,11 @@ namespace PrKit.Ff6
         {
             var seed = Seed();
             var vanilla = Vanilla();
-            if (seed == null || vanilla == null || seed.Count == 0 || !seed.TryGetValue(contentId, out int code)) return null;
+            if (seed == null || vanilla == null) return null;
+            if (!seed.TryGetValue(contentId, out int code))
+            {
+                if (!PrOnly.Contains(contentId) || !vanilla.TryGetValue(contentId, out code) || code != None) return null;
+            }
             int scale = 1, want = code;
             bool HasCode(int c) { foreach (var v in vanilla.Values) if (v == c) return true; return false; }
             if (code == Speed2 && !HasCode(Speed2)) { want = Speed1; scale = 2; }
@@ -67,7 +77,7 @@ namespace PrKit.Ff6
             else if (useExtendedLevels && (code == LevelMinus1 || code == Level50)) want = None;
             else if (code > 16) want = None;
             foreach (var kv in vanilla)
-                if (kv.Value == want) return (kv.Key, scale, code);
+                if (kv.Value == want && !(want == None && PrOnly.Contains(kv.Key))) return (kv.Key, scale, code);
             return null;
         }
 
@@ -213,7 +223,15 @@ namespace PrKit.Ff6
         }
 
         // the "esperlevels" test command
-        static string Levels()
+        static string Levels(bool game)
+        {
+            bool was = busy;
+            busy = game || was;      // (the lookups leave the game's own answers alone)
+            try { return LevelsNow(); }
+            finally { busy = was; }
+        }
+
+        static string LevelsNow()
         {
             var manager = Last.Management.UserDataManager.Instance();
             var provider = StatusUpProviderInstanceManager.Instance()?.GetCurrentProvider()?.TryCast<Last.Systems.StatusUpProvider>();
