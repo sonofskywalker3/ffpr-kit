@@ -861,7 +861,7 @@ namespace PrKit.Seeds
 
         const float VW = 1280, VH = 720;
         const int Visible = 15;                // rows on the screen
-        GUIStyle sBg, sPanel, sSel, sText, sValue, sDim, sTitle, sHelp, sPage, sPageSel, sPageDim, sClick, sHeader, sEdit, sEditBox, sSelDim, leftValue;
+        GUIStyle sBg, sPanel, sSel, sText, sValue, sDim, sDimValue, sTitle, sHelp, sPage, sPageSel, sPageDim, sClick, sHeader, sEdit, sEditBox, sSelDim, leftValue;
         GUIContent content;
 
         static Texture2D Solid(Color c)
@@ -951,6 +951,7 @@ namespace PrKit.Seeds
             sText = Style(22, Color.white);
             sValue = Style(22, new Color(1f, 0.89f, 0.5f), TextAnchor.MiddleRight);
             sDim = Style(22, new Color(0.56f, 0.6f, 0.72f));
+            sDimValue = Style(22, new Color(0.56f, 0.6f, 0.72f), TextAnchor.MiddleRight);
             sHeader = Style(19, new Color(0.62f, 0.82f, 1f));
             sTitle = Style(30, Color.white);
             sHelp = Style(18, new Color(0.88f, 0.9f, 0.97f), TextAnchor.UpperLeft, true);
@@ -1073,8 +1074,9 @@ namespace PrKit.Seeds
                 if (i == cursor) GUI.Box(R(rect), C(""), onPages ? sSelDim : sSel);
                 float ix = rx + 12 + row.Indent * 28;
                 if (row.Header) { Label(ix, y, rw - 24, rh, row.Label, sHeader); continue; }
+                // a row with no value has the whole line for its words
                 Label(ix, y, (row.Value == "" ? rw - 24 : 560) - row.Indent * 28, rh, row.Label, row.Disabled ? sDim : sText);
-                if (row.Value != "") Label(rx + 420, y, rw - 432, rh, row.Value, row.Disabled ? sDim : sValue);
+                if (row.Value != "") Label(rx + 420, y, rw - 432, rh, row.Value, row.Disabled ? sDimValue : sValue);
                 if (Click(rect.x, rect.y, rect.width, rect.height))
                 {
                     if (cursor == i && !row.Disabled)
