@@ -144,6 +144,12 @@ SITES = {
     "mapDialog.ptr": (0x00B194, (0x00B19A, 1)),
     "mapTitle": (0x00B630, 0x00B640, 0x00B66B),
     "mapProperties": (0x0083EF,),
+    "overworldTilemap": (0x00FAFA, (0x00FB03, 1)),
+    "overworldTilemap.ptr": (0x00FAEC, (0x00FAF2, 1)),
+    "undergroundTilemap": (0x00FB88, (0x00FB91, 1)),
+    "undergroundTilemap.ptr": (0x00FB7A, (0x00FB80, 1)),
+    "moonTilemap": (0x00FBD5, (0x00FBDE, 1)),
+    "moonTilemap.ptr": (0x00FBC7, (0x00FBCD, 1)),
     "dteTable": (0x00B2E1, (0x00B2E9, 1)),
     "windowGraphics": ((0x018CCB, 0x018CD0), (0x0290AF, 0x0290BB)),
 }

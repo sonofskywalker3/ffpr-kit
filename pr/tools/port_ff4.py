@@ -931,12 +931,22 @@ class Port(SnesPort):
         self.report["ai"] = {"snes_ai_monsters": len(self.ai_package["dialect"]["run"]),
                              "abilities": len(self.ai_package["dialect"]["abilities"])}
 
-    def port_maps(self):
-        """The mod's changed rooms redrawn on their PR rooms with the PR's own tiles (tools/ff4_maps.py): the changed
-        cells' learned stacks and collision, written as the rooms' tilemap and collision files under the port."""
-        import ff4_maps as FM
-        rep = FM.port(self.mod.img.data, self.van.img.data, self.out, keys_name=f"{self.name.lower()}_maps", log=self.log)
-        self.report["maps"] = {k: v for k, v in rep.items() if k != "maps"}
+    def port_rooms(self):
+        """The mod's maps (tools/ff4_map_port.py): rooms drawn anew or patched, their doors, chests, save points, names, monsters
+        and colors. Before the events: they find the port's own rooms."""
+        import ff4_map_port
+        self.map_port = ff4_map_port.port(self)
+        self.report["maps"] = self.map_port.report()
+
+    def first_point(self, rname):
+        import snes_event_common as SC
+        room = self.map_port.files.get(rname) if getattr(self, "map_port", None) else None
+        return SC.point_object(**(self.map_port.title(room) if room else {}))
+
+    def write_rooms(self):
+        """The colors of the rooms whose palette the mod changed (room_colors.json, drawn by the kit's RoomColors)."""
+        if getattr(self, "map_port", None):
+            self.map_port.write_colors(self.out)
 
     def port_engine(self):
         """The mod's own battle-formula routines for the kit's 65816 core (tools/engine_package.py, FF IV dialect;
@@ -970,8 +980,9 @@ class Port(SnesPort):
 
     # --- all ------------------------------------------------------------------------------------
     STAGES = ("add_items", "port_items", "port_weapon_looks", "port_spells", "port_looks", "port_monsters", "port_art", "port_formations", "port_encounters",
-              "port_shops", "port_characters", "port_party_art", "port_learning", "port_levels", "port_names", "port_messages", "port_places", "port_credits", "port_dialogue", "port_ai", "port_battle")
-    WRITE_STAGES = ("port_events", "port_maps", "port_engine", "write_ai", "write_art", "write_looks")
+              "port_shops", "port_characters", "port_party_art", "port_learning", "port_levels", "port_names", "port_messages", "port_places", "port_credits", "port_dialogue", "port_ai", "port_battle",
+              "port_rooms")
+    WRITE_STAGES = ("port_events", "write_rooms", "port_engine", "write_ai", "write_art", "write_looks")
     vanilla_rom_path = staticmethod(F4.vanilla_rom_path)
 
     def port_battle(self):
