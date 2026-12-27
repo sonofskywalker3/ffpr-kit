@@ -50,6 +50,7 @@ namespace PrKit
             public float Size { get; set; } = 1;                    // times the game's
             public float Pixels { get; set; }                       // the particles' size in the battle's pixels (a picture drawn as one)
             public string Image { get; set; }                       // a PNG in the looks' folder, drawn unfiltered
+            public int Weapon { get; set; }                         // the thrown weapon: this weapon's own pictures (WeaponLooks), as many as the game's has
             public Dictionary<string, string> Frames { get; set; }  // a sprite layer: the game's sprite -> the PNG shown for it
             public Dictionary<string, string> Material { get; set; }   // the material's own colours (shader property: colour)
         }
@@ -284,7 +285,7 @@ namespace PrKit
                     if (renderer != null) renderer.enabled = false;
                     continue;
                 }
-                bool redraws = renderer != null && (look.Image != null || look.Material != null || look.Ramp != null || look.Grade != null);
+                bool redraws = renderer != null && (look.Image != null || look.Weapon != 0 || look.Material != null || look.Ramp != null || look.Grade != null);
                 var material = redraws && renderer.sharedMaterial != null ? new Material(renderer.sharedMaterial) : null;   // this copy's own: the game's stays as it is
                 if (material != null) parts.Add(material);
                 if (look.Ramp != null) EffectRamps.Paint(ps, material, ColorRamp.Parse(look.Ramp).Map, parts);
@@ -299,6 +300,12 @@ namespace PrKit
                 if (look.Size != 1) main.startSizeMultiplier *= look.Size;
                 if (material == null) continue;
                 if (look.Image != null) material.mainTexture = Image(look.Image);
+                else if (look.Weapon != 0)
+                {
+                    var game = material.mainTexture;
+                    var sheet = WeaponLooks.Sheet(look.Weapon, game == null || game.height == 0 ? 1 : Math.Max(1, game.width / game.height));
+                    if (sheet != null) { material.mainTexture = sheet; parts.Add(sheet); }
+                }
                 foreach (var c in look.Material ?? new Dictionary<string, string>()) material.SetColor(c.Key, Colour(c.Value));
                 renderer.material = material;
             }
