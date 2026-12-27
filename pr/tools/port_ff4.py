@@ -938,6 +938,11 @@ class Port(SnesPort):
         self.map_port = ff4_map_port.port(self)
         self.report["maps"] = self.map_port.report()
 
+    def first_point(self, rname):
+        import snes_event_common as SC
+        room = self.map_port.files.get(rname) if getattr(self, "map_port", None) else None
+        return SC.point_object(**(self.map_port.title(room) if room else {}))
+
     def write_rooms(self):
         """The colors of the rooms whose palette the mod changed (room_colors.json, drawn by the kit's RoomColors)."""
         if getattr(self, "map_port", None):

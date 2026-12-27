@@ -166,6 +166,13 @@ def npc_object(px, py, eid, look, direction, script_id, name):
             "properties": [{"name": n, "type": t, "value": vals.get(n, v)} for n, t, v in NPC_PROPS]}
 
 
+def point_object(title_id="", title_type=0):
+    """An arrival point (PointIn), as every room of FF IV and V has them; its cell and ids are the caller's to set."""
+    vals = {"direction": 0, "entity_id": 0, "link_object_id": 0, "object_id": 0, "object_type": 0, "title_id": title_id, "title_type": title_type}
+    return {"gid": 997, "height": 16, "id": 0, "name": "PointIn", "rotation": 0, "type": "", "visible": True, "width": 16, "x": 0, "y": 0,
+            "properties": [{"name": n, "type": "string" if n == "title_id" else "int", "value": v} for n, v in vals.items()]}
+
+
 def has_id(p):
     """Whether the field can tell a PR object from the others: its entity_id. The remaster leaves it 0 on what no script
     names (the opening of a door, a layer change, a silent figure), and the router goes by it, so an SNES trigger tied

@@ -203,7 +203,8 @@ class SnesPort:
 
     def added_points(self, added):
         """The arrival points the event package adds to the rooms (a warp lands on its own cell, facing its way): a copy
-        of the room's first arrival point (PointIn) at each cell, written into entity_default."""
+        of the room's first arrival point (PointIn; first_point where only events lead) at each cell, written into
+        entity_default."""
         for rows in added.values():
             rname = rows[0]["room"]
             group, rel, doc = self._room_doc(rname, "entity_default.json")
@@ -216,8 +217,10 @@ class SnesPort:
                 if like:
                     break
             if like is None:
-                self.log(f"room {rname}: no arrival point to copy: {len(rows)} points not added")
-                continue
+                like, layer = self.first_point(rname), next((l for l in doc["layers"] if "objects" in l), None)
+                if layer is None:
+                    self.log(f"room {rname}: no layer for an arrival point: {len(rows)} points not added")
+                    continue
             top = max([o.get("id", 0) for l in doc["layers"] for o in l.get("objects", [])] + [0])
             for k, r in enumerate(rows):
                 o = json.loads(json.dumps(like))
@@ -236,6 +239,11 @@ class SnesPort:
                 on["objects"] = on.get("objects", []) + [o]
             self.mm.asset(group, rel, doc)
             self.log(f"room {rname}: {len(rows)} arrival points added")
+
+    def first_point(self, rname):
+        """The arrival point of a room that has none yet (a game's port gives it the room's title)."""
+        import snes_event_common as SC
+        return SC.point_object()
 
     def _room_doc(self, rname, fn):
         """(group, path, document) of a PR room's file: the port's own copy when an earlier stage wrote one."""

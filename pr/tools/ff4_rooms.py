@@ -636,9 +636,9 @@ def cropped(R, room, keep=()):
 
 def grade(learned, rooms, m, cells, group, dx, dy):
     """The change of colors that makes a PR room (`cells`: rows of stacks of map group `group`, PR = SNES + dx, dy) map m's:
-    snes_room_colors.fitted's pairs, none where it has the game's. The water's masks stay as they are."""
+    room_grades.fitted's pairs, none where it has the game's. The water's masks stay as they are."""
     import numpy as np
-    import snes_room_colors as RC
+    import room_grades as RC
     R, at = learned.R, learned.R.LAYERS.index(learned.R.WATER[0])
     _ts, raw1, raw2, _p = rooms.maps.map(m)
     bg1, bg2, _tp = rooms.cells(m)
@@ -748,7 +748,7 @@ def sheet(learned, rooms, built, path):
     pairs = grade(learned, rooms, built.map, cells, built.model.group, built.dx, built.dy)
     if pairs:
         import color_grade
-        import snes_room_colors as RC
+        import room_grades as RC
         colors, back = np.unique(pr.reshape(-1, 3), axis=0, return_inverse=True)
         dry = np.repeat(np.repeat([[not c[R.LAYERS.index(R.WATER[0])] for c in row] for row in cells], 16, 0), 16, 1)
         painted = np.asarray(color_grade.move(colors.astype(float), pairs, RC.NEAR)).clip(0, 255).astype(np.uint8)

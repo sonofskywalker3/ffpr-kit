@@ -7,6 +7,8 @@ the check that walks them (tools/ff4_rooms.py, ff4_ways.py, ff4_map_port.py, ff4
     changes one gets exactly to the cells one gets to on the SNES
   * RoomFile: objects put, changed and taken; the layer an object belongs to; ids
   * snes_path: a way that changes levels, none where the levels bar it
+  * the worlds: changed land is drawn as the remaster's cell among the likeliest neighbours, land past its edge makes the map
+    grow; a tile's new rules find a terrain; the picture list
   * vanilla as a mod changes no room of the game's, and every room it has none for is built (skipped without the ROM and the
     game's files)
 """
@@ -17,12 +19,15 @@ import sys
 import tempfile
 import unittest
 
+import numpy as np
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 PR = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PR, "tools"))
 import ff4_map_check as FC  # noqa: E402
 import ff4_map_port as MP  # noqa: E402
 import ff4_rooms as FR  # noqa: E402
+import ff4_worlds as WD  # noqa: E402
 import ff4snes as F4  # noqa: E402
 from prkit import room_walk as RW  # noqa: E402
 
@@ -129,6 +134,90 @@ class CheckTest(unittest.TestCase):
 
 
 @unittest.skipUnless(os.path.exists(VANILLA) and os.path.isdir(MP.E.GAME_DIR), "needs FF II's ROM and the game's files")
+class Table:
+    def __init__(self, rows):
+        self.rows = rows
+
+    def set(self, i, k, v):
+        self.rows[i][k] = v
+
+    def add(self, values, copy_of=None, id=None):
+        self.rows[id] = {**(self.rows[copy_of] if copy_of else {}), **values}
+
+
+class WorldsTest(unittest.TestCase):
+    @staticmethod
+    def world(van, mod):
+        w = WD.World.__new__(WD.World)
+        w.n, w.van, w.mod, w.size = 0, np.array(van), np.array(mod), len(van)
+        w.ruled, w.changed = set(), int((w.van != w.mod).sum())
+        return w
+
+    def test_changed_land_looks_like_its_neighbours_do(self):
+        """Tile 1 is drawn as 10 beside water (0) and as 11 inland: new land takes the one that fits."""
+        van = [[0] * 8 for _ in range(8)]
+        for y in range(2, 5):
+            for x in range(1, 4):
+                van[y][x] = 1
+        looks = np.array([[0 if not t else 11 if (y, x) == (3, 2) else 10 + 10 * (y - 2) + x for x, t in enumerate(row)] for y, row in enumerate(van)])
+        mod = [list(row) for row in van]
+        for y in range(2, 5):
+            for x in range(5, 8):
+                mod[y][x] = 1
+        w = self.world(van, mod)
+        self.assertFalse(w.beyond(8, 8, 0, 0))
+        src, drawn, missing = w.sources(looks, 0, 0)
+        self.assertEqual((int(drawn.sum()), dict(missing)), (9, {}))
+        for y in range(2, 5):
+            for x in range(5, 8):
+                self.assertEqual(looks[tuple(src[y, x])], looks[y, x - 4], (x, y))
+        self.assertEqual(tuple(src[0, 0]), (0, 0))
+
+    def test_land_past_the_maps_edge_makes_it_grow(self):
+        van = [[0] * 8 for _ in range(8)]
+        van[1][1] = 1
+        mod = [list(row) for row in van]
+        mod[6][6] = 1
+        w = self.world(van, mod)
+        looks = np.where(np.array([row[:5] for row in van[:5]]) == 1, 7, 3)
+        self.assertTrue(w.beyond(5, 5, 0, 0))
+        src, drawn, _missing = w.sources(looks, 0, 0)
+        self.assertEqual(src.shape, (8, 8, 2))
+        self.assertEqual((looks[tuple(src[6, 6])], looks[tuple(src[7, 0])], int(drawn.sum())), (7, 3, 64 - 25))
+
+    def test_a_tiles_new_rules_find_a_terrain(self):
+        columns = lambda *on: {**{f"type{t}": 0 for t in (1, 2, 3)}, **{f"type_{t}": 0 for t in range(4, 33)}, **{c: 1 for c in on}}  # noqa: E731
+        tables = {"transportation": Table({1: {"transportation_group_id": 1, "landing_group_id": 0}, 3: {"transportation_group_id": 3, "landing_group_id": 2},
+                                           7: {"transportation_group_id": 7, "landing_group_id": 6}}),
+                  "transportation_group": Table({1: columns("type_6"), 3: columns("type_6", "type_16", "type_19", "type_11"), 7: columns("type_6", "type_11")}),
+                  "landing_group": Table({2: columns("type_6"), 6: columns()}),
+                  "foot_information": Table({t: {"type_id": t, "battle_background_asset_id": 8} for t in (6, 11, 16, 19, 28)})}
+        class Mod:
+            table = staticmethod(tables.get)
+        t = WD.Terrains(Mod, print)
+        self.assertEqual(t.ruled(19, (0xA0, 0x40), (0xA0, 0x44)), 19)       # (nothing the vehicles go by)
+        self.assertEqual(t.ruled(19, (0xA0, 0x40), (0xA4, 0x40)), 11)       # the black chocobo flies over it now
+        new = t.ruled(6, (0xB7, 0x54), (0xB7, 0x44))                        # no ship lands there any more
+        self.assertEqual(new, WD.SPARE[0])
+        self.assertEqual((t.enters(new), t.lands(new), t.lands(6)), (t.enters(6), {3: 0, 7: 0}, {3: 1, 7: 0}))
+
+    def test_the_picture_list(self):
+        class Mod:
+            table = staticmethod({"gps": Table({1: {"map_id": 1, "asset_name": "world1"}, 6: {"map_id": 800, "asset_name": "world1"},
+                                                2: {"map_id": 2, "asset_name": "world2"}})}.get)
+        w = WD.Worlds.__new__(WD.Worlds)
+        src = np.stack(np.meshgrid(np.arange(2), np.arange(6), indexing="ij"), -1)
+        src[0, 1:4] = (1, 2), (1, 3), (1, 4)
+        src[1, 3:] = (0, 0)
+        w.mm, w.cells = Mod, {"world1": (6, 2, src)}
+        with tempfile.TemporaryDirectory() as tmp:
+            w.write(tmp)
+            with open(os.path.join(tmp, "world_pictures.json"), encoding="utf-8") as f:
+                doc = json.load(f)
+        self.assertEqual(doc, {"maps": {"1": "world1", "800": "world1"},
+                               "pictures": {"world1": {"was": [6, 2], "is": [6, 2], "runs": [[0, 1, 3, 1, 2, 1], [1, 3, 3, 0, 0, 0]]}}})
+
+
 class VanillaTest(unittest.TestCase):
     def test_vanilla_as_a_mod_keeps_the_games_rooms(self):
         import port_ff4

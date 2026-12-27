@@ -22,6 +22,7 @@ import ff4_map_check as FC
 import ff4_maps as FM
 import ff4_rooms as FR
 import ff4_ways as FW
+import ff4_worlds as WD
 from prkit import room_walk as RW
 
 RES = "Assets/GameAssets/Serial/Res/Map"
@@ -599,12 +600,15 @@ class MapPort:
         for _pid, name, dx, dy in rows:
             room = self.room(name)
             w, h = room.size()
-            x, y = at[0] + dx, at[1] + dy
-            if m == E.WORLD_MAP + 2:            # (the moon goes round)
-                x, y = x % w, y % h
+            x, y = self.around(m, at[0] + dx, at[1] + dy)
             if 0 <= x < w and 0 <= y < h:
                 out.append((room, (x, y)))
         return out
+
+    @staticmethod
+    def around(m, x, y):
+        """A cell of a PR map; the worlds go round."""
+        return (x % WD.SIZES[m - E.WORLD_MAP], y % WD.SIZES[m - E.WORLD_MAP]) if E.is_world(m) else (x, y)
 
     def decorate(self, m, before=None):
         """The torches, opening doors and counters of a map's tiles. before: the cells the mod changed, in a room of the game's."""
@@ -627,9 +631,10 @@ class MapPort:
 
     def doors(self, m):
         """Every way out of a map as the remaster's doors: its own object there sent where the mod sends it, else a new one. A
-        door of the remaster's on no way the mod has goes, unless the original had none there either and it leads somewhere
-        still (`left`)."""
+        door of the remaster's on no way the mod has goes, unless the original had none there either; one that stands for an
+        event of the original's goes with it."""
         sources = [s for (mm, s) in self.copy_for if mm == m] or [None]
+        events = {t[:2] for t in self.old.triggers.get(m, ()) if t[2] == "event"} - {t[:2] for t in self.world.triggers.get(m, ())}
         was = {}
         if m in self.old.reached:
             for w in self.old.ways(m):
@@ -640,12 +645,10 @@ class MapPort:
             for pid, name, dx, dy in rows:
                 room = self.room(name)
                 w, h = room.size()
-                theirs, before = {} if room.new else self.theirs(room, was, dx, dy), room.objects(DOOR)
+                theirs, before = {} if room.new else self.theirs(m, room, was, {w.at for w in ways}, dx, dy), room.objects(DOOR)
                 used = set()
                 for way in ways:
-                    at = way.at[0] + dx, way.at[1] + dy
-                    if m == E.WORLD_MAP + 2:
-                        at = at[0] % w, at[1] % h
+                    at = self.around(m, way.at[0] + dx, way.at[1] + dy)
                     objs = theirs.get(way.at, [])
                     if not objs and not (0 <= at[0] < w and 0 <= at[1] < h):
                         continue
@@ -676,21 +679,22 @@ class MapPort:
                 if room.new:
                     continue
                 for o in [o for _lay, o, _p, _c in before if id(o) not in used]:
-                    at = cell_of(o)[0] - dx, cell_of(o)[1] - dy
+                    at = self.around(m, cell_of(o)[0] - dx, cell_of(o)[1] - dy)
                     tied = any(id(o) in map(id, objs) for objs in theirs.values())
-                    if tied or at in was:
+                    if tied or at in was or at in events:
                         room.remove(o)
                         self.stats["doors gone"] += 1
                     else:
                         self.stats["doors of the remaster's own"] += 1
                         self.notes.append(f"{name} (map {m}): the remaster's door at {at} to {props(o).get('map_id')} stands for no way of the SNES's")
 
-    def theirs(self, room, ways, dx, dy):
-        """{SNES cell of a way: the PR's doors for it}: on the cell, else beside it where no other way is nearer."""
+    def theirs(self, m, room, ways, now, dx, dy):
+        """{SNES cell of a way: the PR's doors for it}: on the cell (of the original's ways, or one of the mod's: `now`, where the
+        original has an event), else beside it where no other way is nearer."""
         out, free = collections.defaultdict(list), []
         for _lay, o, _p, c in room.objects(DOOR):
-            at = c[0] - dx, c[1] - dy
-            (out[at].append(o) if at in ways else free.append((at, o)))
+            at = self.around(m, c[0] - dx, c[1] - dy)
+            (out[at].append(o) if at in ways or at in now else free.append((at, o)))
         for at, o in free:
             near = sorted((abs(x - at[0]) + abs(y - at[1]), (x, y)) for x, y in ways if max(abs(x - at[0]), abs(y - at[1])) <= BESIDE)
             if near:
@@ -859,6 +863,10 @@ class MapPort:
         self.how = self.plan()
         for w in range(3):
             self.place[E.WORLD_MAP + w] = [r[:4] for r in E.alignment().get(E.WORLD_MAP + w, ())]
+        self.worlds = WD.Worlds(self.port, self.room, self.log)
+        self.stats.update(self.worlds.draw(self.place))
+        for w in range(3):                      # (the ground's other maps are scenes': nobody walks out of them)
+            self.place[E.WORLD_MAP + w] = self.place[E.WORLD_MAP + w][:1]
         for m, (how, rows, cells) in self.how.items():
             self.place[m] = rows
         self.walked = Walked(self)
@@ -921,8 +929,10 @@ class MapPort:
         E.use_rooms({m: [(*r, True) for r in self.place[m]] for m in self.how}, folders, {r.name: r.pid for r in self.files.values() if r.new})
 
     def write_colors(self, out):
-        """room_colors.json beside the port's folder: the rooms whose palette the mod changed (PrKit/RoomColors.cs)."""
-        import snes_room_colors as RC
+        """What the kit's plugin draws beside the port's folder: room_colors.json, the rooms whose palette the mod changed
+        (PrKit/RoomColors.cs), and world_pictures.json, the map menu's worlds (PrKit/WorldPictures.cs)."""
+        import room_grades as RC
+        self.worlds.write(out)
         RC.write(os.path.join(out, "room_colors.json"), [(pid, name, key, pairs, RC.NEAR) for pid, name, key, pairs in self.grades])
 
 

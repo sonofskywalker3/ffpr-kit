@@ -213,6 +213,12 @@ changes nothing (`tests/test_ff4_rooms.py`).
 5. **What is in them.** Doors, arrival points, chests (monsters in them too), save points, floors that hurt, names, monsters met,
    and what the remaster puts on such a tile (torches, doors that open, counters). People and events are the event step's.
 6. **Colors.** A map in another palette is graded (`room_colors.json`, the kit's `RoomColors`).
+7. **The worlds** (`tools/ff4_worlds.py`, first of all). The remaster's three worlds are the SNES's cell for cell, shifted. A
+   changed cell takes its picture, terrain and vehicles' rules from the remaster's cell with the same SNES tile among the likeliest
+   neighbours. A mod's land beyond the part the remaster has gives the map the SNES's whole size, going round (`loop_type`). A
+   tile whose rules changed gets the terrain with these rules, one of the game's or a spare number (`foot_information`,
+   `transportation_group`, `landing_group`). The map menu's pictures come from the game's own at run time: `world_pictures.json`
+   lists which cell looks like which (the kit's `WorldPictures`).
 
 ## Maps (`tools/mod_maps.py`, 2026-12-09)
 
