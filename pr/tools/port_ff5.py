@@ -879,6 +879,8 @@ class Port(SnesPort):
         found = self.chest_entities = PC.copies(st, ents)
         scripts = {int(k): r["script_name"] for k, r in self.gd.table("script").rows.items()}
         edits, encounts, new_boxes, reward_chests, n = {}, {}, [], [], 0
+        # the scripts of the monster-in-a-box chests this port gives other battles: (SNES map, asset group, path) of each
+        self.boxes = []
         # The PR gives two of its chests one flag (125: Map_30241_3 and Map_30261_1), so opening one opens both. A mod's
         # chests hold their own rewards: the later SNES chest gets a flag no PR chest has.
         self.chest_flags, holder = {}, {}
@@ -950,21 +952,24 @@ class Port(SnesPort):
                 if pre is not None and m.battle is None:
                     reward_chests.append((e, pre, post))
                 elif pre is not None:
-                    new_boxes.append((e, parties, pre, post))
+                    new_boxes.append((e, m.map, parties, pre, post))
                 elif m.battle is None and e["script"]:
                     # a box the mod made a plain chest: no battle script (its after-battle script goes unused)
                     edits.setdefault(e["file"], {}).setdefault(e["obj"], {})["script_id"] = 0
                 elif m.battle is not None and not e["script"]:
-                    new_boxes.append((e, parties, None, ()))
+                    new_boxes.append((e, m.map, parties, None, ()))
                 elif mpair != vpair and e["script"] in scripts:
                     path = os.path.join(os.path.dirname(e["file"]), scripts[e["script"]] + ".json")
                     encounts[path] = parties
+                    self.boxes.append((m.map, *self._group_path(path)))
             n += 1
         for e in PC.dummies(self.gd.root):      # no chest on the SNES either: nobody can open it
             edits.setdefault(e["file"], {}).setdefault(e["obj"], {})["accept_action_direction"] = 0
         fresh = {}      # a room's next unused entity_id
-        for e, parties, pre, post in new_boxes:
+        for e, place, parties, pre, post in new_boxes:
             sid, entity = self.new_box(e, parties, scripts, fresh, pre, post)
+            group, rel = self._group_path(e["file"])
+            self.boxes.append((place, group, f"{os.path.dirname(rel)}/{scripts[sid]}.json"))
             edits.setdefault(e["file"], {}).setdefault(e["obj"], {}).update(script_id=sid, entity_id=entity)
         for e, pre, post in reward_chests:
             sid, entity = self.new_reward_chest(e, pre, scripts, fresh, post)
@@ -982,9 +987,7 @@ class Port(SnesPort):
         for f, parties in encounts.items():
             with open(f, encoding="utf-8") as fh:
                 doc = json.load(fh)
-            for mn in doc["Mnemonics"]:
-                if mn["mnemonic"].startswith("Encount"):
-                    mn["operands"]["iValues"][:2] = parties
+            self.box_battle(doc, parties)
             self.mm.asset(*self._group_path(f), doc)
         self.report["tables"]["chests"] = {"matched": len(found), "of": len(van), "changed": n, "map files": len(edits),
                                            "box battles": len(encounts), "new boxes": len(new_boxes),
@@ -1906,7 +1909,7 @@ class Port(SnesPort):
         the same place, else the one most of its battles there have. A party also met elsewhere (at random, or before
         another background) keeps its row, and the battle gets a copy. Only the party a battle starts with counts: the
         game loads no other background when a later one takes over. A battle fought in two places has one row: vanilla's
-        place, else the one more battles share."""
+        place, else the one more battles share. A monster in a box is fought before its map's (box_places)."""
         import ff5_events as EV
         column = "battle_background_asset_id"
         t, base = self.mm.table("monster_party"), self.gd.table("monster_party").rows
@@ -1916,11 +1919,32 @@ class Port(SnesPort):
         for k, looks in sorted(vfights.items()):
             for look in looks if shown(k) else ():
                 there[look][shown(k)] += 1
+        for look, own in self.own_box_looks(vrom, base, column).items():
+            if look not in there:                     # no event is fought there: the PR's own boxes in such places
+                there[look] = own
         random = {int(v) for r in self.mm.table("monster_set").rows.values() for c, v in r.items() if re.fullmatch(r"monster_set\d+", c)}
         rows, moved = {}, {}
+
+        def before(party, want):
+            """The party's row before the background want: itself, or a copy when it is also met before another."""
+            if (party, want) not in rows:
+                if t[party][column] == want:
+                    rows[party, want] = party
+                elif party in random or any(p == party for p, _want in rows):
+                    rows[party, want] = t.add({column: want}, copy_of=party)
+                else:
+                    t.set(party, column, want)
+                    rows[party, want] = party
+            return rows[party, want]
+
         for k, looks in sorted(fights.items()):
             look = min(looks, key=lambda x: (x not in vfights.get(k, ()), -sum(there.get(x, Counter()).values()), x))
-            if look not in there or str(k) not in pkg["packs"]:
+            if str(k) not in pkg["packs"]:
+                continue
+            if look not in there:
+                for side in (pkg["packs"][str(k)], pkg["packs"][str(k)].get("rare") or {}):
+                    if side.get("party") in t.rows:      # it keeps its row's, and so does the row
+                        rows[side["party"], t[side["party"]][column]] = side["party"]
                 continue
             want = shown(k) if look in vfights.get(k, ()) and shown(k) else there[look].most_common(1)[0][0]
             pack = pkg["packs"][str(k)]
@@ -1928,22 +1952,69 @@ class Port(SnesPort):
                 party = (side or {}).get("party")
                 if party not in t.rows:
                     continue
-                if (party, want) not in rows:
-                    if t[party][column] == want:
-                        rows[party, want] = party
-                    elif party in random or any(p == party for p, _want in rows):
-                        rows[party, want] = t.add({column: want}, copy_of=party)
-                    else:
-                        t.set(party, column, want)
-                        rows[party, want] = party
-                    if t[rows[party, want]][column] != (base.get(party) or {}).get(column):
-                        moved[str(k)] = rows[party, want]
-                side["party"] = rows[party, want]
-        if moved:
+                side["party"] = before(party, want)
+                if t[side["party"]][column] != (base.get(party) or {}).get(column):
+                    moved[str(k)] = side["party"]
+        boxes = self.box_places(rom, there, t, before)
+        if moved or boxes:
             self.mm.write()              # (this stage runs after the tables' write)
-            self.report["battle_places"] = moved
-            self.log(f"battle places: {len(moved)} event battles before their place's background, "
+            if moved:
+                self.report["battle_places"] = moved
+            if boxes:
+                self.report["box_places"] = boxes
+            self.log(f"battle places: {len(moved)} event battles and {len(boxes)} boxes before their place's background, "
                      f"{sum(a != b for (a, _want), b in rows.items())} in a row of their own")
+
+    @staticmethod
+    def map_look(rom, m):
+        """The battle background of a SNES map (its properties' byte 24)."""
+        import ff5_events as EV
+        return rom.data[EV.hirom(EV.MAP_PROPS) + EV.MAP_PROPS_SIZE * m + 24]
+
+    def own_box_looks(self, vrom, base, column):
+        """{a SNES background: the PR's (Counter)} of the PR's own monster-in-a-box chests: their scripts name parties of
+        their own, not the row of the battle's number."""
+        out = defaultdict(Counter)
+        scripts = {int(k): r["script_name"] for k, r in self.gd.table("script").rows.items()}
+        found = getattr(self, "chest_entities", None) or {}
+        for c in self.van.chests():
+            for e in found.get(c.index, ()) if c.battle is not None else ():
+                path = os.path.join(os.path.dirname(e["file"]), f"{scripts.get(e['script'])}.json")
+                if os.path.exists(path):
+                    with open(path, encoding="utf-8") as fh:
+                        for party in self.box_battle(json.load(fh))[:1]:
+                            out[self.map_look(vrom, c.map)][base[party][column]] += 1
+        return out
+
+    def box_places(self, rom, there, t, before):
+        """The boxes port_chests gave other battles, each before its map's background: {script: its parties}. The row of
+        a battle's number has no place of its own (the PR's boxes don't use it: often a grass field)."""
+        out = {}
+        for place, group, path in getattr(self, "boxes", ()):
+            look = self.map_look(rom, place)
+            if look not in there:
+                self.log(f"box places: {path}: no fight of the PR's before the SNES background {look}")
+                continue
+            want = there[look].most_common(1)[0][0]
+            doc = json.loads(self.mm.assets[group, path][1])
+            parties = self.box_battle(doc)
+            now = [before(p, want) if p in t.rows else p for p in parties]
+            if any(p in t.rows for p in parties):
+                out[os.path.basename(path)[:-5]] = now
+            if now != parties:
+                self.box_battle(doc, now)
+                self.mm.asset(group, path, doc)
+        return out
+
+    @staticmethod
+    def box_battle(doc, parties=None):
+        """The parties [usual, rarer or 0] a box's script fights; parties: put these there instead."""
+        for mn in doc["Mnemonics"]:
+            if mn["mnemonic"].startswith("Encount"):
+                if parties is not None:
+                    mn["operands"]["iValues"][:2] = parties
+                return mn["operands"]["iValues"][:2]
+        return []
 
     BIT_CASE_BASE = 0x300000     # the package's bit-case entries (bit_cases)
 

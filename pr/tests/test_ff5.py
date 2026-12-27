@@ -1420,6 +1420,47 @@ class BossPartiesTest(unittest.TestCase):
         self.assertEqual(t[party]["battle_background_asset_id"], van[party]["battle_background_asset_id"])
         self.assertEqual(t[now[12][0]]["monster1"], van[party]["monster1"])
 
+    def test_a_box_is_fought_before_its_maps_background(self):
+        import ff5_events as EV
+        van = F5.Game(self.van)
+        event, boxes = min(EV.event_battles(EV.Rom(self.van))), [c for c in van.chests() if c.battle is not None]
+        # the first plain chest of a cave, and one of the game's own boxes, with that event's monsters
+        cave = next(c for c in van.chests() if c.battle is None and self.look(c.map) == self.look(boxes[0].map) and c.map != boxes[0].map)
+        own = next(c for c in boxes if self.look(c.map) != self.look(cave.map))
+        mod = bytearray(self.van)
+        groups = EV.battle_groups(self.van)
+        j = EV.hirom(0xD07800) + 4 * own.battle
+        mod[j:j + 4] = (groups[event][0].to_bytes(2, "little")) * 2
+        at = F5.Game(self.van).span("treasure_prop")[0] + 4 * cave.index
+        mod[at + 2] = 0x80 | own.battle & 0x3F
+        p = self.port(mod)
+        p.mm.write = lambda: None
+        p.port_chests()
+        t, column = p.mm.table("monster_party"), "battle_background_asset_id"
+        scripts = {int(k): r["script_name"] for k, r in p.gd.table("script").rows.items()}
+        native = {}
+        for c in boxes:
+            for e in p.chest_entities[c.index]:
+                with open(os.path.join(os.path.dirname(e["file"]), scripts[e["script"]] + ".json"), encoding="utf-8") as f:
+                    native.setdefault(self.look(c.map), set()).add(p.gd.table("monster_party")[p.box_battle(json.load(f))[0]][column])
+        pkg = {"packs": EV.FE.packs(EV.battle_groups(mod), set(t.rows), EV.RARE_ODDS, p.idm.party)}
+        p.battle_places(pkg, EV.Rom(bytes(mod)), EV.Rom(self.van))
+        shown = {}
+        for place, group, path in p.boxes:
+            party = p.box_battle(json.loads(p.mm.assets[group, path][1]))[0]
+            self.assertEqual(t[party]["monster1"], t[p.idm.party(groups[event][0])]["monster1"])
+            shown.setdefault(place, set()).add(t[party][column])
+        self.assertEqual(shown[own.map], native[self.look(own.map)])
+        self.assertEqual(shown[cave.map], native[self.look(cave.map)])
+        self.assertNotEqual(shown[own.map], shown[cave.map])
+        # and the event with those monsters keeps its own place's
+        self.assertEqual(t[pkg["packs"][str(event)]["party"]][column], p.gd.table("monster_party")[p.idm.party(groups[event][0])][column])
+
+    def look(self, m):
+        import ff5_events as EV
+        import port_ff5
+        return port_ff5.Port.map_look(EV.Rom(self.van), m)
+
     def test_forms_one_after_another(self):
         nothing = bytes.fromhex("00000000fe80ff")
         show = lambda mask: nothing + bytes([0x0F, 0, 0, 0, 0xFE, 0xFD, 0xF2, 0x82, mask, 0xFF])  # noqa: E731
