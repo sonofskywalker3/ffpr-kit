@@ -81,6 +81,25 @@ namespace PrKit.Ff6
             return true;
         }
 
+        // what the check saw: the act started and the executor's, with each target's float
+        static string Seen()
+        {
+            var executor = BattlePlugManager.Instance()?.BattleActExection;
+            var running = executor?.GetActFunction()?.BattleActData;
+            var staged = executor?.InStagingBattleActData;
+            string Of(BattleActData act)
+            {
+                if (act == null) return "none";
+                var t = act.TargetUnitDatas;
+                if (t == null) return "no targets";
+                var parts = new List<string>();
+                foreach (var u in t)
+                    parts.Add(u == null ? "null" : (BattleUtility.CheckHaveConditions(u, Last.Defaine.ConditionType.Leviteto) ? "floats" : "grounded"));
+                return $"[{string.Join(" ", parts)}]";
+            }
+            return $"started {(allFloatAct != IntPtr.Zero)}, running {Of(running)}, staged {Of(staged)}";
+        }
+
         // acts run one at a time and each starts through InitActionState, which resets this; the check can come
         // before that start (a harness run, 2026-12-27: no act start seen), so the executor's act is read too
         static bool AllTargetsFloat()
@@ -107,6 +126,8 @@ namespace PrKit.Ff6
                         Kit.Info($"{tag} ability {ability.Id}: every target floats, so all are hit (SNES C2/432B)");
                     return false;
                 }
+                if (enabled() && ability != null && ModListHas(ability.Id))
+                    Hooks.NoteOnce("float-miss-seen", () => $"{tag} ability {ability.Id} checked: {Seen()}");
             }
             catch (Exception e) { Hooks.WarnOnce("FloatMiss.all", e); }
             Check_Prefix(out __state);
