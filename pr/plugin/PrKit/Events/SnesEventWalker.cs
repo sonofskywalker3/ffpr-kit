@@ -17,7 +17,7 @@ namespace PrKit.Events
     //   snesev walk base                      the story state every case starts from: the remaster's story and chest
     //                                         flags and the VM's bits as they are now (a new game's, past its opening)
     //   snesev walk start ID MAP POINT SNESMAP TARGET [bits=HEX] [set=+N,-N] [face=D] [gil=N] [secs=N] [near=X,Y] [fight=own]
-    //                                         [party=ID,ID,...] [down=ID,...] [leader=ID] [keep]
+    //                                         [party=ID,ID,...] [down=ID,...] [leader=ID] [keep] [then]
     //                                         TARGET: e<entity id> (its action asked, as talking to it or stepping on it
     //                                         asks; e<id>/<id>: the first of them that is there), or `enter` (only the room entered). SNESMAP: the SNES map the
     //                                         room stands for (-1: the router chooses). bits: the VM's bits for the case
@@ -30,7 +30,9 @@ namespace PrKit.Events
     //                                         party: who is there when the case starts, in this order (character status
     //                                         ids; default the base's); down: who of them is knocked out; leader: who
     //                                         walks for the party (FF V). keep: nothing is put back: the case starts from
-    //                                         what the case before it left (only its own set/party/down/leader applied)
+    //                                         what the case before it left (only its own set/party/down/leader applied).
+    //                                         then: what the cell under the party starts once the case's event is over is
+    //                                         played too (a scene in parts)
     //   snesev walk status                    "walk ID: <phase>" while it runs; "walk done ID | line; line; ..." after
     //   snesev walk stop                      the case ended where it is (its record says stuck)
     //
@@ -329,7 +331,7 @@ namespace PrKit.Events
                             return result = $"walk error {(a.Length > 2 ? a[2] : "?")} | the game is held in a battle the walker can't end";
                         }
                         if (a.Length < 7 || !int.TryParse(a[3], out prMap) || !int.TryParse(a[4], out point) || !int.TryParse(a[5], out snesMap))
-                            return "error: snesev walk start ID MAP POINT SNESMAP e<entity>[/<entity>...]|c<x>,<y>|enter [bits=HEX] [set=+N,-N] [face=D] [gil=N] [secs=N] [near=X,Y] [fight=own] [party=ID,ID] [down=ID] [leader=ID] [keep]";
+                            return "error: snesev walk start ID MAP POINT SNESMAP e<entity>[/<entity>...]|c<x>,<y>|enter [bits=HEX] [set=+N,-N] [face=D] [gil=N] [secs=N] [near=X,Y] [fight=own] [party=ID,ID] [down=ID] [leader=ID] [keep] [then]";
                         id = a[2];
                         target = a[6].ToLowerInvariant();
                         entities = Array.Empty<int>(); cell = null;
@@ -337,7 +339,7 @@ namespace PrKit.Events
                             cell = (cx, cy);
                         else if (target != "enter" && !(target.StartsWith("e") && Array.TrueForAll(entities = target.Substring(1).Split('/').Select(t => int.TryParse(t, out int n) ? n : -1).ToArray(), n => n >= 0)))
                             return "error: walk: the target is e<entity id>[/<entity id>...] (the first that is there), c<x>,<y> (a cell the party steps onto) or enter";
-                        bitsHex = null; limit = 60f; near = null; purse = 0; ownFights = false;
+                        bitsHex = null; limit = 60f; near = null; purse = 0; ownFights = false; SnesEventRouter.HoldNext = true;
                         party = null; down = new List<int>(); leader = 0; keep = false;
                         setBits.Clear();
                         SnesEventPrHost.WalkFacing = -1;
@@ -353,6 +355,7 @@ namespace PrKit.Events
                             else if (x.StartsWith("secs=")) limit = float.Parse(x.Substring(5), System.Globalization.CultureInfo.InvariantCulture);
                             else if (x == "fight=own") ownFights = true;
                             else if (x == "keep") keep = true;
+                            else if (x == "then") SnesEventRouter.HoldNext = false;
                             else if (x.StartsWith("party=")) party = Ids(x);
                             else if (x.StartsWith("down=")) down = Ids(x);
                             else if (x.StartsWith("leader=")) leader = Ids(x)[0];
@@ -383,12 +386,7 @@ namespace PrKit.Events
         }
 
         // the party on a tilemap cell (the map files' cells), as a warp leaves it
-        static void Place(Last.Map.FieldController fc, int x, int y)
-        {
-            var o = SnesEventRunner.Origin(fc);
-            var w = fc.ConvertCellPositionToWorldPosition(new Vector3(x - o.X, y - o.Y, 0));
-            fc.player.transform.position = new Vector3(w.x, w.y, fc.player.transform.position.z);
-        }
+        static void Place(Last.Map.FieldController fc, int x, int y) => SnesEventRunner.Place(fc, x, y);
 
         static bool Shows(FieldEntity e) => e.gameObject == null || e.gameObject.activeInHierarchy;
 
@@ -415,11 +413,15 @@ namespace PrKit.Events
         }
 
         // a cell the keys can't step onto: the party is put on it and the router asked as a step would ask it, by the
-        // cell, then by the object that stands there
+        // cell, then by the object that stands there (the case's own, else the cell's trigger object: the router leaves the
+        // step to it, and the game would ask it)
         static FieldEntity stepObject;
         static void Put(Last.Map.FieldController fc, int x, int y)
         {
             Place(fc, x, y);
+            if (stepObject == null && fc.entityList != null)
+                foreach (var e in fc.entityList)
+                    if (e != null && Shows(e) && e.TryCast<EventTriggerEntity>() != null && CellOf(fc, e) == (x, y)) { stepObject = e; break; }
             bool routed = SnesEventRouter.Stepped("placed") ||
                           stepObject != null && !SnesEventRouter.Action_Prefix(stepObject) && SnesEventRunner.Busy;
             lines.Add(routed ? "routed " + SnesEventRouter.LastRoute.Replace(';', ',') : "own nothing answers (placed)");

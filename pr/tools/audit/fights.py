@@ -179,9 +179,11 @@ def by_cell(seed, c):
     return c["target"]
 
 
-def cases(seed, jobs=None, every=False, known=()):
+def cases(seed, jobs=None, every=False, known=(), after=None):
     """([case], [event no trigger starts]). every: each event, also those that do what another one does. known: the
-    line-ups (signature) other ports' runs fought already: only what isn't among them."""
+    line-ups (signature) other ports' runs fought already: only what isn't among them. after: {event: (first, answers)}:
+    an event that only starts under a party already standing there, once the event `first` is over, its questions answered
+    so (the choices' numbers)."""
     ev = Events(seed)
     jobs = compare.jobs(seed) if jobs is None else jobs
     packs = seed.pkg["packs"]
@@ -206,6 +208,14 @@ def cases(seed, jobs=None, every=False, known=()):
             c["no"] = True
         if aboard(seed, ev, e):
             c["aboard"] = True
+        if after and e in after:
+            begins, answers = after[e]
+            lead = next(iter(walker.cases(seed, [finding("snes", "asked", f"event:{begins}", "high", "its beginning", event=begins)], {}, jobs)), None)
+            if lead:
+                writes = dict(ev.effects(begins).bits)          # (what it is about to write isn't written yet)
+                flags = {s[1:]: "+-"[writes[int(s[1:])]] if int(s[1:]) in writes else s[0] for s in [*(c.get("set") or ()), *(lead.get("set") or ())]}
+                c.update({k: lead[k] for k in ("map", "point", "snes_map", "at", "face", "gil") if k in lead},
+                         set=[v + k for k, v in flags.items()], target=by_cell(seed, lead), after=begins, answers=answers)
         first[shape] = c
         out.append(c)
         if any(r and r.get("rare") and r["rare"]["party"] != r["party"] for r in rows):
@@ -283,8 +293,10 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
         else:
             if c.get("no"):
                 head.append("snesev answer 1")
+            if c.get("after"):
+                head.append(f"snesev answer {c['answers']}")
             # (a fight on a clock starts after the event is done, when the time is up)
-            steps = [*head, asks[c["id"]]["steps"][0] + " fight=own", done, *([over] if c.get("clock") else []), *AFTER,
+            steps = [*head, asks[c["id"]]["steps"][0] + " fight=own" + (" then" if c.get("after") else ""), done, *([over] if c.get("clock") else []), *AFTER,
                      *(ASHORE if c.get("aboard") else [])]
         return {"id": c["id"], "from": f"{c['kind']}: {c['key']}", "steps": steps, "fail": walker.FAIL, "turbo": turbo,
                 "pass": [r"\[fight\] \{.*\"case\":\"%s\".*\"over\":true" % c["id"]]}
@@ -431,6 +443,9 @@ def against(seed, case, g, fights, records, reads):
     rewards = walker.rewards_of(seed, e)
     items = seed.pkg.get("items") or {}
     out = []
+    if case.get("after"):       # (what the event before it and the one after it do is theirs)
+        mine = {b for b, _ in ev.effects(e).bits}
+        g = dict(g, bits={b: v for b, v in g["bits"].items() if b in mine}, items={}, got=[])
     want = collections.Counter(int(items[str(v)]) for k, v in rewards if k == "item" and str(v) in items)
     drops = collections.Counter()
     for f in fights:
@@ -485,12 +500,12 @@ def table(rows):
 
 
 def run(profile, workshop, machine, image_of, cache, party, only=None, wanted=None, dll=None, dry=False, ends=None,
-        every=False, whole=1, per_launch=60, read=None, say=print, turbo=4, way="win", beside=()):
+        every=False, whole=1, per_launch=60, read=None, say=print, turbo=4, way="win", beside=(), after=None):
     """Every port's battles, port by port: the first `whole` ports in full, a later one only the line-ups no earlier one
     had. party: the steps that make the party. ends(seed, ev, event): the game doesn't come back from this event.
     wanted: case keys (or their beginnings) to play, nothing else. read: run logs to judge again instead of playing.
     way: how the battles are to end (batch): "win", "flee" (only those the party may run from), "lose". beside: ports
-    whose battles were played before: every port here plays only the line-ups they don't have."""
+    whose battles were played before: every port here plays only the line-ups they don't have. after: see cases."""
     from . import gate
     work = os.path.join(profile.work, "fights")
     os.makedirs(work, exist_ok=True)
@@ -506,7 +521,7 @@ def run(profile, workshop, machine, image_of, cache, party, only=None, wanted=No
         port = profile.open(folder)
         ev = Events(port)
         jobs = compare.jobs(port)
-        todo, lost = cases(port, jobs, every, known if at >= whole else ())
+        todo, lost = cases(port, jobs, every, known if at >= whole else (), after)
         for e in lost:
             say(f"fights: {port.name}: event {e} fights, and no trigger the runner can play starts it")
         known |= {signature(port, p) for c in todo for p in c["parties"]}
