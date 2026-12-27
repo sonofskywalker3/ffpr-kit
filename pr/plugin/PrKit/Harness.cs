@@ -600,8 +600,8 @@ namespace PrKit
             Add("enemyhp", EnemyHp, "enemyhp <hp> [unique]: set the battle's enemies' HP (one by its unique id), so a real hit finishes them");
             Register("shot", Shot, "shot <file.png> [width [height]] [layers] [world]: the game's picture to a PNG, drawn from its cameras, and a plugin's own screen over it " +
                 "('layers': each off-screen layer too; 'world': no canvases, only what the cameras that are on see) (a windowless run with graphics: probe_headless.ps1 -Graphics)");
-            Add("film", Film, "film <count> <every> <sheet.png> [width] [when <regex>]: count pictures, one each `every` frames, on one sheet " +
-                "(10 across): from now, or from the battle log line that matches. No arguments: how far it is (\"filmed\" once written)");
+            Add("film", Film, "film <count> <every> <sheet.png> [width] [when <regex>] | film end: count pictures, one each `every` frames, on one sheet " +
+                "(10 across): from now, or from the battle log line that matches; end: it stops with those it has. No arguments: how far it is (\"filmed\" once written)");
             Add("shotinfo", _ => ShotInfo(), "shotinfo: the screen, every camera (target, viewport), image showing a texture and root canvas (mode, camera): what shot draws");
             Add("quit", _ => { TestRun.Quit("harness: quit"); return "quitting"; }, "quit: end the run");
         }

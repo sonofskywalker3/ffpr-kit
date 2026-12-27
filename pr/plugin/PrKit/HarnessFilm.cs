@@ -13,6 +13,7 @@ namespace PrKit
     // in the game's own frames, from the battle log line that starts it. With `turbo on` a frame is always 1/60 s of game
     // time, however long a picture takes, so two runs' films show the same moments.
     //   film 40 3 C:\shots\cast.png 240 when uses ability \[31\]
+    // A scene that ends sooner than its film: `film end` writes the pictures there are.
     public static partial class Harness
     {
         const int FilmAcross = 10;
@@ -24,14 +25,20 @@ namespace PrKit
         static string Film(string[] a)
         {
             if (a.Length == 0) return filmState;
+            if (a[0] == "end")
+            {
+                if (filmed.Count > 0) FilmWrite();
+                FilmEnd();
+                return filmState;
+            }
             int cue = Array.IndexOf(a, "when");
             var head = cue < 0 ? a : a.Take(cue).ToArray();
             if (head.Length < 3 || !int.TryParse(head[0], out int count) || !int.TryParse(head[1], out int every) || cue == a.Length - 1)
-                return "error: film <count> <every> <sheet.png> [width] [when <regex>]";
+                return "error: film <count> <every> <sheet.png> [width] [when <regex>] | film end";
             filmWidth = 320;
             if (head.Length > 3 && !int.TryParse(head[3], out filmWidth)) return "error: film: the width is a number";
             FilmEnd();
-            filmLeft = Math.Clamp(count, 1, 120);
+            filmLeft = Math.Clamp(count, 1, 240);
             filmEvery = Math.Max(1, every);
             filmPath = head[2];
             filmCue = cue < 0 ? null : new Regex(string.Join(" ", a.Skip(cue + 1)));
@@ -58,6 +65,12 @@ namespace PrKit
             }
             catch (Exception e) { FilmEnd(); filmState = $"error: film: {e.GetType().Name}: {e.Message}"; return; }
             if (--filmLeft > 0) return;
+            FilmWrite();
+            FilmEnd();
+        }
+
+        static void FilmWrite()
+        {
             try
             {
                 int w = filmed[0].width, h = filmed[0].height, n = filmed.Count, across = Math.Min(FilmAcross, n), down = (n + across - 1) / across;
@@ -76,7 +89,6 @@ namespace PrKit
                 filmState = $"filmed {n} pictures, one each {filmEvery} frames, {across} across, {w}x{h} each: {filmPath}";
             }
             catch (Exception e) { filmState = $"error: film: {e.GetType().Name}: {e.Message}"; }
-            FilmEnd();
         }
 
         static void FilmFrame(RenderTexture picture)

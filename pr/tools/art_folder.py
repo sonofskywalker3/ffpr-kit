@@ -136,6 +136,12 @@ class ArtFolder:
         self.sprite(ADDR_UI.format(n=name), fn, [0, 0, w, h], pivot=(0.5, 0.5), ppu=100 * w / tile if tile else 100, border=border,
                     preload=True, tile=bool(tile))
 
+    def pieced(self, group, like, frames):
+        """A field figure as a group of its own (ArtNewGroups) made of parts of one of the game's (`like`: its group) on the
+        player's machine: {frame: ((width, height), [(x, y, width, height, to x, to y)])}, pixels from the top left."""
+        self.art.setdefault("new_groups", {})[group] = {"like": like, "atlas": group.upper(), "pieces": {
+            name: {"size": list(size), "parts": [list(p) for p in parts]} for name, (size, parts) in frames.items()}}
+
     def monster(self, m, group, asset_row, w, h, rgba, pivot=(0.5, 0.0), thumb=None, pr_id=None, asset_id=None, key=None):
         """SNES monster m on an image of its own: key {GROUP}_B{m:03} in `group` (an image group whose shadow and
         bestiary place it takes: its own image's, or a stand-in's for a new monster), monster_asset row

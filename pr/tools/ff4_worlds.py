@@ -31,6 +31,14 @@ LANDS = {(0, 0x08): (7,), (0, 0x01): (6,), (1, 0x10): (3, 4, 5, 8, 9, 10)}      
 TERRAINS = 32                           # the terrain columns of transportation_group and landing_group
 SPARE = (28, 24, 14, 13, 5, 31, 32)     # the terrains on none of the game's maps
 WALKS, BATTLES = 0x01, 0x40             # a tile's first byte: a party on foot; its second: monsters are met
+# What the story changes on the ground (field/field.asm ModOverworldTilemap, by three switches): (switch, the remaster's story
+# flag its load script asks for the same, which the event package answers for: the kit's NativeStoryFlags).
+STORY = {"mist": (0x0E, 7), "damcyan": (0x14, 14), "agart": (0x30, 44)}
+BOOK = {"underground": (0x30, 45), "moon": (0x48, 64)}                  # and the bestiary, for its pictures of these worlds
+STORY_CODE = (0x00C6F4, 0x00C7E5)
+SPIRE = (0x30, 0x40, 0x41, 0x32)        # the moon's crystal spires: the tip, the middle, the one over the foot, the foot
+PALACE = "mo_ff4_b053_c00"              # the remaster draws the palace's three as one figure over the land: 48 x 80
+FIGURES = 900                           # mapobject.csv ids of a mod's own spires
 
 
 def tiles(rom, world):
@@ -69,6 +77,71 @@ def walk(layers):
 
 def tile_layers(doc):
     return [lay for lay in walk((doc or {}).get("layers")) if lay.get("data")]
+
+
+def plain_script(doc):
+    """A world's load script that only says which picture the map menu has."""
+    cmds = doc["Mnemonics"]
+    first = next(i for i, c in enumerate(cmds) if c["mnemonic"] == "ChangeGpsData") + 1
+    cmds[first] = next(c for c in cmds if c["mnemonic"] == "Exit")
+    return doc
+
+
+def ground_script(doc):
+    """The ground's load script: the mountains at Mist, Damcyan's ruin, the hole at Agart, each by its flag alone. The commands
+    are the game's own: those that swing each picture stay where they are, behind the main part."""
+    cmds = doc["Mnemonics"]
+    end = next(s["Count"] for s in doc["Segments"] if s["Label"] == "Main")
+    start = {s["Label"]: s["EntryPoint"] for s in doc["Segments"]}
+
+    def like(mnemonic, ints=None, text=None):
+        c = json.loads(json.dumps(next(c for c in cmds if c["mnemonic"] == mnemonic)))
+        c["label"] = ""
+        for k, v in enumerate(ints or ()):
+            c["operands"]["iValues"][k] = v
+        if text:
+            c["operands"]["sValues"][0] = text
+        return c
+    first = next(i for i, c in enumerate(cmds) if c["mnemonic"] == "ChangeGpsData") + 1
+    out = cmds[:first]
+
+    def when(story, *then):
+        """Those commands when the flag is set, else on behind them."""
+        out.append(like("Branch", (STORY[story][1], 0, len(out) + 1 + len(then)), "ScenarioFlag1"))
+        out.extend(then)
+    when("mist", like("ChangeGpsData", (4,)), like("Call", (start["stop"],)))
+    when("damcyan", like("SetEntities", text="ev_e_0015_2"), like("Call", (start["damu_wall"],)))
+    out.append(like("Branch", (STORY["damcyan"][1], 1, len(out) + 2), "ScenarioFlag1"))
+    out.append(like("SetEntities", text="ev_e_0015_1"))
+    when("agart", like("ChangeGpsData", (5,)), like("Call", (start["Open"],)))
+    doc["Mnemonics"] = out + [like("Exit") for _ in range(end - len(out))] + cmds[end:]
+    return doc
+
+
+def spires(world):
+    """[(x, y of the tip, its tiles down to the foot)] of the moon's crystal spires."""
+    out, n = [], len(world)
+    for y, x in zip(*np.nonzero(world == SPIRE[0])):
+        run = [SPIRE[0]]
+        while run[-1] in SPIRE[:3] and len(run) < 16 and int(world[(y + len(run)) % n, x]) in SPIRE[1:]:
+            run.append(int(world[(y + len(run)) % n, x]))
+        if run[-1] == SPIRE[3]:
+            out.append((int(x), int(y), tuple(run)))
+    return out
+
+
+def spire_parts(run):
+    """The parts of the palace's figure a spire is made of: its left one, 16 x 64, up to four tiles high, else the middle one,
+    16 x 80, with its middle again and again."""
+    left, top = (0, 16) if len(run) <= 4 else (16, 0)
+    middle, seen = (16, 32) if left else (16,), 0
+    parts = []
+    for k, tile in enumerate(run):
+        y = 0 if tile == SPIRE[0] else (64 if left else 48) if tile == SPIRE[3] else (48 if left else 32)
+        if tile == SPIRE[1]:
+            y, seen = middle[seen % len(middle)], seen + 1
+        parts.append((left, top + y, 16, 16, 0, 16 * k))
+    return parts
 
 
 class Terrains:
@@ -242,6 +315,7 @@ class Worlds:
         self.worlds = [World(port, n) for n in range(3)]
         self.terrains = Terrains(self.mm, log)
         self.cells = {}         # {a map picture's name: (old width, height, the cells' sources)}
+        self.figures = {}       # {a group of its own: {frame: (size, parts of the palace's)}}
         self.counts = collections.Counter()
 
     def draw(self, place):
@@ -252,7 +326,51 @@ class Worlds:
                     drawn = self._draw(world, pid, self.room(name), dx, dy, drawn)
         self._squares(place)
         self._points()
+        self._story(place)
+        self._spires(place)
         return self.counts
+
+    def _story(self, place):
+        """The worlds' load scripts without the remaster's story: the land looks as the SNES's switches say."""
+        code = [bytes(g.img.data[g.layout.rom.offset(STORY_CODE[0]):g.layout.rom.offset(STORY_CODE[1])]) for g in (self.port.van, self.port.mod)]
+        if code[0] != code[1]:
+            self.log("worlds: the mod's own code changes the ground by the story: the port shows the changes of the SNES game")
+        for world in self.worlds:
+            for _pid, name, _dx, _dy in place[WORLD_MAP + world.n][:1]:
+                room = self.room(name)
+                script = f"sc_map_{name[4:]}"
+                with open(os.path.join(room.source, script + ".json"), encoding="utf-8-sig") as f:
+                    room.scripts[script] = ground_script(json.load(f)) if world.n == 0 else plain_script(json.load(f))
+
+    def _spires(self, place):
+        """The moon's crystal spires where the mod put more of them: figures over the land as the palace is, put together from the
+        palace's on the player's machine."""
+        world = self.worlds[2]
+        was, now = (spires(t) for t in (world.van, world.mod))
+        by_shape = {}
+        for spire in sorted(set(now) - set(was)):
+            x, y, tiles_ = spire
+            if tiles_ not in by_shape:
+                group = f"mo_{self.port.name.lower()}_spire{len(by_shape)}"
+                by_shape[tiles_] = FIGURES + len(by_shape)
+                self.figures[group] = {"Default_00": ((16, 16 * len(tiles_)), spire_parts(tiles_))}
+                self.mm.table("mapobject").add({"asset_name": group, "shadow_type": 0, "shadow_name": "None"}, id=by_shape[tiles_])
+            for _pid, name, dx, dy in place[WORLD_MAP + 2]:
+                room = self.room(name)
+                palace = next(p for _l, _o, p, _c in room.objects(5) if p.get("asset_id"))
+                at = (x + dx) % world.size, (y + len(tiles_) - 1 + dy) % world.size
+                room.add(5, at, {**{k: v for k, v in palace.items() if k not in ("entity_id", "object_id")}, "asset_id": by_shape[tiles_]},
+                         layer="GroundObject", name="spire", px=(16 * at[0], 16 * (at[1] + 1), 16, 16 * len(tiles_), 1001))
+                self.counts["crystal spires"] += 1
+
+    def write_art(self, out):
+        """The spires' figures, for the kit's ArtSwap."""
+        if self.figures:
+            from art_folder import ArtFolder
+            art = ArtFolder(os.path.join(out, "art"), standalone_battle=True)
+            for group, frames in self.figures.items():
+                art.pieced(group, PALACE, frames)
+            art.save()
 
     def _draw(self, world, pid, room, dx, dy, drawn_before):
         tm = room.doc("tilemap", False)

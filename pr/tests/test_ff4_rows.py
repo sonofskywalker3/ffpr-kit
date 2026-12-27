@@ -90,9 +90,14 @@ class WholeVanilla(unittest.TestCase):
         same = [r for r in rows if mine[r] == pr.get(book[r], set())]
         self.assertGreater(len(rows), 190)
         self.assertGreater(len(same), 0.9 * len(rows))
+        lands = HB.Lands.of(p)
         for at in homes.values():
             for w, qs in at.items():
-                self.assertTrue(1 <= len(qs) <= HB.MOST and all(0 < v < HB.WIDE[w] * HB.CELL + 32 for _, x, y in qs for v in (x, y)), qs)
+                self.assertTrue(1 <= len(qs) <= HB.MOST and all(0 < v < lands.wide[w][0] * HB.CELL for _, x, y in qs for v in (x, y)), qs)
+        ours = HB.ways_in(HB.EV.Rom(p.mod.data, p.van.data), lambda m: p.map_names(m).get("area_id") if m < len(p.places.mod) else None, lands)
+        theirs = {a: (w, *q) for (w, a), q in HB.own_points(p.gd, lands)[0].items()}
+        near = [max(abs(b - c) for b, c in zip(ours[a][1:], q[1:])) for a, q in theirs.items() if a in ours and ours[a][0] == q[0]]
+        self.assertGreater(sum(d <= 2 * HB.CELL for d in near), 0.8 * len(near))             # (a way in is where the PR's point is)
 
     def test_an_unchanged_battle_keeps_the_remasters_places(self):
         base, mine, same = self.port.gd.table("monster_party").rows, self.port.mm.table("monster_party"), 0

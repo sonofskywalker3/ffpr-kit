@@ -35,6 +35,12 @@ namespace PrKit.Events
             SnesEventWalker.Update();
 #endif
             FieldTimers.Update();
+            if (asked != null && !Busy && !MapScripts.Busy)
+            {
+                string entry = asked;
+                asked = null;
+                if (TimerEvent(entry) is { } no) Kit.Warn($"[snesev] {RunCommand} {entry}: {no}");
+            }
             if (Vm == null) return;
             try
             {
@@ -164,6 +170,7 @@ namespace PrKit.Events
             NativeStoryFlags.Enable(h);        // the remaster's scenario flags for scenes the VM plays (package "native_flags")
             FieldTint.Enable(h, loaded);       // an event's color over the room and not the people
             TaughtSpells.Enable(h, loaded);    // a spell an event writes into a character's list, whoever is there
+            PartyState.EnableRename(h, loaded);        // a name an event gives a character
             NamingWindow.Enable(h);            // the field takes no input behind the window that names a character
             SnesActors.Enable(h, loaded);      // the people of a scene, in the SNES game's own time
 #if PRKIT_PORTS
@@ -179,6 +186,12 @@ namespace PrKit.Events
             SysCalls.Register(h, PositionMark, (args, mc) =>
             {
                 Vm?.Trace.Add("pos", (args.Length > 0 ? args[0] : "-") + " " + Positions());
+                return 0;
+            }, loaded);
+            // a PR script's way to an event of the SNES's (its address): it begins once the script is over
+            SysCalls.Register(h, RunCommand, (args, mc) =>
+            {
+                if (args.Length > 0 && (mc == null || mc.IsFirstClock())) asked = args[0];
                 return 0;
             }, loaded);
             // a PR script's way to the VM's story bits ("<hex bit>=<1|0>" ...): a reward the PR gives (a chest's item)
@@ -197,6 +210,8 @@ namespace PrKit.Events
         }
 
         public const string PositionMark = "KIT:snesev_pos";
+        public const string RunCommand = "KIT:snesev_run";
+        static string asked;        // the event a script asked for (RunCommand)
         public const string BitsCommand = "KIT:snesev_bits";
 
         // the player's tilemap cell (SetPos's cells, as Positions gives them), or null off the field
@@ -333,6 +348,7 @@ namespace PrKit.Events
         // another game is loaded or begun: an event of the one before (a game over's, which never ends) goes with it
         static void Leave()
         {
+            asked = null;
             if (Vm == null) return;
             if (Busy) { Kit.Info($"[snesev] the event at {Vm.Pc:X6} ends with its game"); Vm.Stop("its game ended"); }
             finishing = false;

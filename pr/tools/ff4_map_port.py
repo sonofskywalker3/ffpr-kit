@@ -11,19 +11,24 @@ the way in, the monsters met and the colors.
 The result goes through the port's Magicite folder (mm.asset, tables) and into `E.use_rooms`: from then on the event package
 (ff4_events) finds the port's own rooms wherever it asks for a map's room.
 """
+import atexit
 import collections
 import functools
 import json
 import os
 import shutil
+import tempfile
 
 import ff4_events as E
 import ff4_map_check as FC
 import ff4_maps as FM
+import ff4_passages as FH
 import ff4_people as FP
 import ff4_rooms as FR
 import ff4_ways as FW
 import ff4_worlds as WD
+import one_sheet
+from ff4_map_menu import MapMenu
 from prkit import room_walk as RW
 
 RES = "Assets/GameAssets/Serial/Res/Map"
@@ -44,6 +49,7 @@ FOUND = {(True, False): "S0005_999_a_02", (False, False): "S0005_999_a_01", (Tru
 MONSTERS = "S0005_999_a_05"
 BESIDE = 1              # cells between a trigger and the PR's door for it
 OPEN, SHUT = 0, 1
+MAGIC_OUT = {0: 0, 1: 2, 2: 1, 3: 1}        # spellFlags (1 Warp, 2 Exit): moving_availability (0 none, 2 a room back alone, 1 both)
 SHUT_DOOR = {"accept_action_direction": 15, "action_id": 0, "affected": True, "asset_id": 0, "birdview_puppet": False, "collision": True,
              "confirm_landing": False, "direction": 0, "flight_altitude_ratio": 1, "gimmick": True, "interactive_icon_type": 0, "link_object_id": 0,
              "message_key": "", "script_id": 0, "se_id": 0, "visible_minimap": False}       # what stands in a secret door
@@ -107,6 +113,14 @@ class RoomFile:
         if change:
             self.touched.add(part)
         return self.docs[part]
+
+    def as_was(self, part):
+        """A document that ended up as the game's own file has it: it needs no copy in the mod."""
+        path = os.path.join(self.source, part + ".json")
+        if self.new or not os.path.exists(path):
+            return False
+        with open(path, encoding="utf-8-sig") as f:
+            return json.load(f) == self.docs[part]
 
     # objects
 
@@ -289,6 +303,7 @@ class MapPort:
         self.learned = FR.Learned(self.van)
         self.R = self.learned.R
         self.rooms = FR.Rooms(self.mod, self.learned)
+        self.hidden = FH.Passages(self.rooms.maps, self.learned.van.maps)
         self.world, self.old = FW.World(self.mod, self.van), FW.World(self.van)
         self.decor = Decor(self.learned)
         self.files, self.packages = {}, {}
@@ -798,7 +813,7 @@ class MapPort:
                         "message_key": FOUND[boxed, item is None], "pick_up": bend, "script_id": 0, "se_id": sound, "talk_target_transportation_ids": ""})
                     o = next(o for _l, o, q, _c in room.objects(CHEST) if q["entity_id"] == p["entity_id"])
                     entity, script = p["entity_id"], 0
-                    self.new_chest(room, CHEST_FLAGS + switch, content)
+                    self.new_chest(room, CHEST_FLAGS + switch, boxed)
                     self.stats["chests added"] += 1
                 if battle is None:
                     room.set(o, script_id=0)
@@ -806,12 +821,12 @@ class MapPort:
                     room.set(o, script_id=self.trap(room, entity, battle + 1, script))
                     self.stats["chests with monsters"] += 1
 
-    def new_chest(self, room, flag, content):
-        """The chest's row in treasure_box.csv: what the map screen and the ending count."""
+    def new_chest(self, room, flag, boxed):
+        """The chest's row in treasure_box.csv: what the map screen and the ending count (chests, and what lies about)."""
         t = self.mm.table("treasure_box")
         area = self.mm.table("map").rows[room.pid]["area_id"]
         if not any(int(r["flag"]) == flag for r in t.rows.values()):
-            t.add({"flag": flag, "gps_area_id": area, "treasure_type": 1, "count": 1})
+            t.add({"flag": flag, "gps_area_id": area, "treasure_type": 1 if boxed else 2, "count": 1})
 
     def trap(self, room, entity, party, script):
         """The script of a chest with monsters in it, as the remaster's: a word, the fight, and what the chest holds after."""
@@ -863,6 +878,25 @@ class MapPort:
                     room.add(SAVE_POINT, (x + dx, y + dy), {"action_id": 7, "direction": 0, "link_object_id": 0, "script_id": 0, "se_id": 0})
                     self.stats["save points added"] += 1
 
+    def passages(self, m, built):
+        """The secret ways one is seen in: the remaster's marks where the mod left the room alone, ours in what it drew."""
+        for _pid, name, dx, dy in self.place[m]:
+            room, have = self.files.get(name), None
+            if room is None:
+                continue
+            if not built:
+                doc = room.doc(FH.PART, False)
+                have = FH.marks(doc) if doc else set()
+            w, h = room.size()
+            cells = self.hidden.cells(m, None if built else {(x - dx, y - dy) for x, y in have})
+            cells = {(x + dx, y + dy) for x, y in cells if 0 <= x + dx < w and 0 <= y + dy < h}
+            if cells == (have or set()):
+                continue
+            room.docs[FH.PART] = FH.document(w, h, cells)
+            room.touched.add(FH.PART)
+            next(e for e in self.package(room)["map"] if e["name"] == name)[FH.PART] = f"{name}/{FH.PART}"
+            self.stats["rooms with other hidden passages"] += 1
+
     # --- the maps' rows ---
 
     def rows(self, m, room):
@@ -871,6 +905,37 @@ class MapPort:
         battles = getattr(self.port, "map_battles", self._like_vanilla)
         for k, v in {**self.port.map_names(m), **battles(m)}.items():
             table.set(room.pid, k, v)
+
+    def moods(self):
+        """What a map's record says of its music (or the sound of the place) and of the ways out by magic, for the rooms whose
+        record the mod changed and those drawn anew."""
+        import ff4_song_map as SM
+        songs, table, old = SM.load()[0], self.mm.table("map"), self.gd.table("map").rows
+
+        def record(maps, m):                                    # (the last number, 17F, can be a mod's own: no table names it)
+            p = maps.props(m)
+            return {"song": p[7], "spellFlags": p[0] >> 4 & 3}
+        own, said = E.alignment(twins=False), {}
+        for m in self.how:
+            rec, before = record(self.rooms.maps, m), record(self.learned.van.maps, m)
+            first = own.get(m) and old[own[m][0][0]]
+            song = str(songs.get(rec["song"], SM.SILENCE)), str(SM.AMBIENCE.get(rec["song"], 0))
+            vals = {"bgm_id": song[0], "environmental_se_id": song[1], "moving_availability": MAGIC_OUT[rec["spellFlags"]]}
+            if first and rec["song"] == before["song"]:
+                vals.update(bgm_id=first["bgm_id"], environmental_se_id=first["environmental_se_id"])
+            if first and rec["spellFlags"] == before["spellFlags"]:
+                vals["moving_availability"] = first["moving_availability"]
+            for pid, name, *_ in self.place[m]:
+                if not (name in self.files and self.files[name].new) and rec["song"] == before["song"] and rec["spellFlags"] == before["spellFlags"]:
+                    continue
+                if said.setdefault(pid, vals) != vals:
+                    self.notes.append(f"map {m}: {name} has another map's music or ways out by magic")
+                    continue
+                for k, v in vals.items():
+                    if str(table.rows[pid][k]) != str(v):
+                        table.set(pid, k, v)
+                        self.stats[{"bgm_id": "rooms with other music", "environmental_se_id": "rooms with another sound"}.get(
+                            k, "rooms with other ways out by magic")] += 1
 
     def _like_vanilla(self, m):
         """The monsters of a map for a port that leaves the game's battle groups where they are: a vanilla map's with the same
@@ -928,11 +993,18 @@ class MapPort:
             self.secret_doors(m)
             self.put_chests(m)
             self.saves(m)
+            self.passages(m, how == "build")
+        self.moods()
         for room in [f for f in self.files.values() if not f.new]:
             self.renamed(room)
         for m in list(self.how) + [w for w in range(E.WORLD_MAP, E.WORLD_MAP + 3) if self.place[w]]:
             self.doors(m)
+        self.menu = MapMenu(self, self.log)
+        self.menu.run()
         FP.clear(self)              # (the remaster's people and story: ff4_events puts the mod's in)
+        import ff4_cinematics
+        self.scenes = ff4_cinematics.Scenes(self)
+        self.scenes.write()         # (its pictures and vehicles, as the mod's events use them)
         self.write()
         for line in self.notes:
             self.log("  rooms: " + line)
@@ -946,17 +1018,17 @@ class MapPort:
 
     def write(self):
         """The changed files into the port, and all of a touched room's files into a folder the event front end reads."""
-        shelf = os.path.join(E.PR_ROOT, "build", "rooms", self.port.name)
-        shutil.rmtree(shelf, ignore_errors=True)
+        shelf = tempfile.mkdtemp(prefix=f"rooms_{self.port.name}_")         # (its own: two ports may run at once)
+        atexit.register(shutil.rmtree, shelf, True)
         folders = {}
         for room in self.files.values():
             base = f"{RES}/{room.folder}/{room.name}"
-            docs = {part: room.docs[part] for part in room.touched if part in room.docs}
+            docs = {part: room.docs[part] for part in room.touched if part in room.docs and not room.as_was(part)}
             for name, doc in {**docs, **room.scripts}.items():
                 text, theirs = json.dumps(doc, ensure_ascii=False, separators=(",", ":")), os.path.join(room.source or "", name + ".json")
                 if room.new or not os.path.exists(theirs) or open(theirs, encoding="utf-8").read() != text:     # (never the game's own file)
                     self.mm.asset(room.group, f"{base}/{name}.json", text)
-            if not docs:
+            if not (docs or room.scripts or room.cleared):      # (a cleared room has none of the remaster's story layers, its own file changed or not)
                 continue
             folder = folders[room.name] = os.path.join(shelf, room.name)
             if room.new:
@@ -968,17 +1040,24 @@ class MapPort:
                     json.dump(doc, f, ensure_ascii=False)
         for (group, path), doc in self.packages.items():
             self.mm.asset(group, path, doc)
-        os.makedirs(shelf, exist_ok=True)
         with open(os.path.join(shelf, "rooms.json"), "w", encoding="utf-8") as f:     # (for ff4_map_check)
             json.dump(self.report(), f, ensure_ascii=False, indent=1)
         E.use_rooms({m: [(*r, True) for r in self.place[m]] for m in self.how}, folders, {r.name: r.pid for r in self.files.values() if r.new})
+        last = os.path.join(E.PR_ROOT, "build", "rooms", self.port.name)            # (the last port's, for ff4_map_check by hand)
+        shutil.rmtree(last, True)
+        shutil.copytree(shelf, last, dirs_exist_ok=True)
 
     def write_colors(self, out):
         """What the kit's plugin draws beside the port's folder: room_colors.json, the rooms whose palette the mod changed
-        (PrKit/RoomColors.cs), and world_pictures.json, the map menu's worlds (PrKit/WorldPictures.cs)."""
+        (PrKit/RoomColors.cs), world_pictures.json, the map menu's worlds (PrKit/WorldPictures.cs), and map_menu.json, which of
+        its places a room makes known (PrKit/KnownPlaces.cs)."""
         import room_grades as RC
         self.worlds.write(out)
-        RC.write(os.path.join(out, "room_colors.json"), [(pid, name, key, pairs, RC.NEAR) for pid, name, key, pairs in self.grades])
+        self.worlds.write_art(out)
+        self.menu.write(out)
+        colors = os.path.join(out, "room_colors.json")
+        RC.write(colors, [(pid, name, key, pairs, RC.NEAR) for pid, name, key, pairs in self.grades])
+        one_sheet.lower(out, colors, {r.name: r.pid for r in self.files.values()}, log=self.log)
 
 
 def port(p):

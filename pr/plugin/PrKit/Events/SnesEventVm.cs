@@ -36,6 +36,15 @@ namespace PrKit.Events
         int? Quantity(SnesEventVm vm, string name);
     }
 
+    // A host that shows some commands as scenes of the remaster's own, on maps of their own (optional). Scene: the command's,
+    // played (null: it has none; the wait's Value 1: the scene left the party somewhere, with the picture on). Before: a
+    // command is next that needs the party's room back first (null: it doesn't; else the command is read again after it).
+    public interface ISnesEventScenes
+    {
+        SnesEventWait Before(SnesEventVm vm, SnesEventInstr ins);
+        SnesEventWait Scene(SnesEventVm vm, SnesEventInstr ins);
+    }
+
     public sealed class SnesEventWait
     {
         readonly Func<bool> done;
@@ -128,6 +137,9 @@ namespace PrKit.Events
         public Action<int> Began;             // an event begins, by its number: a trigger's, or one another event calls
         bool dark;                                               // a "fade_toggle" or a scene of the game's left the screen black
         bool partyHidden;                                        // the party's figure is hidden: on the next map too
+        int fought = -1;                // the command whose fight ("fight" in its row) is over
+        public bool Dark => dark;
+        public bool PartyHidden => partyHidden;
         bool lost;                                               // the run's last battle was lost
         bool still, hurries, whirls;                             // steps turn nobody; the party's are fast; it turns round and round
         SnesEventWait wait;
@@ -478,7 +490,7 @@ namespace PrKit.Events
                     if (!wait.Poll()) return;
                     var (w, ins) = (wait, waitFor);
                     wait = null; waitFor = null;
-                    After(ins, w);
+                    if (ins != null) After(ins, w);
                 }
                 while (Running && wait == null && budget-- > 0)
                 {
@@ -498,6 +510,7 @@ namespace PrKit.Events
                     }
                     var ins = Decode(Pc);
                     if (ins == null) { Fail($"unknown command {Package.Byte(Pc):X2} at {Pc:X6}"); return; }
+                    if ((Host as ISnesEventScenes)?.Before(this, ins) is { } first) { wait = first; continue; }
                     if (TraceSteps) Trace.Add("step", ins.ToString());
                     Exec(ins);
                 }
@@ -686,10 +699,28 @@ namespace PrKit.Events
                     Next(ins);
                     return;
                 case "unsupported":
+                    if (Package.TryOps(ins.Addr, -1, out var begins) && begins.Fight >= 0 && fought != ins.Addr)
+                    {
+                        // a command that begins with a fight: that first, then the command again without it
+                        fought = ins.Addr;
+                        var fight = new SnesEventInstr { Addr = ins.Addr, Code = ins.Code, Prim = "battle" };
+                        fight.Args["pack"] = begins.Fight;
+                        Trace.Add("battle", begins.Fight.ToString());
+                        var won = Host.Run(this, fight);
+                        if (won != null) { wait = won; waitFor = fight; } else After(fight, null);
+                        return;
+                    }
+                    fought = -1;
+                    if ((Host as ISnesEventScenes)?.Scene(this, ins) is { } scene)
+                    {
+                        Trace.Add("pr", $"{ins.Name} at {ins.Addr:X6}: a scene");
+                        Next(ins);
+                        wait = scene; waitFor = ins;
+                        return;
+                    }
                     if ((Host as ISnesEventMirror)?.Mirror(this, ins) == true) Trace.Add("pr", $"{ins.Name} at {ins.Addr:X6}");
                     else Trace.Add("unsupported", $"{ins.Code:X2} {ins.Name} at {ins.Addr:X6}");
-                    if (ins.Op != null && (Array.IndexOf(ins.Op.LeavesDark, Package.Byte(ins.Addr + 1)) >= 0 && !dark ||
-                                           Array.IndexOf(ins.Op.LeavesLit, Package.Byte(ins.Addr + 1)) >= 0 && dark))
+                    if (DarkAfter(ins) != dark)
                     {
                         Fade(dark);
                         dark = !dark;
@@ -828,6 +859,14 @@ namespace PrKit.Events
             }
         }
 
+        // whether the screen is black after a command with scenes of the game's own (the row's leaves_dark and leaves_lit)
+        public bool DarkAfter(SnesEventInstr ins)
+        {
+            if (ins.Op == null || ins.Op.LeavesDark.Length + ins.Op.LeavesLit.Length == 0) return dark;
+            int which = Package.Byte(ins.Addr + 1);
+            return Array.IndexOf(ins.Op.LeavesDark, which) >= 0 || Array.IndexOf(ins.Op.LeavesLit, which) < 0 && dark;
+        }
+
         // the address past the next byte of this value from here on, or -1
         int Past(int from, int value)
         {
@@ -923,6 +962,7 @@ namespace PrKit.Events
                 case "choice":
                     Choose(ins, w?.Value ?? 0);
                     break;
+                case "unsupported": dark = w?.Value != 1 && DarkAfter(ins); break;
                 case "item_ask": Picked(ins, w?.Value ?? -1); break;
                 case "offer":
                     if (Package.TryOps(ins.Addr, -1, out var ops)) Settle(ins, ops.Offer, w?.Value ?? 0);

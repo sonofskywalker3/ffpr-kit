@@ -31,6 +31,8 @@ class Places:
                               for g, names in ((van, self.vtitles), (mod, self.titles)))
         self.vexits, self.exits = (self._exits(EV.Rom(g.img.data, van.img.data)) for g in (van, mod))
         self.scenes = self._scenes(EV.Rom(mod.img.data, van.img.data))
+        self.doors = [{(w, r[0], r[1]): r[3] for w in range(EV.WORLD_MAP, EV.WORLD_MAP + 3) for r in EV.Rom(g.img.data, van.img.data).map_triggers()[w]
+                       if r[2] == "exit" and not EV.is_world(r[3])} for g in (van, mod)]           # ({way on a world: the room it leads to})
         self.key_of = {}
         for r in self.maps.values():
             t = self.text.get(r["map_title"])
@@ -108,9 +110,22 @@ class Places:
         w = self.words.get(self.titles[t]) or re.sub(r"\.(?=[A-Z])", ". ", self.titles[t])
         return w if isinstance(w, tuple) else (None, w) if t in self.kinds else (w, None)
 
+    def on_the_world(self, m):
+        """The remaster's place at the way into a room on the world, when that way led to a room of the same title before (the
+        chocobo forests, all one title)."""
+        t, hidden = self.mod[m]
+        for at, to in self.doors[1].items() if t not in self.new and not hidden else ():
+            old = self.doors[0].get(at)
+            if to == m and old is not None and self.van[old][0] == t and (got := self.rooms_of(old)):
+                return self.area_id(self.area_name(got[0]["area_id"]))
+        return None
+
     def seed(self, m):
         """The place a room's own title or the remaster's room tells, or None."""
         t, hidden = self.mod[m]
+        there = self.on_the_world(m)
+        if there is not None:
+            return there
         if not hidden and not self.common(t):
             return self.say(t)[0] if t in self.new else self.area_id(next(iter(self.ties[t])))
         got = self.rooms_of(m)

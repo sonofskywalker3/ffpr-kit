@@ -45,7 +45,7 @@ def play(start, acts, facts):
         what, args = act[0], act[2:]
         if what == "warp":
             m, x, y, _vehicle, people = args
-            st.update(map=m, stands=(x, y), people=facts.people(m, people), switched=set())
+            st.update(map=m, stands=(x, y) if x >= 0 else None, people=facts.people(m, people), switched=set())
             if not getattr(facts, "KEEPS_PICTURE", False):
                 st.update(dark=False, tint=False)
         elif what == "move":
@@ -64,6 +64,12 @@ def play(start, acts, facts):
                 st["switched"].add(args[0])
         elif what == "fade":
             st["dark"] = args[0] == "out"
+        elif what == "ride":
+            facts.ride(st, facts.row[args[0]])
+        elif what == "scene":
+            facts.scene(st, *args)
+        elif what == "bit" and hasattr(facts, "bit"):
+            facts.bit(st, *args)
         elif what == "none":
             st["left_out"].add(args[0])
         elif what == "ends":

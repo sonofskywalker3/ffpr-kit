@@ -78,6 +78,7 @@ namespace PrKit.Events
         // The events run so far since the player last had the party, each the trigger under the last one's landing
         static readonly HashSet<int> landed = new HashSet<int>();
         static bool byStep;     // a step trigger started the event that runs (or ran last)
+        static (int Revision, int Entity, int Facing)? talked;   // who the event that runs was started by talking to, and how they looked
 
         // An event ended whose warp put the party on a step trigger, and it still stands there: the SNES checks the cell
         // it arrives on as any other, so the trigger's event goes on with the scene (the Fork Tower's: each half of the
@@ -88,6 +89,8 @@ namespace PrKit.Events
         {
             bool stepped = byStep;
             byStep = false;
+            if (talked is { } who && who.Revision == FieldMaps.Active?.Revision) SnesActors.LookBack(who.Entity, who.Facing);
+            talked = null;
             if (!On || at == null || stepped && SnesEventRunner.Dialect.TriggerRearms) { landed.Clear(); return; }
             try
             {
@@ -203,12 +206,15 @@ namespace PrKit.Events
             return c != null && SnesEventRunner.Package.Owned.Contains(c.Value.SnesMap) ? c : null;
         }
 
+        // a scene of the remaster's plays on a map of its own: the map stands for no SNES map meanwhile (SnesEventScenes.cs)
+        internal static bool Offstage;
+
         // the SNES map the room on the field stands for (owned or not), chosen once per room visit
         public static (int SnesMap, SnesEventPackage.Room Room, SnesEventPackage.PrRoom Pr)? Current()
         {
             var p = SnesEventRunner.Package;
             var f = FieldMaps.Active;
-            if (p == null || f == null) return null;
+            if (p == null || f == null || Offstage) return null;
             if (f.Value.Revision != choiceRevision)
             {
                 choiceRevision = f.Value.Revision;
@@ -471,6 +477,8 @@ namespace PrKit.Events
                 // the event changes the map's tiles: the room shows it with the PR's own script, once the event is over
                 WaitToShow(here.Value.Pr, eid, EventOf(ev, here.Value.SnesMap));
                 byStep = pick.Kind == "tile";
+                talked = npc != null && SnesEventRunner.Dialect.TalkTurnsBack && SnesActors.Looks(eid) is { } looks
+                    ? (FieldMaps.Active?.Revision ?? -1, eid, looks) : null;
                 SnesEventRunner.Run(ev, here.Value.SnesMap, here.Value.Pr);
                 return false;
             }

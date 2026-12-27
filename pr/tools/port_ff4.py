@@ -910,7 +910,7 @@ class Port(SnesPort):
                          dialog_key=lambda key: dialogue_key(self.name, key), texts=self.composer.compose, parties=parties, items=items,
                          songs=songs, sounds=sounds, ambience=SM.AMBIENCE,
                          spells=self.learned_ability, spell_lists={k: sorted(v) for k, v in who.items()}, shops=self.shop_ids(),
-                         people=people, walkers=EV.walkers([(k, pid) for s, k in enumerate(self.mod.actor_ids())
+                         people=people, scenes=getattr(getattr(self, "map_port", None), "scenes", None), walkers=EV.walkers([(k, pid) for s, k in enumerate(self.mod.actor_ids())
                                                             if (pid := self.idm.character(s)) is not None]))
         self.figures = people.write_rows(self.mm.table("mapobject"))
         rom = EV.Rom(mod, van)

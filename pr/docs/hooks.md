@@ -70,13 +70,24 @@ For FF6, `PrKit.Ff6.SnesEsperEquip` owns the common `SetMagicStone` patch, finds
 - `AtbDisplayHooks` resolves the ATB chant duration and the player gauge's input and draw phases. `TryGetChant` reads the current action and clock for a unit. FF4 can read the live clock when no duration hook attaches. FF5 offers the gauge boundary. FF1–3 skip ATB registration. A wait policy can use normal Harmony priority, a duration observer can use `Priority.Last`, and gauge callers can select `Priority.First` for the native input or `Priority.Last` for the final displayed value. Wait formulas, display choices, and rendering belong to callers.
 - `BattleLedger` listens to `BattleLifecycle`, `BattleActionEvents` and `DamagePopups` and installs no patch of its own. It keeps the last battles' actions and hits for a bug report: see [Battle ledger and bug reports](../MODDING.md#battle-ledger-and-bug-reports-prkitbattleledgercs-prkitbugreportcs).
 
+### People and actors of a ported event
+
+- `SnesPeople` hooks `FieldNonPlayerAreaMoveController.WithinRange` (postfix) to keep a wanderer on its own ground, cell by cell; the game's own keep to a rectangle. A port's plugin without the event VM never installs it.
+- `PrKit/Ff4/Vehicles.cs` hooks FF IV's `EscapeMoveChocobo` so a chocobo the package lists in `vehicles_stay` waits where the party got down.
+- Script calls of the VM's: `KIT:actors` plays a plan of moves and poses (`SnesActors`), `KIT:walks <ids>` has the first of these who is with the party walk for it (`PartyFigure`), `KIT:snesev_run <address|event>` starts an SNES event from a script of the remaster's once that script is over, `KIT:rename <ids> <name>` renames characters.
+- `FieldNonPlayer.EyeContact` decides whether the game turns who is talked to, and `FieldNonPlayerController` turns them back by itself afterwards. Someone the event itself turned is turned back by `SnesEventRouter.EventDone`.
+
 ### Marks on the world map
 
 `PrKit.MinimapMarks` draws a mod's own marks on the world map, on the corner minimap and on the map menu, in every game. The mod sets `On` (its option; nothing runs while it is false) and `Source` (a map id to the marks of that world, each a position in the game's `gps_point` table or a parked vehicle), and calls `Tick()` once a frame. `Refresh()` redraws at once after a change. The marks sit above the towns' points and below the vehicles' and the party's, and hold with the high contrast minimap on or off. `Size`, `Fill` and `Rim` set the look. It installs no hooks.
 
 ### A mod's worlds on the map menu
 
-`PrKit.WorldPictures` shows a mod's changed world maps on the corner minimap and on the map menu. The game's pictures are drawings of its maps, cell for cell: `Load(file)` reads which cell of the game's picture each cell of the mod's world looks like (`world_pictures.json`, written by the porter with the worlds) and `Tick()`, once a frame, swaps the picture that is shown for one put together that way. No picture ships. It installs no hooks and works with the high contrast minimap.
+`PrKit.WorldPictures` shows a mod's changed world maps on the corner minimap, on the map menu and on the bestiary's pages. The game's pictures are drawings of its maps, cell for cell: `Install(harmony, file)` reads which cell of the game's picture each cell of the mod's world looks like (`world_pictures.json`, written by the porter with the worlds) and `Tick()`, once a frame, swaps the picture that is shown for one put together that way. No picture ships. It works with the high contrast minimap. Its only hooks are on the bestiary (`LibraryMenuHabitatController.OnContentSelected`, a postfix on the pad's and the touch screen's).
+
+`PrKit.KnownPlaces` lists the places of a mod's rooms there (FF IV). The game's rooms set their place's flag in their load scripts; a mod's rooms have none. `Load(file)` reads the flags of each area (`map_menu.json`, written by the porter), and `Tick()`, once a frame, sets those of the area the party has just come to. It installs no hooks.
+
+`PrKit.DetailPage` is a window over the game's menus that tells all about one thing: a title, two columns of numbers, rows of facts, notes, a last line and a text. `Open(from, page)` draws it in the game's own frame, `Tick()`, once a frame, closes it on any button. `Apply(harmony)` keeps the menu behind from reading buttons while it is open and from the press that closes it (`MenuKeys.ApplyModal`). `PrKit.Ff4.DetailMenus.Install(harmony, file)` opens it in FF IV's menus with Select: gear in Items and in the Equipment list, spells in Magic. It adds "Details" to the button hints there. What the pages say is the port's file (`detail_pages.json`; its shape is in the class's comment). Harness: `detailpage`.
 
 ### FF6 command usability
 
