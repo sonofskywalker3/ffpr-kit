@@ -346,6 +346,8 @@ namespace PrKit.Events
             Vm.Trace.Echo = l => Kit.Info("[snesev] " + l);
             Vm.Began = Began;
             Vm.Start(addr);
+            if (!Package.Entries.ContainsKey(addr))     // an event run by its own address, not from a trigger's case list
+                foreach (var id in Package.Events.Where(e => e.Value == addr).Select(e => e.Key).ToArray()) Began(id);
             if (Host.PositionMarks) Vm.Trace.Add("pos", "start " + Positions());
             finishing = true;
             return $"event {addr:X6} started on SNES map {snesMap}";
