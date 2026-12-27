@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using HarmonyLib;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Last.Battle;
 using Last.Data.Master;
 using Last.Interpreter;
@@ -24,6 +25,7 @@ namespace PrKit.Ff4
     //   "end": [ability..]         the battle is over, without a winner
     //   "guard", "unguard": [ability..], "guarded": [monster party..], "through": {"items": [content..], "abilities": [ability..]}
     //        while guarded nothing the party does touches a monster but these; some battles begin so
+    //   "ghosts": [monster party..]    the background shows through its monsters, half and half (btlgfx.asm FD24)
     //   "aim": [ability..]         whom this act was aimed at is whom its user aims the next one at
     // Everything happens when the act is over and before the next one is taken. The coming monsters' pictures are loaded with
     // the battle's. Harness: `ff4forms`.
@@ -34,7 +36,7 @@ namespace PrKit.Ff4
         static readonly Dictionary<int, List<Seat>> battles = new Dictionary<int, List<Seat>>();
         static readonly Dictionary<int, int[]> counts = new Dictionary<int, int[]>();
         static HashSet<int> call = new HashSet<int>(), change = new HashSet<int>(), end = new HashSet<int>(), guard = new HashSet<int>(),
-                            unguard = new HashSet<int>(), guarded = new HashSet<int>(), aim = new HashSet<int>();
+                            unguard = new HashSet<int>(), guarded = new HashSet<int>(), aim = new HashSet<int>(), ghosts = new HashSet<int>();
         static HashSet<int> items = new HashSet<int>(), spells = new HashSet<int>();       // what gets through
         static readonly Queue<Action> next = new Queue<Action>();
         static readonly Dictionary<IntPtr, List<BattleUnitData>> aims = new Dictionary<IntPtr, List<BattleUnitData>>();
@@ -52,13 +54,15 @@ namespace PrKit.Ff4
             foreach (var (id, c) in SnesBattle.Rows(forms, "counts")) counts[id] = c.EnumerateArray().Select(x => x.GetInt32()).ToArray();
             (call, change, end) = (SnesBattle.Numbers(forms, "call"), SnesBattle.Numbers(forms, "change"), SnesBattle.Numbers(forms, "end"));
             (guard, unguard) = (SnesBattle.Numbers(forms, "guard"), SnesBattle.Numbers(forms, "unguard"));
-            (guarded, aim) = (SnesBattle.Numbers(forms, "guarded"), SnesBattle.Numbers(forms, "aim"));
+            (guarded, aim, ghosts) = (SnesBattle.Numbers(forms, "guarded"), SnesBattle.Numbers(forms, "aim"), SnesBattle.Numbers(forms, "ghosts"));
             if (forms.TryGetProperty("through", out var through)) (items, spells) = (SnesBattle.Numbers(through, "items"), SnesBattle.Numbers(through, "abilities"));
             var report = new HookGroup(h, typeof(SnesForms), "FF IV monsters coming and going")
                 .Add(typeof(InstantiateManager), "LoadEnemyAssets", postfix: nameof(Load_Postfix))
                 .Add(typeof(BattleActExection), "InitNone", postfix: nameof(Between_Postfix))
+                .Add(typeof(BattleUtility), "CalcAverageMonsterRank", prefix: nameof(Rank_Prefix))
                 .Apply();
             BattleLifecycle.Entered += Begin;
+            BattleLifecycle.FormationReady += _ => Fade();
             BattleLifecycle.Exited += _ => Clear();
             Harness.Register("ff4forms", _ => $"ff4 forms: battle {party}: " + (seats == null ? "no seats" : string.Join(", ",
                 seats.Select(s => $"slot {s.Slot} kind {s.Kind} monster {s.Monster} {(At(s) == null ? "empty" : "here")}"))) + $"; guards {guards}",
@@ -73,12 +77,10 @@ namespace PrKit.Ff4
         static void Begin(BattlePlugManager battle)
         {
             Clear();
-            party = Party(battle);
+            party = BattleLedger.PartyId(battle) ?? 0;
             seats = battles.TryGetValue(party, out var s) ? s.Select(x => new Seat { Slot = x.Slot, Monster = x.Monster, Kind = x.Kind }).ToList() : null;
             guards = guarded.Contains(party) ? 1 : 0;
         }
-
-        static int Party(BattlePlugManager battle) => battle?.InstantiateManager?.battleEnemyInstanceData?.monsterParty?.Id ?? battle?.MonsterParty?.Id ?? 0;
 
         // the hidden ones' pictures with the others'
         public static void Load_Postfix(InstantiateManager __instance)
@@ -136,6 +138,23 @@ namespace PrKit.Ff4
                 try { next.Dequeue()(); }
                 catch (Exception e) { Hooks.WarnOnce("ff4 forms", e); }
             }
+            Fade();
+        }
+
+        // Standing monsters only: the game fades the fallen by the same number.
+        static void Fade()
+        {
+            if (!ghosts.Contains(party)) return;
+            try
+            {
+                foreach (var u in BattleProbes.Enemies().Where(SnesActs.Stands))
+                    if (u.BattleUnitDataInfo?.BattleSpriteEntity?.CharacterSR is { } picture && picture.GetFloat("_Alpha") > 0.5f)
+                    {
+                        picture.SetFloat("_Alpha", 0.5f);
+                        SnesBattle.Tell(() => $"{Harness.Who(u)} is seen through");
+                    }
+            }
+            catch (Exception e) { Hooks.WarnOnce("ff4 see-through monsters", e); }
         }
 
         static BattleEnemyData At(Seat s) => BattleProbes.Enemies().Select(u => u.TryCast<BattleEnemyData>()).FirstOrDefault(e => e != null && e.UniqueId == s.Slot && SnesActs.Stands(e));
@@ -148,6 +167,7 @@ namespace PrKit.Ff4
             if (counts.TryGetValue(party, out var n) && n[1] > 0 && n[0] < seats.Count) seat.Monster = seats[n[0]].Monster;
             seat.Kind = 1;
             Come(seat);
+            Minds();
         }
 
         static void Change(BattleUnitData who)
@@ -170,6 +190,7 @@ namespace PrKit.Ff4
                 for (int i = 0; i < n[kind] && from < seats.Count; i++, from++) { seats[from].Kind = kind; come.Add(seats[from]); }
             foreach (var s in come) Come(s);
             foreach (var s in go) if (!come.Contains(s)) Leave(s.Slot);
+            if (come.Count > 0) Minds();
         }
 
         static void End()
@@ -193,9 +214,22 @@ namespace PrKit.Ff4
                 Kit.Info($"[ff4battle] battle {party}: monster {s.Monster} comes, slot {s.Slot}, {unit.BattleUnitDataInfo?.Parameter?.CurrentHP} HP");
             }
             else Kit.Warn($"[ff4battle] battle {party}: monster {s.Monster} did not come");
+        }
+
+        // the scripts of those who stand there now
+        static void Minds()
+        {
             var minds = Integrator.Instance;
             minds?.BattleAICoreEntry();
             minds?.ExecuteBattleAICores();
+        }
+
+        // a battle won because its last monster went away has none to take the average of: the game divided by zero and stood still
+        public static bool Rank_Prefix(Il2CppReferenceArray<Monster> __0, ref int __result)
+        {
+            if (__0 == null || __0.Length > 0) return true;
+            __result = 0;
+            return false;
         }
 
         static void Leave(int slot)

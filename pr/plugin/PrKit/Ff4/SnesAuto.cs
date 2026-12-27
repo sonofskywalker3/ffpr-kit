@@ -54,9 +54,10 @@ namespace PrKit.Ff4
         static void Begin(BattlePlugManager battle)
         {
             had.Clear(); power.Clear();
-            if (!scripts.TryGetValue(battle?.MonsterParty?.Id ?? 0, out playing)) return;
+            int party = BattleLedger.PartyId(battle) ?? 0;
+            if (!scripts.TryGetValue(party, out playing)) return;
             (playing.Next, playing.OwnNext) = (0, 0);
-            Kit.Info($"[ff4battle] battle {battle.MonsterParty.Id} plays itself: {playing.Acts.Count} acts, {playing.Own.Count} of character {playing.Who}");
+            Kit.Info($"[ff4battle] battle {party} plays itself: {playing.Acts.Count} acts, {playing.Own.Count} of character {playing.Who}");
         }
 
         static void Hasten()

@@ -134,7 +134,7 @@ namespace PrKit.Ff4
         }
 
         // Pieces that count while they are worn: [content..] in any place, or {"<equip slot>": [content..]} (1 the right hand, 2 the
-        // left, 3 head, 4 body, 5 arm)
+        // left, 3 body, 4 head, 5 arm)
         internal sealed class Gear
         {
             readonly HashSet<int> any = new HashSet<int>();
@@ -286,7 +286,7 @@ namespace PrKit.Ff4
             int type = Type(calc, hero, right, left, a, species);
             var blow = SnesFightRules.Fight(by, on, element, type, limit, SnesBattle.Dice);
             int damage = blow.Damage;
-            if (hero != null) SnesActs.Struck(t, blow.Missed ? 0 : damage);
+            if (hero != null) SnesActs.Struck(t, blow.Missed, damage);
 
             var conditions = new Il2CppSystem.Collections.Generic.List<Condition>();
             if (!blow.Missed) Inflict(a, t, hero != null, right, left, by.HitRate, on.EvadeRate, blow.Hits, conditions);

@@ -84,7 +84,7 @@ namespace PrKit.Ff4
         }
 
         // a battle the party can't run from
-        internal static bool NoEscape => BattleLifecycle.Current?.MonsterParty?.NotEscape is > 0 and < 4;   // 4: the monsters can't
+        internal static bool NoEscape => (BattleLifecycle.Current?.InstantiateManager?.battleEnemyInstanceData?.monsterParty ?? BattleLifecycle.Current?.MonsterParty)?.NotEscape is > 0 and < 4;   // 4: the monsters can't
 
         // the battle put together anew leaves nothing behind
         internal static bool LeavesNothing => after.Count > 0;
@@ -171,7 +171,7 @@ namespace PrKit.Ff4
         {
             try
             {
-                int party = battle.MonsterParty?.Id ?? 0;
+                int party = BattleLedger.PartyId(battle) ?? 0;
                 if (!mixed.TryGetValue(party, out var by)) return;
                 int[] scripts = SnesBattle.NumberList(by, "scripts"), counters = SnesBattle.NumberList(by, "counters");
                 var carries = SnesBattle.List(by, "carries").Select(c => c.EnumerateArray().Select(x => x.GetInt32()).ToArray()).ToList();

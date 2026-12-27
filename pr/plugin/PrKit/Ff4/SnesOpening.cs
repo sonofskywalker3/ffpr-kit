@@ -46,7 +46,7 @@ namespace PrKit.Ff4
             try
             {
                 var battle = BattlePlugManager.Instance();
-                int party = battle?.MonsterParty?.Id ?? 0;
+                int party = BattleLedger.PartyId(battle) ?? 0;
                 if (!late.TryGetValue(party, out int ticks) || battle.BattleProgress?.TryCast<BattleProgressATB>() is not BattleProgressATB atb) return;
                 var players = BattleProbes.Players().ToList();
                 foreach (var u in players)
