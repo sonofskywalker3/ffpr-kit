@@ -1155,7 +1155,8 @@ class Translator:
         return vanilla_tile_plan(self.rom, self.prog, m, pr_map, x, y, w, h, tiles)
 
     def gil_payment_command(self, ins):
-        """Optional literal payment syscall. Like RemoveGil, it writes the result to map-local 0."""
+        """A mod's command that takes a literal amount (it writes RemoveGil's result, 1 paid or 0, to map-local 0). Without
+        one, only an amount the game has a product group for can be paid: RemoveGil takes the group."""
         return None
 
     def dialog(self, key):
@@ -1801,7 +1802,10 @@ class Translator:
             command = self.gil_payment_command(ins)
             if command is not None:
                 return ok([op("SysCall", s=[f"{command} {a['gil']}"], comment="SNES 85")], f"gil -> {command}")
-            return ok([op("RemoveGil", i=[a["gil"]])])
+            group, new = P.gil_group(dict(P.Table("product").rows), dict(P.Table("product_group").rows), a["gil"])
+            if new is not None:                    # (a group that isn't there: the game throws, and the scene never ends)
+                return self.left(ins, "gil")
+            return ok([op("RemoveGil", i=[group])], "gil -> a product group")
         if n == "party_char" and self.party_command:
             return self.party_change(ins)
         if n in TI.PEOPLE:
