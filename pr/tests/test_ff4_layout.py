@@ -6,7 +6,8 @@
   * snes_cpu: small routines (widths, indexed and indirect loads, calls, the stack, the multiply registers), and a
     routine that never ends is an error, not a hang
   * ff4_layout: vanilla's rooms, and the same rooms in a ROM whose loader was hooked to read a table moved into an added
-    bank for one world only (both skipped without the vanilla ROM)
+    bank for one world only; vanilla's tables where the asset list has them, and the same data read from a ROM whose code
+    reads moved tables; a table whose load is gone is an error when it is read (all skipped without the vanilla ROM)
 """
 import os
 import sys
@@ -133,6 +134,78 @@ class MapLayoutTest(unittest.TestCase):
         mod[lorom(0x00FC4C):lorom(0x00FC4C) + 2] = b"\x80\xFE"       # BRA to itself
         with self.assertRaises(FL.LayoutError):
             FL.MapLayouts(bytes(mod)).cells(0)
+
+
+@unittest.skipUnless(vanilla(), "needs the vanilla FF IV ROM")
+class TablesTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.van = vanilla()
+        cls.game = F4.Game(cls.van)
+
+    def test_vanilla(self):
+        lay = self.game.layout
+        self.assertEqual((lay.moved, lay.blocked, lay.notes, self.game.doubts()), ({}, {}, [], []))
+        self.assertEqual([(r.start, r.stop) for r in (lay.weapons, *(lay.parts[k] for k in ("shield", "helmet", "body", "arms")),
+                                                      lay.consumables, lay.bows, lay.arrows)],
+                         [(0, 96), (97, 109), (109, 129), (129, 156), (156, 176), (176, 222), (77, 84), (84, 96)])
+        self.assertEqual(lay.stat_bonus, [(3, 0), (5, 0), (10, 0), (15, 0), (5, -5), (10, -10), (15, -15), (5, -10)])
+        self.assertEqual((lay.level_cap(), len(self.game.chests())), (99, 407))
+        items = self.game.items()
+        self.assertEqual(items[6].stats, {"strength": 5, "agility": 5})                 # Cat Claw
+        self.assertEqual(items[76].stats, {"strength": 10, "agility": 10, "vitality": 10, "intelligence": -10, "spirit": -10})
+
+    def bank(self):
+        """Vanilla with an empty bank $20 behind it."""
+        return bytearray(self.van) + bytes(0x200000 - len(self.van))
+
+    def test_moved_tables_are_followed(self):
+        mod = self.bank()
+        # the shops: LDA #lo / LDA #bank of the one load; the old copy is overwritten
+        a, b = self.game.rip.span("shopProperties")
+        mod[lorom(0x20A000):lorom(0x20A000) + b - a] = mod[a:b]
+        mod[a:b] = b"\x01" * (b - a)
+        site = FL.SITES["shopProperties"][0]
+        mod[lorom(site[0]) + 1:lorom(site[0]) + 3] = b"\x00\xA0"
+        mod[lorom(site[1]) + 1] = 0x20
+        # the item properties, through a hook in place of one load and a changed operand in the other
+        a, b = self.game.rip.span("itemProperties")
+        mod[lorom(0x20B000):lorom(0x20B000) + b - a] = mod[a:b]
+        mod[a:b] = b"\x01" * (b - a)
+        first, second = FL.SITES["itemProperties"]
+        mod[lorom(first):lorom(first) + 4] = bytes.fromhex("2200F020")
+        mod[lorom(0x20F000):lorom(0x20F000) + 5] = bytes.fromhex("BF00B0206B")
+        mod[lorom(second) + 1:lorom(second) + 4] = bytes.fromhex("00B020")
+        g = F4.Game(bytes(mod))
+        self.assertEqual(set(g.layout.moved), {"shopProperties", "itemProperties"})
+        self.assertEqual((g.shops(), [i.price for i in g.items()]), (self.game.shops(), [i.price for i in self.game.items()]))
+
+    def test_an_unproven_table_is_an_error_when_read(self):
+        mod = bytearray(self.van)
+        for site in FL.SITES["monsterGP"]:
+            at = lorom(site[0] if isinstance(site, tuple) else site)
+            mod[at:at + 4] = b"\xEA" * 4
+        g = F4.Game(bytes(mod))
+        self.assertIn("monsterGP", g.layout.blocked)
+        self.assertEqual(g.shops(), self.game.shops())
+        with self.assertRaises(FL.LayoutError):
+            g.monsters()
+
+    def test_garbage_is_doubted(self):
+        mod = bytearray(self.van)
+        a, b = self.game.rip.span("itemNames")
+        mod[a:b] = b"\xFF" * (b - a)
+        self.assertTrue(any("nameless" in x for x in F4.Game(bytes(mod)).doubts()))
+
+
+@unittest.skipUnless(vanilla(), "needs the vanilla FF IV ROM")
+class IdMapTest(unittest.TestCase):
+    def test_pairs_the_names_mislead_on(self):
+        import ff4_idmap as M4
+        m = M4.load()
+        self.assertEqual((m.item(50), m.item(91)), (("weapon", 32), ("weapon", 85)))    # both "Mute": Mage Masher, Mute Arrow
+        # an actor's level table is its PR character's growth group (actors: dark knight, Kain, Rydia, Tellah, paladin)
+        self.assertEqual([m.level_tables[a] for a in (1, 2, 3, 4, 11)], [1, 2, 4, 6, 13])
 
 
 if __name__ == "__main__":

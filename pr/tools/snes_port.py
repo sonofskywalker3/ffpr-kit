@@ -648,17 +648,20 @@ class SnesPort:
             raise ValueError(f"no stage {', '.join(bad)} (the stages: {', '.join(names)})")
         return [x for x in names if (only is None or x in only) and x not in (skip or ())]
 
+    def stage(self, name):
+        getattr(self, name)()
+
     def run(self, write=True, only=None, skip=()):
         keep = set(self.stages(only, skip))
         for x in self.STAGES:
             if x in keep:
-                getattr(self, x)()
+                self.stage(x)
         if write:
             groups = self.mm.write()      # clears the folder first: the WRITE_STAGES go in after it
             self.log(f"wrote {self.out}: {groups}")
             for x in self.WRITE_STAGES:
                 if x in keep:
-                    getattr(self, x)()
+                    self.stage(x)
             self.write_combat()
             self.write_report()
         return self.report
@@ -702,4 +705,4 @@ class SnesPort:
         p = cls(mod, a.name, van, out=a.out, combat=a.combat, **cls.cli_kwargs(a))
         rep = p.run(only=a.only, skip=a.skip)
         print(f"skipped {len(rep['skipped'])} (see build/port_checks/{a.name}_{p.game}_port.json)")
-        return 0
+        return 1 if rep.get("not_ported") else 0
