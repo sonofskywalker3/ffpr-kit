@@ -184,6 +184,14 @@ EXCEPTIONS = {
 }
 
 LOAD_LONG = {0xAF, 0xBF}
+# random battles: the four reads of an encounter rate (of 256 a step), and the odds of a group's eight battles
+RATES = {"map": 0x008A45, "overworld": 0x008978, "underground": 0x0089B0, "moon": 0x0089E7}
+RATE_ROWS = {"map": 512, "overworld": 64, "underground": 1, "moon": 1}
+GROUP_ODDS = 0x008B05                              # CMP #a / BCC / INX, seven times
+MOON_AI = ((0x00875A, 0x00875E), (0x008765, 0x008769))    # CMP # pairs: the maps (256 up) whose fights are the moon's
+# lists of battle numbers (words, FF ends): (LDX #address, LDA #bank) or an LDA long,X
+BATTLE_LISTS = {"fanfare": (0x0387D8, 0x0387DD), "still": (0x038803, 0x038808), "no_rewards": 0x03A066}
+AUTO_BATTLES, AUTO_SCRIPTS, BATTLE_SONGS = 0x038954, 0x038972, 0x038225
 
 
 class Layout:
@@ -340,6 +348,80 @@ class Layout:
             ids = lambda g: set(hits[0].group(g)[1::4]) if g else set()  # noqa: E731,B023
             out[name] = ids(spells), ids(items)
         return out
+
+    # --- battles --------------------------------------------------------------------------------
+    def encounter_rates(self):
+        """{"map": rates of maps 0-511, "overworld": of its 8x8 squares, "underground", "moon": one}: the chance of 256 that a
+        step brings a battle. A hook at one of the reads is run on empty RAM, and must read the table last."""
+        out = {}
+        for name, at in RATES.items():
+            got = []
+            for x in range(RATE_ROWS[name]):
+                c = snes_cpu.Cpu(self.rom)
+                c.x, c.a = x, 0
+                try:
+                    c.run(at, stop={at + 4}, limit=200)
+                except snes_cpu.Stuck as e:
+                    raise LayoutError(f"encounter rates ({name}): {e}") from None
+                if not c.reads:
+                    raise LayoutError(f"encounter rates ({name}): the code at {at:06X} reads no table")
+                got.append(c.reads[-1][1])
+            if got != list(range(got[0], got[0] + len(got))):
+                raise LayoutError(f"encounter rates ({name}): not one table")
+            out[name] = self.bytes(got[0], len(got))
+        return out
+
+    def group_odds(self):
+        """The odds (of 256) of a battle group's eight battles."""
+        at, last, out = GROUP_ODDS, 0, []
+        for k in range(7):
+            v = self.operand(at + 5 * k, 0xC9)
+            out.append(v - last)
+            last = v
+        if min(out) <= 0:
+            raise LayoutError("battle groups: the odds don't rise")
+        return out + [256 - last]
+
+    def moon_maps(self):
+        """The maps whose monsters use the moon's action table, and where no side strikes first."""
+        c = lambda at: self.operand(at, 0xC9)  # noqa: E731
+        return {256 + m for lo, hi in MOON_AI for m in range(c(lo), c(hi))}
+
+    def battle_lists(self):
+        """{"fanfare": battles without a song of their own that get the fanfare all the same, "still": those the party doesn't
+        cheer after, "no_rewards": those that give nothing}, sets of battle numbers."""
+        out = {}
+        for name, at in BATTLE_LISTS.items():
+            at = (self.operand(at[1], 0xA9) << 16 | self.operand(at[0], 0xA2, n=2)) if isinstance(at, tuple) else self.operand(at, 0xBF, n=3)
+            out[name] = set()
+            while self.bytes(at, 1)[0] != 0xFF:
+                out[name].add(int.from_bytes(self.bytes(at, 2), "little"))
+                at += 2
+                if len(out[name]) > 64:
+                    raise LayoutError(f"battle list {name}: no end")
+        return out
+
+    def auto_battles(self):
+        """{battle: its script's bytes} of the fights that play themselves (00 magic, 01 item, C0 up a command; FF: again from
+        the start, and with two fighters the second's begins there)."""
+        at, ptr = self.operand(AUTO_BATTLES, 0xBF, n=3), self.operand(AUTO_SCRIPTS, 0xBF, n=3)
+        n = (ptr - at) // 2
+        if not 0 < n <= 16:
+            raise LayoutError(f"auto battles: {n} of them")
+        words = lambda a: [int.from_bytes(self.bytes(a + 2 * i, 2), "little") for i in range(n)]  # noqa: E731
+        ids, starts = words(at), words(ptr)
+        ends = sorted(starts)[1:] + [self.operand(BATTLE_LISTS["fanfare"][0], 0xA2, n=2)]
+        out = {}
+        for b, a in zip(ids, starts):
+            end = min(e for e in ends if e > a)
+            if end - a > 32:
+                raise LayoutError(f"auto battle {b}: a script of {end - a} bytes")
+            out[b] = self.bytes(ptr & 0xFF0000 | a, end - a)
+        return out
+
+    def battle_songs(self):
+        """The songs of a battle's song numbers 0-2 (3: the map's or event's goes on)."""
+        return self.bytes(self.operand(BATTLE_SONGS, 0xBF, n=3), 3)
 
     # --- names and levels, by the ROM's own routines --------------------------------------------
     def attack_name(self, attack, ram=None):

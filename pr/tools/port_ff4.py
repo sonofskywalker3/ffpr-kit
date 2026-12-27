@@ -114,8 +114,8 @@ class Port(SnesPort):
 
     # --- equipment rights -----------------------------------------------------------------------
     def job_bits(self):
-        """SNES equip bit -> PR job id, learned from vanilla weapons/armor: the job whose accept flag
-        follows the bit on the most items."""
+        """SNES class (its bit in the equip masks) -> PR job id: the job of each class's character, and for a class no record
+        starts with (the grown Rydia) the job no other class has whose accept flag follows the bit on the most items."""
         if hasattr(self, "_job_bits"):
             return self._job_bits
         jg = self.gd.table("job_group")
@@ -131,9 +131,15 @@ class Port(SnesPort):
                 continue
             g = jg[int(pr["equip_job_group_id"])]
             pairs.append((it.equip_mask, {j for j in range(1, njobs + 1) if g[f"job{j}_accept"] == "1"}))
+        status = self.gd.table("character_status")
         out = {}
-        for b in range(14):
-            best = max(range(1, njobs + 1), key=lambda j: sum((m >> b & 1) == (j in js) for m, js in pairs))
+        for slot, ch in enumerate(self.van.characters()):
+            row = status.rows.get(self.idm.character(slot))
+            if row and ch["props"]["class"] < 14:
+                out[ch["props"]["class"]] = int(row["job_id"])
+        for b in sorted(set(range(14)) - set(out)):
+            free = [j for j in range(1, njobs + 1) if j not in out.values()]
+            best = max(free, key=lambda j: sum((m >> b & 1) == (j in js) for m, js in pairs))
             agree = sum((m >> b & 1) == (best in js) for m, js in pairs) / max(1, len(pairs))
             if agree >= 0.9:
                 out[b] = best
