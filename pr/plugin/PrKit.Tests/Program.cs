@@ -28,6 +28,7 @@ static class Program
         Test("weapon sprites: the mod's colors and pixels over the game's", ArtChecks.Weapons);
         Test("rooms in a mod's colors: the file", ArtChecks.Rooms);
         Test("SNES encounter rules: vanilla", EncountersVanilla);
+        Test("SNES esper bonuses", EsperBonuses);
         Test("SNES encounter rules: a mod's own roll and tables", EncountersOwn);
         Test("SNES battle openings: weighted layouts, relics and forced layouts", BattleOpenings);
         Test("monster images: recipe, pixels, thumbnail", MonsterImagesRecipe);
@@ -791,6 +792,29 @@ static class Program
         Eq("MonsterParty", LiveData.Pascal("monster_party"), "monster_party");
         Eq("Item", LiveData.Pascal("item"), "item");
         Eq("AbilityRandomGroup", LiveData.Pascal("ability_random_group"), "ability_random_group");
+    }
+
+    // PrKit/Ff6/SnesEsperBonus.cs: the esper that answers for one whose bonus isn't the PR's
+    static void EsperBonuses()
+    {
+        var was = (PrKit.Ff6.SnesEsperBonus.Seed, PrKit.Ff6.SnesEsperBonus.Vanilla);
+        try
+        {
+            var vanilla = new Dictionary<int, int> { [77] = 255, [84] = 11, [82] = 255, [67] = 255, [64] = 0 };
+            PrKit.Ff6.SnesEsperBonus.Vanilla = () => vanilla;
+            PrKit.Ff6.SnesEsperBonus.Seed = () => null;
+            Eq(null, PrKit.Ff6.SnesEsperBonus.Donor(77), "no seed: the PR's own");
+            var seed = new Dictionary<int, int>();
+            PrKit.Ff6.SnesEsperBonus.Seed = () => seed;
+            Eq((67, 1, 255), PrKit.Ff6.SnesEsperBonus.Donor(77).Value, "none on the SNES, one in the PR: none with a seed");
+            Eq((67, 1, 255), PrKit.Ff6.SnesEsperBonus.Donor(82).Value, "the other one");
+            Eq(null, PrKit.Ff6.SnesEsperBonus.Donor(84), "a bonus the seed left alone");
+            seed[84] = 255; seed[77] = 12; seed[82] = 0;
+            Eq((67, 1, 255), PrKit.Ff6.SnesEsperBonus.Donor(84).Value, "a bonus taken away");
+            Eq((84, 2, 12), PrKit.Ff6.SnesEsperBonus.Donor(77).Value, "Speed +2: Speed +1 twice");
+            Eq((64, 1, 0), PrKit.Ff6.SnesEsperBonus.Donor(82).Value, "HP +10%");
+        }
+        finally { (PrKit.Ff6.SnesEsperBonus.Seed, PrKit.Ff6.SnesEsperBonus.Vanilla) = was; }
     }
 
     // PrKit/Ff6/SnesEncounterRules.cs: vanilla's numbers (a mod's headless encounters check expects these means),
