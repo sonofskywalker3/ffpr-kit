@@ -7,6 +7,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+import ff4_ai  # noqa: E402
 import ff4_battle as FB  # noqa: E402
 import ff4snes as F4  # noqa: E402
 import switch_rows  # noqa: E402
@@ -197,6 +198,15 @@ class Vanilla(unittest.TestCase):
         self.assertEqual(FB.settings(self.port, None), {})
         with self.assertRaises(ValueError):
             FB.settings(self.port, {"proof": {"13/FE89": "01"}})
+
+    def test_monsters_shim(self):
+        """A monster's line hangs the game unless ExecMsg shows it, and the jumps must land on their Nops."""
+        rows = ff4_ai.shim()["Mnemonics"]
+        names = [m["mnemonic"] for m in rows]
+        at = names.index("SyncAI")
+        self.assertEqual((names[at + 1], rows[at + 1]["operands"]), ("ExecMsg", {"iValues": [2, 0], "rValues": [3]}))
+        out = rows[at]["operands"]["iValues"][0]
+        self.assertEqual((names[out:], names[rows[names.index("JumpBattleAI")]["operands"]["iValues"][0]]), (["Nop", "Exit"], "Nop"))
 
 
 if __name__ == "__main__":
