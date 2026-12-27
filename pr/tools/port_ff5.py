@@ -960,6 +960,8 @@ class Port(SnesPort):
                     path = os.path.join(os.path.dirname(e["file"]), scripts[e["script"]] + ".json")
                     encounts[path] = parties
             n += 1
+        for e in PC.dummies(self.gd.root):      # no chest on the SNES either: nobody can open it
+            edits.setdefault(e["file"], {}).setdefault(e["obj"], {})["accept_action_direction"] = 0
         fresh = {}      # a room's next unused entity_id
         for e, parties, pre, post in new_boxes:
             sid, entity = self.new_box(e, parties, scripts, fresh, pre, post)
