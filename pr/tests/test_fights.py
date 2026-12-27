@@ -198,11 +198,16 @@ class Fights(unittest.TestCase):
         self.assertEqual(fights.held_up(out), ["c0002"])
         self.assertEqual(fights.held_up(self.read(case % 0, "[fight] " + json.dumps(fight()), done % (0, "battle"), case % 1)), [])
 
-    def judge(self, key="event:200", walk=("routed a", "battle"), step="stepped down", **kw):
+    def judge(self, key="event:200", walk=("routed a", "battle"), step="stepped down", last=False, **kw):
         case = self.cases()[key]
-        seen = {"walk": list(walk), "fights": [fight(**kw)], "step": step, "errors": [], "under": None}
+        seen = {"walk": walk and list(walk), "fights": [fight(**kw)], "step": step, "errors": [], "under": None}
         with mock.patch.object(fights.walker, "rewards_of", lambda *_a: []):
-            return fights.judge(self.seed, case, seen, {}, set())[0]
+            return fights.judge(self.seed, case, seen, {}, set(), last=last)[0]
+
+    def test_the_last_battle_ends_at_its_victory(self):
+        self.assertEqual(self.judge(walk=None, step="", last=True), [])
+        self.assertIn("never came to its end", self.judge(walk=None, step="")[0])
+        self.assertIn("ended Lose", self.judge(walk=None, step="", last=True, end="Lose")[0])
 
     def test_a_won_fight_is_no_fault(self):
         self.assertEqual(self.judge(), [])
@@ -233,6 +238,10 @@ class Fights(unittest.TestCase):
         seen = {"walk": [], "fights": [fight(party=10)], "step": "", "errors": [], "under": None}
         row = fights.row_of(self.seed, case, seen, [], [])
         self.assertIn("| event 100 (and 1 that do the same) | A Cave (Map_1_1) | Goblin x2 | - | 30 s | good |", fights.table([row]))
+        waiting = dict(fights.row_of(self.seed, case, {"fights": []}, [], []), key="event:99")
+        lines = fights.table([row, waiting]).splitlines()
+        self.assertIn("| event 99 (and 1 that do the same) | A Cave (Map_1_1) | Goblin x2 | - | - | not played |", lines[2])
+        self.assertIn("event 100", lines[3])
 
 
 

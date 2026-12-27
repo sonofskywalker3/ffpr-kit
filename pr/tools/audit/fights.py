@@ -326,8 +326,9 @@ def fought(seen):
     return [f for f, after in zip(seen["fights"], [*seen["fights"][1:], None]) if f["end"] != "Restart" or after is None]
 
 
-def judge(seed, case, seen, records, reads, way="win"):
-    """([fault], [note]) of a played case. A fault is what a player would trip over; a note says what else there was."""
+def judge(seed, case, seen, records, reads, way="win", last=False):
+    """([fault], [note]) of a played case. A fault is what a player would trip over; a note says what else there was.
+    last: the ending follows this battle, and the run stops at the victory (batch)."""
     bad, notes = [], []
     allowed = [int(p) for p in case["parties"]]
     fights = fought(seen)
@@ -357,6 +358,8 @@ def judge(seed, case, seen, records, reads, way="win"):
             notes.append(tag + "no victory window")
     if way == "lose":           # (the game over takes the event with it)
         return bad, notes
+    if last and fights:
+        return bad, notes + ["the run stopped at the victory: the ending follows"]
     g = walker.game_shape(seen["walk"] or [])
     g["fights"] = max(0, g["fights"] - (len(seen["fights"]) - len(fights)))      # (the walker counts each take)
     if case["kind"] != "party" and seen["walk"] is None:
@@ -423,13 +426,19 @@ def row_of(seed, case, seen, bad, notes):
             "forms": [[m["id"] for m in x["monsters"]] for f in fights for x in f["forms"]],
             "form_names": [names(seed, [m["id"] for m in x["monsters"]]) for f in fights for x in f["forms"]],
             "ends": [f["end"] for f in fights], "game": [f["game"] for f in fights], "secs": [f["secs"] for f in fights],
-            "result": "fault" if bad else "good", "faults": bad, "notes": notes, "signatures": [list(signature(seed, p)) for p in case["parties"]]}
+            "result": "fault" if bad else "good" if fights else "not played", "faults": bad, "notes": notes, "signatures": [list(signature(seed, p)) for p in case["parties"]]}
+
+
+def in_order(row):
+    """A result's place in the table: the events by number, the boxes by room, then the battles of the port's own."""
+    kind, _, rest = row["key"].partition(":")
+    return ("event", "box", "party").index(kind), [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", rest)]
 
 
 def table(rows):
     """The results as a Markdown table, an event battle to a line."""
     out = ["| Fight | Where | Monsters | Line-ups after the first | Fought | Result |", "|---|---|---|---|---|---|"]
-    for r in rows:
+    for r in sorted(rows, key=in_order):
         kind, _, rest = r["key"].partition(":")
         what = {"event": f"event {rest.split(':')[0]}" + (", rarer formation" if rest.endswith("second") else ""),
                 "box": "monster in a box", "party": f"party {rest}"}[kind]
@@ -438,7 +447,7 @@ def table(rows):
             what += f" (and {len(r['same'])} that do the same)"
         later = " → ".join(x or "nobody" for x in r["form_names"][1:7]) or "-"
         out.append(f"| {what} | {r['place'] or r['room']} ({r['room']}) | {r['monsters']} | {later} | "
-                   f"{', '.join(f'{s:.0f} s' for s in r['game']) or '-'} | {'good' if r['result'] == 'good' else '**' + '; '.join(r['faults']) + '**'} |")
+                   f"{', '.join(f'{s:.0f} s' for s in r['game']) or '-'} | {'**' + '; '.join(r['faults']) + '**' if r['faults'] else r['result']} |")
     return "\n".join(out) + "\n"
 
 
@@ -527,23 +536,27 @@ def run(profile, workshop, machine, image_of, cache, party, only=None, wanted=No
         if dry:
             continue
         reads = walker.read_bits(port)
-        n = collections.Counter()
+        n, waiting = collections.Counter(), {}
         for c in todo:
+            key = f"{port.name}/{c['key']}" + ("" if way == "win" else "/" + way)
             if c["id"] not in seen:
                 n["not played"] += 1
                 say(f"  {c['key']}: not played")
+                waiting[key] = {**row_of(port, c, {"fights": []}, [], []), "way": way}
                 continue
-            bad, notes = judge(port, c, seen[c["id"]], records, reads, way)
+            bad, notes = judge(port, c, seen[c["id"]], records, reads, way, c["id"] in last)
             r = row_of(port, c, seen[c["id"]], bad, notes)
             r["sheet"] = f"{shots}/{c['id']}.png"
             r["way"] = way
-            kept[f"{port.name}/{c['key']}" + ("" if way == "win" else "/" + way)] = r
+            kept[key] = r
             n[r["result"]] += 1
             say(f"  {c['key']} [{c['id']}] {r['monsters']}: {r['result']} ({', '.join(f'{x:.0f}' for x in r['game'])} s of game, "
                 f"{', '.join(f'{x:.0f}' for x in r['secs'])} s)" + "".join(f"\n      FAULT {b}" for b in bad) + "".join(f"\n      {x}" for x in notes))
+        played_before = {}
         if os.path.exists(kept_path):       # another run may have written its own in the meantime
             with open(kept_path, encoding="utf-8") as f:
-                kept = {**json.load(f), **kept}
+                played_before = json.load(f)
+        kept = {**waiting, **played_before, **kept}
         with open(kept_path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(kept, f, indent=1)
         say(f"fights: {port.name}: " + ", ".join(f"{v} {k}" for k, v in sorted(n.items())) + f" in {time.time() - t:.0f} s" +
