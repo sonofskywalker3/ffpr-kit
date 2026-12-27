@@ -116,7 +116,7 @@ class Fights(unittest.TestCase):
 
     def test_each_battle_once_its_rarer_formation_and_the_boxes(self):
         c = self.cases()
-        self.assertEqual(sorted(c), ["box:Map_1_1:e4", "event:100", "event:200", "event:200:second", "party:13"])
+        self.assertEqual(sorted(c), ["box:Map_1_1:e4", "box:Map_1_1:e4:second", "event:100", "event:200", "event:200:second"])
         self.assertEqual(c["event:100"]["same"], [101])
         self.assertEqual((c["event:200"]["parties"], c["event:200:second"]["parties"], c["event:200:second"]["second"]), ([11], [10], True))
         self.assertEqual((c["box:Map_1_1:e4"]["parties"], c["box:Map_1_1:e4"]["content"]), ([12, 13], 50))

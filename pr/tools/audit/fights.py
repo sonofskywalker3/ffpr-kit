@@ -247,7 +247,7 @@ def cases(seed, jobs=None, every=False, known=(), after=None, draws=None):
         for p in c["parties"][1:]:
             if signature(seed, p) not in reached:
                 reached.add(signature(seed, p))
-                out.append({"key": f"party:{p}", "kind": "party", "events": [], "same": [], "second": False, "parties": [p],
+                out.append({"key": f"{c['key']}:second", "kind": "party", "events": [], "same": [], "second": False, "parties": [p],
                             "room": c["room"], "text": f"the rarer formation of {c['key']}"})
     if known:
         out = [c for c in out if any(signature(seed, p) not in known for p in c["parties"])]
@@ -510,7 +510,7 @@ def table(rows):
     for r in sorted(rows, key=place):
         kind, _, rest = r["key"].partition(":")
         what = {"event": f"event {rest.split(':')[0]}" + (", rarer formation" if rest.endswith("second") else ""),
-                "box": "monster in a box", "party": f"party {rest}"}[kind]
+                "box": "monster in a box" + (", rarer formation" if rest.endswith("second") else ""), "party": f"party {rest}"}[kind]
         what += {"flee": ", run from", "lose": ", lost"}.get(r.get("way"), "")
         if r["same"]:
             what += f" (and {len(r['same'])} that do the same)"
