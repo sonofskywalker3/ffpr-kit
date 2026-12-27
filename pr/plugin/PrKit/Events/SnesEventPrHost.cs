@@ -56,6 +56,7 @@ namespace PrKit.Events
                 if (startedInPlayer && !eventState) FieldMaps.EndEventState();
             }
             if (script.Empty || integ == null || MapScripts.Busy) return;
+            if (StepsEnding()) return;
             try { BeforeScript?.Invoke(script); }
             catch (Exception e) { Log?.Invoke($"error: {e.Message}"); }
             string json;
@@ -69,7 +70,6 @@ namespace PrKit.Events
             try { cb = new Last.Battle.EventCallBacks().Cast<ICallbacks>(); }
             catch (Exception) { }
             startedInPlayer = FieldMaps.MainGameState == SubSceneManagerMainGame.State.Player;
-            HoldEventState();
             integ.SetScriptName($"{ScriptName}_{Scripts}");
             integ.Execute(json, cb, true);
             playing = true;
@@ -81,8 +81,29 @@ namespace PrKit.Events
         void HoldEventState()
         {
             if (SnesEventRunner.Dialect?.EventState != true) return;
-            try { eventState |= FieldMaps.BeginEventState(); }
+            try
+            {
+                if (FieldMaps.BeginEventState())
+                {
+                    if (playing) Log?.Invoke("the field was the player's again while the event's script plays: back to the Event state");
+                    eventState = true;
+                    settling = StepFrames;
+                }
+                if (settling > 0 && --settling > 0) FieldMaps.LetStepsEnd();
+            }
             catch (Exception e) { Hooks.WarnOnce("snesev-eventstate", e); }
+        }
+
+        // A script can't move someone who is on the way (the game's own error, and the script is over): before the first
+        // script after the state changed, the step anyone is taking ends (half a second at most).
+        const int StepFrames = 30;
+        int settling;
+        bool StepsEnding()
+        {
+            HoldEventState();
+            if (settling == 0) return false;
+            if (settling < StepFrames - 2 && !FieldMaps.LetStepsEnd()) settling = 0;
+            return settling > 0;
         }
 
         // the event is over: the field is the player's again
@@ -97,6 +118,7 @@ namespace PrKit.Events
         public void Reset()
         {
             eventState = false;
+            settling = 0;
             script.Clear();
             OpeningMap = null;
             afterWarp.Clear();
