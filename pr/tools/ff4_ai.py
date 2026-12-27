@@ -32,6 +32,12 @@ AI_DIR = os.path.join(E.GAME_DIR, "monster_ai", *AI_PATH.split("/"))
 MASTER = os.path.join(E.GAME_DIR, "master", "Assets", "GameAssets", "Serial", "Data", "Master")
 NOTHING, FIGHT = 226, 1                    # the PR AIs' idle act (Mist Dragon's mist turns) and the plain attack
 FLEE = 114                                 # the monsters' own retreat (attack 92): who uses it is gone
+# the number of a boss's other picture (F0) -> the PR ability that shows it, from the vanilla scripts of both: the Mist Dragon as mist
+# and back, the octopus with an arm less each time, Cagnazzo in the water and in his shell, Barbariccia's whirl, Rubicante's cape,
+# Odin's raised sword, Leviathan under water, Asura's faces. The attack after which the SNES's animation puts the usual one back.
+PICTURES = {0x00: 219, 0x01: 218, **{5 + k: 235 + k for k in range(7)}, 0x0D: 282, 0x10: 337, 0x11: 336, 0x12: 291, 0x13: 290, 0x14: 292,
+            0x15: 317, 0x16: 318, 0x28: 330, 0x2B: 364, 0x2D: 368, 0x2E: 367, 0x35: 377, 0x36: 376, 0x37: 378, 0x74: 317}
+PICTURES_AFTER = {0xA5: 366}
 COMMANDS = {0xC5: 165, 0xC6: 166, 0xCE: 178}      # SNES battle commands a script gives: Dark, Jump, Kick
 # the shim takes the place of a script asset no vanilla monster uses: FF IV PR finds a monster's script through its
 # AI group's key catalog, and an added key isn't in it (the battle waits for the script for good)
@@ -247,7 +253,8 @@ def package(mod, van, idm, line_key, chars=None, port=None, species=None):
         "nothing": NOTHING, "fight": FIGHT, "status": dict(STATUS),
         "lines": {str(n): line_key(n) for n in range(256)},
         "characters": {str(k): v for k, v in (chars or {}).items()},
-        "run": changed, **more(game, lambda i: [r for r in (row_of(i), getattr(port, "eggs", {}).get(i)) if r], species),
+        "run": changed, "pictures": {str(n): a for n, a in PICTURES.items()},
+        "pictures_after": {str(attack): a for attack, a in PICTURES_AFTER.items()}, **more(game, lambda i: [r for r in (row_of(i), getattr(port, "eggs", {}).get(i)) if r], species),
     }
     return {"version": 1, "game": "ff4", "dialect": dialect}, changed
 

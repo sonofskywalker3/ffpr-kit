@@ -36,7 +36,7 @@ FUSED = 0x10                                 # the twins' command: for this list
 def autos(port, rows, rules):
     """The "auto" of the port (PrKit/Ff4/SnesAuto.cs), from the battles' scripts: pairs of 00 spell, 01 item, C0 + command and
     anything; FF ends a list. A second list is the character's whose class the ROM asks for (rules["own"], a status row)."""
-    def act(code, value):
+    def act(code, value, theirs):
         if code == 0:
             command = next((c for last, c in ((WHITE, 0x02), (BLACK, 0x03), (CALL, 0x04)) if value < last), 0x03)
             return {"command": rows.commands[command], "ability": port.spell_row(value), "all": True}
@@ -46,6 +46,8 @@ def autos(port, rows, rules):
         if code == FUSED:
             return {"command": rows.commands[code], "ability": port.spell_row(rules["twin"])}
         command = rows.commands[code]
+        if isinstance(command, dict):              # a command that is another one for each who has it
+            command = next(c for who, c in command.items() if (who == rules["own"]) == theirs)
         out = {"command": command, "ability": int(port.mm.table("command").rows[command]["ability_id"])}
         return {**out, "all": True} if code == 0x0E else out
 
@@ -59,7 +61,7 @@ def autos(port, rows, rules):
                 lists.append([])
                 raw = raw[1:]
             else:
-                lists[-1].append(act(*raw[:2]))
+                lists[-1].append(act(raw[0], raw[1], len(lists) == 2))
                 raw = raw[2:]
         out[str(pid)] = {"acts": lists[0], **({"who": rules["own"], "own": lists[1]} if lists[1] else {})}
     return out

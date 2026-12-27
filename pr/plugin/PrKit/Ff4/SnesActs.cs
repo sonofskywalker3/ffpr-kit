@@ -180,6 +180,7 @@ namespace PrKit.Ff4
                 SnesBattle.Tell(() => $"act {Harness.Who(who)}: ability {ability} type {act.abilityList[0].TypeId}, command {act.Command?.Id ?? 0}, {act.CurrentActType}, " +
                     $"{act.TargetUnitDatas?.Length ?? 0} targets, {act.CurrentTargetType}");
                 SnesForms.Acted(who, ability, Targets(act));
+                SnesArrivals.Acted(ability);
                 Ride(act, who, ability);
                 SnesRegen.Acted(who, act.abilityList[0]);
                 if (raises.TryGetValue(ability, out string life)) Raise(life);

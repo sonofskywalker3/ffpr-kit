@@ -27,6 +27,7 @@ namespace PrKit.Ff4
     //   pass_turn         a key that lets a fighter's turn go by (SnesPassTurn)
     //   magnetism         the maps where metal gear stops its wearer (SnesMagnet)
     //   growth            items that raise several numbers for good (SnesGrowth)
+    //   arrivals          a party member who comes in the middle (SnesArrivals)
     //   auto              battles that play themselves (SnesAuto)
     //   forms             monsters that come, turn into others or can't be touched (SnesForms)
     // Harness: `ff4battle` (what is on), `ff4calc` (every calculated hit with its inputs).
@@ -62,6 +63,7 @@ namespace PrKit.Ff4
                 Part("pass turn", () => SnesPassTurn.Apply(h));
                 Part("forms", () => SnesForms.Apply(h));
                 Part("auto", () => SnesAuto.Apply(h));
+                Part("arrivals", SnesArrivals.Apply);
                 Part("magnetism", () => SnesMagnet.Apply(h));
                 Part("growth", () => SnesGrowth.Apply(h));
                 return null;

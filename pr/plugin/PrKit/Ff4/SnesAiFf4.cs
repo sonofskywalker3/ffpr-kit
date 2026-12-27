@@ -18,7 +18,7 @@ namespace PrKit.Ff4
     // its whole action script at once, after every hit. Every hit a monster takes goes on its retaliation record
     // (attacker, command, element), which main and counter conditions read all battle. Without F9 the attack's own
     // target type decides (SetMonsterTarget). A monster ten levels under the whole party may run instead.
-    // Not done (logged in the trace): F0, another picture of a boss.
+    // F0 is another picture of a boss: the PR has acts that change it, and one comes before what else the turn does.
     public sealed class SnesAiFf4 : ISnesAiDialect
     {
         public static void Register() => SnesAiPort.Register("ff4", () => new SnesAiFf4());
@@ -37,6 +37,8 @@ namespace PrKit.Ff4
         byte[][] stats = Array.Empty<byte[]>();                                  // E9-EB: hits, rate, base
         int nothing = 226, fight = 1, flee;
         readonly Dictionary<int, int> fights = new Dictionary<int, int>();       // the plain blow of a monster that has another
+        readonly Dictionary<int, int> pictures = new Dictionary<int, int>();     // F0's number -> the PR ability that shows it
+        readonly Dictionary<int, int> back = new Dictionary<int, int>();         // attack -> the ability that shows the usual picture after it
         public Func<int, int> ElementOf = _ => 0;                                // PR ability -> SNES element bits
 
         public string Game => "ff4";
@@ -67,7 +69,7 @@ namespace PrKit.Ff4
             if (d.TryGetProperty("characters", out var ch)) foreach (var p in ch.EnumerateObject()) charIds[int.Parse(p.Name)] = p.Value.GetInt32();
             foreach (var x in d.GetProperty("run").EnumerateArray()) runs.Add(x.GetInt32());
             if (d.TryGetProperty("moon_maps", out var mm)) foreach (var x in mm.EnumerateArray()) moonMaps.Add(x.GetInt32());
-            foreach (var (table, name) in new[] { (songs, "songs"), (species, "species"), (flees, "flees"), (fights, "fights") })
+            foreach (var (table, name) in new[] { (songs, "songs"), (species, "species"), (flees, "flees"), (fights, "fights"), (pictures, "pictures"), (back, "pictures_after") })
                 if (d.TryGetProperty(name, out var map)) foreach (var p in map.EnumerateObject()) table[int.Parse(p.Name)] = p.Value.GetInt32();
             if (d.TryGetProperty("targeting", out var tg)) targeting = Hex(tg.GetString() ?? "");
             stats = Rows(d, "stats");
@@ -102,6 +104,7 @@ namespace PrKit.Ff4
             public int Pair = -1, Ptr, ChainRest = -1;
             public readonly List<(SnesAiUnit Attacker, int Command, int Element)> Retal = new List<(SnesAiUnit, int, int)>();
             public bool Damaged;
+            public int Shown = -1, Back;     // where the chunk stands whose picture has just been shown; the picture to go back to
         }
 
         sealed class State
@@ -379,6 +382,7 @@ namespace PrKit.Ff4
             int cmd = -1, attack = -1;
             List<SnesAiUnit> target = null;
             bool skipped = false;
+            int picture = 0;
             for (int i = 0; i < chunk.Length; i++)
             {
                 int x = chunk[i];
@@ -406,7 +410,13 @@ namespace PrKit.Ff4
                 }
                 else if (x <= 0xEF) { if (Stat(x, p) is SnesAiChange change) plan.Changes.Add(change); }
                 else if (x == 0xF3) plan.Song = songs.TryGetValue(p, out int bgm) ? bgm : -1;
-                else why.Add($"{x:X2} {p:X2} not applied");   // a boss's picture
+                else if (pictures.TryGetValue(p, out int shows)) picture = shows;
+                else why.Add($"{x:X2} {p:X2} not applied");
+            }
+            if (picture > 0 && !skipped && (cmd < 0 || cmd == 0xE1))
+            {
+                plan.Acts.Add(new SnesAiAct { Ability = picture, Targets = new List<SnesAiUnit> { self } });
+                return true;
             }
             if (skipped || cmd < 0 || cmd == 0xE1) { plan.Acts.Add(new SnesAiAct { Ability = nothing }); return !skipped; }
             if (cmd == 0xC5 || cmd == 0xCE) target = Chars(b);   // Dark and Kick strike everyone
@@ -449,6 +459,13 @@ namespace PrKit.Ff4
                 plan.Trace = "berserk";
                 return plan;
             }
+            if (me.Back > 0)
+            {
+                plan.Acts.Add(new SnesAiAct { Ability = me.Back, Targets = new List<SnesAiUnit> { self } });
+                me.Back = 0;
+                plan.Trace = "the usual picture";
+                return plan;
+            }
             if (me.ChainRest < 0 && Flees(b, self))
             {
                 plan.Acts.Add(new SnesAiAct { Ability = flee, Targets = new List<SnesAiUnit> { self } });
@@ -483,6 +500,16 @@ namespace PrKit.Ff4
             int stop = Math.Min(end, act.Length - 1);
             var chunk = act.Skip(start).Take(stop - start).ToArray();
             int mark = stop < act.Length ? act[stop] : 0xFF;
+            // a picture and an act in one: the picture is an act of its own, right before
+            if (me.Shown != start && Picture(chunk) is int first && first > 0)
+            {
+                (me.Shown, me.ChainRest, plan.Again) = (start, start, true);
+                S(b).Chain = self;
+                plan.Acts.Add(new SnesAiAct { Ability = first, Targets = new List<SnesAiUnit> { self } });
+                plan.Trace = $"monster {mon.Snes} script {script} pair {me.Pair} @{start}: picture {first}";
+                return plan;
+            }
+            me.Shown = -1;
             if (mark == 0xFE) me.Ptr = stop + 1;
             else if (mark == 0xFF) me.Ptr = 0;
             else if (mark == 0xFB) me.ChainRest = me.Ptr = stop + 1;
@@ -492,10 +519,25 @@ namespace PrKit.Ff4
                 After(act, me.ChainRest, me);
                 me.ChainRest = -1;
             }
-            plan.Again = me.ChainRest >= 0;
+            if (me.ChainRest < 0 && chunk.LastOrDefault(x => x < 0xC0) is byte last && last > 0 && back.TryGetValue(last, out int usual)) me.Back = usual;
+            plan.Again = me.ChainRest >= 0 || me.Back > 0;
             S(b).Chain = plan.Again ? self : null;
             plan.Trace = $"monster {mon.Snes} script {script} pair {me.Pair} @{start}: {BitConverter.ToString(chunk)} | {string.Join(" ", why)}";
             return plan;
+        }
+
+        // the ability that shows a chunk's picture, when the chunk has an act of its own besides
+        int Picture(byte[] chunk)
+        {
+            int shows = 0, does = -1;
+            for (int i = 0; i < chunk.Length; i++)
+            {
+                if (chunk[i] < 0xE8) { if (does < 0) does = chunk[i]; continue; }
+                if (chunk[i] > 0xF9) continue;
+                if (chunk[i] == 0xF0 && i + 1 < chunk.Length && pictures.TryGetValue(chunk[i + 1], out int p)) shows = p;
+                i++;
+            }
+            return does < 0 || does == 0xE1 ? 0 : shows;
         }
 
         // the script goes on behind the next FE, or from its start at its end

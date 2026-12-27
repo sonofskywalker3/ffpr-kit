@@ -278,6 +278,9 @@ def settings(port, rules):
     if rules.get("forms") is not None:
         from ff4_battle_forms import forms
         result["ff4_battle"]["forms"] = forms(port, rows, rules["forms"])
+    if rules.get("arrivals"):
+        result["ff4_battle"]["arrivals"] = {str(party(b)): {**a, "by": sorted(row for slot in a["by"] for row in rows.rows_of(slot))}
+                                            for b, a in rules["arrivals"].items()}
     if rules.get("auto"):
         from ff4_battle_forms import autos
         result["ff4_battle"]["auto"] = autos(port, rows, rules["auto"])
