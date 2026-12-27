@@ -800,19 +800,25 @@ static class Program
         var was = (PrKit.Ff6.SnesEsperBonus.Seed, PrKit.Ff6.SnesEsperBonus.Vanilla);
         try
         {
-            var vanilla = new Dictionary<int, int> { [77] = 255, [84] = 11, [82] = 255, [67] = 255, [64] = 0 };
+            var vanilla = new Dictionary<int, int> { [77] = 255, [84] = 11, [82] = 255, [88] = 10, [67] = 255, [73] = 10, [64] = 0 };
+            string Donor(int esper) => PrKit.Ff6.SnesEsperBonus.Donor(esper)?.ToString() ?? "the PR's own";
             PrKit.Ff6.SnesEsperBonus.Vanilla = () => vanilla;
             PrKit.Ff6.SnesEsperBonus.Seed = () => null;
-            Eq(null, PrKit.Ff6.SnesEsperBonus.Donor(77), "no seed: the PR's own");
+            Eq("the PR's own", Donor(77), "no seed");
             var seed = new Dictionary<int, int>();
             PrKit.Ff6.SnesEsperBonus.Seed = () => seed;
-            Eq((67, 1, 255), PrKit.Ff6.SnesEsperBonus.Donor(77).Value, "none on the SNES, one in the PR: none with a seed");
-            Eq((67, 1, 255), PrKit.Ff6.SnesEsperBonus.Donor(82).Value, "the other one");
-            Eq(null, PrKit.Ff6.SnesEsperBonus.Donor(84), "a bonus the seed left alone");
-            seed[84] = 255; seed[77] = 12; seed[82] = 0;
-            Eq((67, 1, 255), PrKit.Ff6.SnesEsperBonus.Donor(84).Value, "a bonus taken away");
-            Eq((84, 2, 12), PrKit.Ff6.SnesEsperBonus.Donor(77).Value, "Speed +2: Speed +1 twice");
-            Eq((64, 1, 0), PrKit.Ff6.SnesEsperBonus.Donor(82).Value, "HP +10%");
+            Eq("(67, 1, 255)", Donor(77), "no bonus on the SNES, Speed +1 in the PR");
+            Eq("(67, 1, 255)", Donor(82), "no bonus on the SNES, Strength +2 in the PR");
+            Eq("(77, 1, 11)", Donor(84), "Speed +1 on the SNES, +2 in the PR");
+            Eq("(82, 1, 10)", Donor(88), "Strength +2 on the SNES, Speed +2 in the PR: as Alexander");
+            Eq("the PR's own", Donor(64), "the same in both");
+            seed[64] = 255; seed[67] = 12; seed[73] = 11; seed[84] = 12; seed[77] = 6; seed[88] = 7;
+            Eq("(67, 1, 255)", Donor(64), "a bonus taken away");
+            Eq("(84, 1, 12)", Donor(67), "Speed +2");
+            Eq("(77, 1, 11)", Donor(73), "Speed +1");
+            Eq("the PR's own", Donor(84), "the seed's is the PR's own");
+            Eq("(64, 10, 6)", Donor(77), "HP +100%");
+            Eq("(67, 1, 7)", Donor(88), "a mod's LV -1");
         }
         finally { (PrKit.Ff6.SnesEsperBonus.Seed, PrKit.Ff6.SnesEsperBonus.Vanilla) = was; }
     }

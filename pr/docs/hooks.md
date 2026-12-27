@@ -21,7 +21,7 @@ For FF6, `PrKit.Ff6.SnesEsperEquip` owns the common `SetMagicStone` patch, finds
 
 ### FF6 battle and recruitment policies
 
-- `SnesEsperBonus` maps seed bonus codes to the game's Esper bonus lookups. Supply the seed and original tables as delegates. The remaster gives Quetzalli and Alexander a bonus the SNES left out: with a seed they have none unless the seed gives one. Call `Patch(harmony, extendedLevels: false)` to use only the standard bonus lookups.
+- `SnesEsperBonus` maps seed bonus codes to the game's Esper bonus lookups. Supply the seed and original tables as delegates. Four espers have another bonus in the remaster than on the SNES (Quetzalli, Alexander, Odin, Raiden): with a seed they have the SNES's unless the seed changes it. Call `Patch(harmony, extendedLevels: false)` to use only the standard bonus lookups.
 - `SnesRages` can disable Leap and teach Rages or observed Lores after a victory. Set the policy delegates and either feed it battle events or let it observe the game's victory hook. `StartSkills.TeachPending()` delivers queued abilities when someone gains the matching command.
 - `SnesSteal` supplies the calculator's original outcome and the target's loot slots. Return a `StealOutcome` to override the hit and slot, or return null to keep the original. The optional observer sees both engine and overridden successes.
 - `SnesRecruitLevels` supplies the recruit, first-join flag, party average, and the engine's expected target. Return null for the engine's correction, zero to keep the current level, or a higher target to use the engine's EXP and growth calculation. `Raise` is also available for applying a level floor to a saved character.
