@@ -111,6 +111,10 @@ class Events:
         self.reward_op = next((c for c, r in self.ops.items() if r["name"] == "reward"), None)
         self.entries = seed.pkg["entries"]
 
+    def goes_by_map(self, c, name):
+        """Is this argument counted from the map the party is on (FF IV's EF: that map's own lines)?"""
+        return any(spec[0] == name and len(spec) > 2 and spec[2].get("map_shift") for spec in (self.ops.get(c.op) or {}).get("args", []))
+
     def arg(self, c, name):
         """A command's argument by its dialect name, or None: read at its place, masked, shifted, scaled."""
         row = self.ops.get(c.op)

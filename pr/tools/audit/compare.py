@@ -18,6 +18,7 @@ Compared, as what is left afterwards:
   songs      the songs started, in order (a game whose recorder tells them)
   rewards    each reward slot the port's run reached (the mod's reward command), as the porter read the seed's table
              (port_report.json), against what the SNES party really received: an independent check of that reading
+  lines      a line the event shows that the package has no text for (a game whose lines go by the map; lint has the others)
   left-*     what lasts past the event (left.py): who is in the party, the vehicle it rides and where the others stand,
              the timer that runs, whether the party or a person of the map is hidden, a picture left black or tinted
 
@@ -483,6 +484,15 @@ def differences(seed, e, rec, vm, slots):
     return out
 
 
+def silent(seed, ev, vm):
+    """The lines a play showed that the package has no text for, of a game whose lines go by the map (lint checks the others)."""
+    if not any("map_shift" in (spec[2] if len(spec) > 2 else {}) for row in ev.ops.values() for spec in row.get("args", [])):
+        return []
+    table = seed.pkg.get("dialog") or {}
+    said = {int(t.split()[1]) for t in vm["trace"] if t.startswith("line ") and t.split()[1].isdigit()}
+    return sorted(d for d in said if not ((row := table.get(str(d))) and (row.get("text") or row.get("key") or row.get("keys"))))
+
+
 def skipped(rec, ops):
     """Why a play has no SNES run to compare with, or None. ops: the dialect's commands."""
     if not rec.get("start_bits"):
@@ -567,6 +577,9 @@ def run(seed, image, work=None, workers=None, say=print, cache=None):
         for rule, severity, text in differences(seed, p.event, rec, vm, slots) + left_behind(seed, rec, states.get(p), facts):
             add(p, rule, severity, text, snes=rec["trace"][:40],
                 port=[t for t in vm["trace"] if not t.startswith(("sound", "song", "start"))][:40])
+    for p, vm in sorted(vms.items(), key=lambda kv: (kv[0].event, kv[0].tag())):
+        if lines := silent(seed, ev, vm):
+            add(p, "lines", "medium", f"it shows line {', '.join(map(str, lines))}, which the package has no text for", summary=False)
     runs = {}
     for p, vm in vms.items():
         if not p.answers and not p.gil and not p.draw and (acts := acts_of(vm)) is not None:
