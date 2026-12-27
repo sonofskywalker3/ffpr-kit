@@ -163,7 +163,9 @@ class Left(unittest.TestCase):
         os.makedirs(folder)
         profile = gate.Profile("made-up", __file__, self.tmp, [{"name": "port"}], None, lambda d: self.seed,
                                {"snes": lambda seed: self.audit()})
-        with mock.patch.object(gate, "seeds", lambda *a, **k: [folder]), contextlib.redirect_stdout(io.StringIO()) as out:
+        # (one at a time: the made-up audit is in this process only, and a process of its own is started where memory allows)
+        with mock.patch.object(gate, "seeds", lambda *a, **k: [folder]), mock.patch.object(gate, "at_once", lambda *a: 1), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(gate.run(profile), 0)
             del self.acts[MEET][1]
             self.assertEqual(gate.run(profile), 1)
