@@ -22,6 +22,7 @@ import tempfile
 import ff4_events as E
 import ff4_map_check as FC
 import ff4_maps as FM
+import ff4_passages as FH
 import ff4_people as FP
 import ff4_rooms as FR
 import ff4_ways as FW
@@ -302,6 +303,7 @@ class MapPort:
         self.learned = FR.Learned(self.van)
         self.R = self.learned.R
         self.rooms = FR.Rooms(self.mod, self.learned)
+        self.hidden = FH.Passages(self.rooms.maps, self.learned.van.maps)
         self.world, self.old = FW.World(self.mod, self.van), FW.World(self.van)
         self.decor = Decor(self.learned)
         self.files, self.packages = {}, {}
@@ -876,6 +878,25 @@ class MapPort:
                     room.add(SAVE_POINT, (x + dx, y + dy), {"action_id": 7, "direction": 0, "link_object_id": 0, "script_id": 0, "se_id": 0})
                     self.stats["save points added"] += 1
 
+    def passages(self, m, built):
+        """The secret ways one is seen in: the remaster's marks where the mod left the room alone, ours in what it drew."""
+        for _pid, name, dx, dy in self.place[m]:
+            room, have = self.files.get(name), None
+            if room is None:
+                continue
+            if not built:
+                doc = room.doc(FH.PART, False)
+                have = FH.marks(doc) if doc else set()
+            w, h = room.size()
+            cells = self.hidden.cells(m, None if built else {(x - dx, y - dy) for x, y in have})
+            cells = {(x + dx, y + dy) for x, y in cells if 0 <= x + dx < w and 0 <= y + dy < h}
+            if cells == (have or set()):
+                continue
+            room.docs[FH.PART] = FH.document(w, h, cells)
+            room.touched.add(FH.PART)
+            next(e for e in self.package(room)["map"] if e["name"] == name)[FH.PART] = f"{name}/{FH.PART}"
+            self.stats["rooms with other hidden passages"] += 1
+
     # --- the maps' rows ---
 
     def rows(self, m, room):
@@ -972,6 +993,7 @@ class MapPort:
             self.secret_doors(m)
             self.put_chests(m)
             self.saves(m)
+            self.passages(m, how == "build")
         self.moods()
         for room in [f for f in self.files.values() if not f.new]:
             self.renamed(room)

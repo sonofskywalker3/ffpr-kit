@@ -272,6 +272,39 @@ class MapMenuTest(unittest.TestCase):
                 self.assertEqual(json.load(f), {"visited": {"4": [133], "60": [180]}})
 
 
+class PassagesTest(unittest.TestCase):
+    def test_a_passage_is_marked_as_the_remaster_marks_it(self):
+        """Learned from one room; a stretch like it is marked, a changed cell by what it is now, a lone look-alike isn't."""
+        import ff4_passages as FH
+        wall, way = 5, 9
+
+        class Maps:
+            def __init__(self, cells):
+                self.cells = cells
+
+            def map(self, _m):
+                return 3, self.cells, None, b""
+
+            def tile_props(self, _tileset):
+                return [(3 if t == way else 0, 0) for t in range(128)]
+
+        def room(*ways):
+            return [[way if (x, y) in ways else wall for x in range(32)] for y in range(32)]
+        hall = [(x, 10) for x in range(4, 10)]
+        old = room(*hall)
+        p = FH.Passages.__new__(FH.Passages)
+        p.maps, p.van, p.seen = Maps(room(*[(x + 8, 20) for x, _y in hall])), Maps(old), collections.defaultdict(collections.Counter)
+        marked = {(x, y) for x in range(4, 10) for y in (9, 10)}
+        for y in range(32):
+            for x in range(32):
+                p.seen[FH.around(3, old, x, y)][(x, y) in marked] += 1
+        self.assertEqual(p.cells(0), {(x + 8, y + 10) for x, y in marked})
+        self.assertEqual(p.cells(0, kept=marked | {(0, 0)}), {(x + 8, y + 10) for x, y in marked} | {(0, 0)})
+        p.maps = Maps(old)
+        self.assertEqual(p.cells(0, kept={(1, 1)}), {(1, 1)})
+        self.assertEqual(FH.marks(FH.document(12, 11, marked)), marked)
+
+
 class UnchangedFileTest(unittest.TestCase):
     def test_a_file_left_as_it_was_is_known(self):
         with tempfile.TemporaryDirectory() as tmp:

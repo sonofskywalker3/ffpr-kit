@@ -227,7 +227,9 @@ changes nothing (`tests/test_ff4_rooms.py`).
    their room is in, shop signs come from what the events of a place's rooms sell. `map_menu.json` says which flag makes a place
    known (the kit's `KnownPlaces`): the game sets it in a room's load script, which a mod's rooms don't have.
 9. **Music and magic.** `MapPort.moods`: a room's song, the sound of the place, and whether Teleport leads out or back a room.
-10. **One sheet a room.** The game draws a room from one tile sheet; `one_sheet.lower` puts a mixed room on one, last of all.
+10. **Hidden passages** (`tools/ff4_passages.py`). The remaster marks a secret way and the roof over it (`hidden_passage.json`) and
+   lets the party be seen there. Rooms drawn anew and changed stretches get theirs from the tiles the remaster marked in its own.
+11. **One sheet a room.** The game draws a room from one tile sheet; `one_sheet.lower` puts a mixed room on one, last of all.
 
 The bestiary's map (`tools/ff4_habitats.py`, a stage of the monsters', last of all) takes its places from the same ways in and its
 points out on the worlds from the remaster's own, with one more for each stretch of land the mod built.
