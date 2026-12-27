@@ -191,7 +191,7 @@ namespace PrKit
             var integ = Last.Interpreter.Integrator.Instance;
             string script = MapScripts.MainCoreAlive(integ) ? integ.scriptName ?? "" : "";
             if (script.Length > 0 && !f.Scripts.Contains(script)) f.Scripts.Add(script);
-            if (flee) { if (Time.frameCount % 20 == 0) Harness.HoldKey("pageup+pagedown", 24); }
+            if (flee) { if (Time.frameCount % 20 == 0) Harness.HoldKey("switchleft+switchright", 24); }   // (BattleMenuController.UpdateController; not with auto battle on)
             else if (auto && Time.frameCount % 20 == 0) FightOn(!f.NoBlows);
             f.StillNow += Time.deltaTime;
             f.Still = Math.Max(f.Still, f.StillNow);
