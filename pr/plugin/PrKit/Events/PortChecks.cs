@@ -39,9 +39,13 @@ namespace PrKit.Events
             public string Name;                // the mod's name for it, else "Check n" by its order in its place
             public string Reward, RewardText;  // what the seed put there: ask MayShowReward first
             public (int Bit, bool On)[] Marks = Array.Empty<(int, bool)>();   // story bits only the taking of it writes
+            public int Address = -1;                       // where its reward is in the SNES mod: what other tools call the check
+            public int[] Flags = Array.Empty<int>();       // the treasure flags of the chest the game keeps it in, if it does
             public int[] Needs;                              // the key items its place takes; null: no rule tells
             public int[] Worlds = Array.Empty<int>();        // where it is (Worlds' numbers, 1 up); none: not known
         }
+        // a chest of the SNES game the port has too: no row of the pages, for a reader that counts every place (a multiworld)
+        public sealed class Chest { public int Index, Address = -1; public int[] Flags = Array.Empty<int>(); public Place Place; }
         public sealed class World
         {
             public string Name;
@@ -64,12 +68,14 @@ namespace PrKit.Events
         public readonly List<KeyItem> KeyItems = new List<KeyItem>();
         public readonly List<Check> Checks = new List<Check>();
         public readonly List<World> Worlds = new List<World>();
+        public readonly List<Chest> Chests = new List<Chest>();
         public readonly List<Share> Shares = new List<Share>();
         public readonly List<Hint> Hints = new List<Hint>();     // none: the seed gives no hints
         // where the event code hands out some other check's reward (a choice of key items, say): that takes no check
         public readonly HashSet<int> Copies = new HashSet<int>();
         public TrackRecord Record = new TrackRecord();
         public Func<int, bool> Bit = b => false;     // the story bits as they are now
+        public Func<int, bool> Flag = f => false;    // the treasure flags
         public Func<int, bool> Holds = content => false;     // the party has the content, wherever it came from
         public Func<string, string, string> TextOf = (key, english) => english ?? "";    // a system-text key's words, else the English
 
@@ -93,6 +99,13 @@ namespace PrKit.Events
                                            .Select(m => (m[0].GetInt32(), m[1].GetInt32() != 0)).ToArray(),
                     Needs = c.TryGetProperty("needs", out var n) && n.ValueKind == JsonValueKind.Array ? Ints(c, "needs") : null,
                     Worlds = Ints(c, "worlds"),
+                    Address = Int(c, "address"), Flags = Arr(c, "flags").Select(f => f.GetInt32()).ToArray(),
+                });
+            foreach (var c in Arr(root, "chests"))
+                p.Chests.Add(new Chest
+                {
+                    Index = Int(c, "chest"), Address = Int(c, "address"), Flags = Arr(c, "flags").Select(f => f.GetInt32()).ToArray(),
+                    Place = new Place { Key = Str(c, "place"), Text = Str(c, "place_text") },
                 });
             // no name of its own (a port that gives none, or one made before they had any): by its order in the place
             foreach (var place in p.Checks.GroupBy(c => c.Place.Key ?? c.Place.Text ?? ""))
@@ -141,10 +154,11 @@ namespace PrKit.Events
         public bool? Taken(Check c)
         {
             if (Record.Taken.Contains(c.Slot)) return true;
-            if (c.Marks.Any(m => Bit(m.Bit) == m.On)) return true;
+            if (c.Marks.Any(m => Bit(m.Bit) == m.On) || c.Flags.Any(Flag)) return true;
             return Record.Whole || c.Marks.Length > 0 ? false : (bool?)null;
         }
 
+        public bool Opened(Chest c) => c.Flags.Any(Flag);
         // the key item was got: its own story bit (it stays when the item is used up), or the party holds it
         public bool Has(KeyItem k) => k.Bits.Any(Bit) || Holds(k.Content);
         public bool IsOpen(World w) => w.OpenBit < 0 || Bit(w.OpenBit);

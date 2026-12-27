@@ -18,6 +18,7 @@ the battle engine, jobs and abilities, chests (they live in the PR's map scripts
 Output: pr/mods/<Name>/ (a Magicite folder). Nothing of the ROM is copied except the mod's own data
 and text.
 """
+import dataclasses
 import glob
 import hashlib
 from collections import Counter
@@ -102,12 +103,15 @@ class Port(SnesPort):
     snes_atb = "snes"
 
     def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, combat=None, atb=None,
-                 declared=()):
+                 declared=(), others=None):
         """declared: [{"id", "data"}] catalogue patches the caller says the mod has, for an image that was not
-        assembled with them (a seed's options decide them, the shipped base has the defaults)."""
+        assembled with them (a seed's options decide them, the shipped base has the defaults).
+        others: {a reward's address: what its line calls it} for rewards that are no reward of this game's (an item
+        for another player's game): taking one gives nothing here, and is told and recorded like any other."""
         super().__init__(name, "ff5", gd, idmap or M5.load(), out, combat, atb)
         self.van = F5.Game(vanilla_data if vanilla_data is not None else open(F5.vanilla_rom_path(), "rb").read())
         self.mod = F5.Game(mod_data, self.van.rl)
+        self.others = {int(at) & 0x3FFFFF: text for at, text in (others or {}).items()}
         self.key_items = {}       # a mod's key items (its reward data's): {id: {"name", "bit", "ram"}}
         # the known code patches the mod carries (patch_catalog: the kit's data/snes_patches.json and the mod's own
         # registered catalogue, base "ff5") and what they give the port:
@@ -203,6 +207,8 @@ class Port(SnesPort):
         f = self.content_of_ability if kind == "ability" else self.content_of_spell
         return [c for c in (f(v) for v in self.chain_of(kind, value)) if c]
 
+    COMMAND_CONTENT = "7"       # content.csv type_id: a battle command
+
     def content_of_ability(self, index):
         """A learned-abilities index (the menu's ability list) -> the PR content its job learns (learning.csv), or
         None: the SNES job lists and the PR's learning rows agree job by job, in order."""
@@ -216,6 +222,11 @@ class Port(SnesPort):
                 if len(pr) == len(job["abilities"]):
                     for (_, a), c in zip(job["abilities"], pr):
                         self._learned[F5.learned_index(a)] = c
+            # a job's own command that none learns (the Monk's Kick): the command's content, by its name's number
+            named = {r["mes_id_name"]: int(i) for i, r in self.gd.table("content").rows.items() if r["type_id"] == self.COMMAND_CONTENT}
+            for own in {F5.learned_index(a) for job in self.van.jobs()[:21] for a in job["commands"]} - {None}:
+                if own not in self._learned and f"MSG_CMD_NAME_{own:02d}" in named:
+                    self._learned[own] = named[f"MSG_CMD_NAME_{own:02d}"]
         return self._learned.get(index)
 
     def starting_job_slots(self):
@@ -732,6 +743,10 @@ class Port(SnesPort):
         battles as port_formations ports them: the id map's party)."""
         van = {c.index: c for c in self.van.chests()}
         mod = {c.index: c for c in self.mod.chests(self.chest_codes)}
+        for i, c in mod.items():
+            at = self.chest_address(i)
+            if at in self.others:
+                mod[i] = dataclasses.replace(c, kind="other", value=at)
         ents = PC.scan(self.gd.root)
         snes = {i: {"map": c.map, "x": c.x, "y": c.y, "chest": c} for i, c in van.items()}
         st = PC.align(snes, ents, lambda s: self.chest_key(s["chest"]),
@@ -742,6 +757,17 @@ class Port(SnesPort):
         found = self.chest_entities = PC.copies(st, ents)
         scripts = {int(k): r["script_name"] for k, r in self.gd.table("script").rows.items()}
         edits, encounts, new_boxes, reward_chests, n = {}, {}, [], [], 0
+        # The PR gives two of its chests one flag (125: Map_30241_3 and Map_30261_1), so opening one opens both. A mod's
+        # chests hold their own rewards: the later SNES chest gets a flag no PR chest has.
+        self.chest_flags, holder = {}, {}
+        free_flag = max(e["flag"] for e in ents if e["flag"] is not None) + 1
+        for i in sorted(found):
+            flag = found[i][0]["flag"] if found[i] else None
+            if flag is not None and holder.setdefault(flag, i) != i:
+                flag, free_flag = free_flag, free_flag + 1
+                for e in found[i]:
+                    edits.setdefault(e["file"], {})[e["obj"]] = {"flag_id": flag}
+            self.chest_flags[i] = flag
         for i, m in sorted(mod.items()):
             v = van.get(i)
             vpair = self.box_pair(self.van, v.battle) if v and v.battle is not None else None
@@ -755,7 +781,7 @@ class Port(SnesPort):
             pre, k, post = None, None, ()     # pre/post: PR commands the chest's script runs before/after it opens
             if m.kind == "job":
                 # a mod's own reward type: the chest's script releases the job (the PR's own crystal SysCall), opens
-                # the chest, which holds nothing (content 0, no line of its own), then says its own line: "The chest
+                # the chest, which holds nothing (no line of its own), then says its own line: "The chest
                 # contained <job>!"
                 release, line = self.job_command(m.value), self.reward_name_key("job", m.value)
                 if not release or not line:
@@ -765,7 +791,7 @@ class Port(SnesPort):
                 post = [script_op("Tag", s=["ITEM_N", line]), script_op("Msg", s=[self.CHEST_LINE])]
             elif m.kind == "ability" or (m.kind == "spell" and "spell" in self.progression):
                 # an ability (or a progressive spell): the chest's script teaches it (KIT:learn; a spell KIT:get), the
-                # chain's first the party lacks when the reward is progressive, opens the chest (content 0, no line of
+                # chain's first the party lacks when the reward is progressive, opens the chest (nothing in it, no line of
                 # its own), then names what it gave: "The chest contained <the kit's pick>!"
                 got = self.reward_command(m.kind, m.value)
                 if not got:
@@ -782,20 +808,26 @@ class Port(SnesPort):
                     continue
                 pre = [self.bits_command(got["bits"])]
                 k = ("content", got["ops"][0]["operands"]["iValues"][0])
+            elif m.kind == "other":
+                # not this game's: the chest opens on nothing, and its script says whose it was
+                pre, k = [], ("content", 0)
+                post = [script_op("Tag", s=["ITEM_N", self.other_key(m.value)]), script_op("Msg", s=[self.CHEST_LINE])]
             k = k or self.chest_key(m)
             if k is None:
                 self.skip(f"{name}: {m.kind} {m.value} has no PR content")
                 continue
             want = {"content_id": 1, "content_num": k[1]} if k[0] == "gil" else {"content_id": k[1], "content_num": 1}
             if k == ("content", 0):
-                want["message_key"] = ""
+                # nothing of its own: 0 gil. With no content at all the game fails as the chest opens, before it sets the
+                # chest's flag: the chest could be opened again, and nothing that counts chests saw it
+                want = {"content_id": 1, "content_num": 0, "message_key": ""}
             parties = None if mpair is None else [self.idm.party(mpair[0]), 0 if mpair[1] == mpair[0] else self.idm.party(mpair[1])]
             for e in found[i]:
-                if e["key"] != k:
-                    edits.setdefault(e["file"], {})[e["obj"]] = dict(want)
-                if pre and m.battle is None:
+                if e["key"] != k or k == ("content", 0):
+                    edits.setdefault(e["file"], {}).setdefault(e["obj"], {}).update(want)
+                if pre is not None and m.battle is None:
                     reward_chests.append((e, pre, post))
-                elif pre:
+                elif pre is not None:
                     new_boxes.append((e, parties, pre, post))
                 elif m.battle is None and e["script"]:
                     # a box the mod made a plain chest: no battle script (its after-battle script goes unused)
@@ -853,17 +885,17 @@ class Port(SnesPort):
             main = json.load(fh)
         with open(tpl + "_after.json", encoding="utf-8") as fh:
             after = json.load(fh)
-        if pre:       # a reward's own commands (an ability taught, key item bits): after the battle, before it opens
+        if pre or post:   # a reward's own commands (an ability taught, key item bits): after the battle, before it opens
             at = next(i for i, mn in enumerate(after["Mnemonics"]) if mn["mnemonic"] == "TreasureBox")
             after["Mnemonics"][at + 1:at + 1] = list(post)
-            after["Mnemonics"][at:at] = pre
+            after["Mnemonics"][at:at] = pre or []
         name = f"sc_prkit_box_{os.path.basename(os.path.dirname(e['file']))[4:].lower()}_{e['obj']}"
         main["Name"], after["Name"] = name, name + "_after"
         for mn in main["Mnemonics"]:
             if mn["mnemonic"].startswith("Encount"):
                 mn["operands"]["iValues"][:2] = parties
                 mn["operands"]["sValues"][0] = after["Name"]
-        return self.chest_scripts(e, [main, after], scripts, fresh)
+        return self.chest_scripts(e, [main, after], scripts, fresh, own_line=bool(post))
 
     def new_reward_chest(self, e, commands, scripts, fresh, post=()):
         """A chest that runs commands before it opens (a reward no chest content gives: an ability's KIT:learn):
@@ -879,7 +911,7 @@ class Port(SnesPort):
         end = next(mn for mn in ops if mn["mnemonic"] == "Exit")
         doc["Mnemonics"] = [nop, *commands, box, *post, end]
         doc["Name"] = f"sc_prkit_chest_{os.path.basename(os.path.dirname(e['file']))[4:].lower()}_{e['obj']}"
-        return self.chest_scripts(e, [doc], scripts, fresh)
+        return self.chest_scripts(e, [doc], scripts, fresh, own_line=bool(post))
 
     def get_command(self, contents):
         """The kit's SysCall that gives a progressive reward's first content the party lacks (KIT:get a>b>c)."""
@@ -912,10 +944,12 @@ class Port(SnesPort):
                     self.mm.asset(*self._group_path(f), doc)
                     self.log(f"events: {name} ({room}) ends with a game over")
 
-    def chest_scripts(self, e, docs, scripts, fresh):
+    def chest_scripts(self, e, docs, scripts, fresh, own_line=False):
         """New room scripts for PR chest entity e (docs[0] the one the chest runs): their TreasureBox opens it by its
         entity_id (a plain chest may have none, 0: it gets the room's next free one, fresh {room: next}); written
-        beside the room, listed in its package and in script.csv. Returns docs[0]'s script id and the entity_id."""
+        beside the room, listed in its package and in script.csv. own_line: the chest holds nothing of its own and the
+        script says what it gave, so TreasureBox opens it without the game's line (operand 2).
+        Returns docs[0]'s script id and the entity_id."""
         with open(e["file"], encoding="utf-8") as fh:
             entity = PC.entity_props(json.load(fh), e["obj"], PC.is_chest).get("entity_id", 0)
         room = os.path.dirname(e["file"])
@@ -928,6 +962,8 @@ class Port(SnesPort):
             for mn in d["Mnemonics"]:
                 if mn["mnemonic"] == "TreasureBox":
                     mn["operands"]["iValues"][0] = entity
+                    if own_line:
+                        mn["operands"]["iValues"][2] = 1
         group, rel = self._group_path(e["file"])
         folder = os.path.dirname(rel)
         for d in docs:
@@ -960,7 +996,19 @@ class Port(SnesPort):
     def slot_reward(self, slot):
         """What a reward slot (mod_rewards) gives in this ROM -> (kind, id): its (type, id) pair at its address."""
         at = slot["address"] & 0x3FFFFF
+        if at in self.others:
+            return "other", at
         return self.reward_of(self.mod.data[at], self.mod.data[at + 1])
+
+    def chest_address(self, index):
+        """Where a SNES chest's reward pair (type, id) is in the ROM."""
+        return self.mod.span("treasure_prop")[0] + 4 * index + 2
+
+    def other_key(self, at):
+        """The system-text key that names another game's reward (others)."""
+        key = f"PRKIT_OTHER_{at:06X}"
+        self.mm.text("system_en")[key] = self.others[at]
+        return key
 
     def seed_report(self):
         """What the audits read of a port that ran (kit tools/audit: port_report.json beside it): the report, each reward
@@ -1163,6 +1211,7 @@ class Port(SnesPort):
         return {"ops": [script_op("GetItem", i=[cid, 1])], "bits": bits}
 
     FREELANCER = 21
+    GIL_CONTENT = 1         # content.csv: gil, an amount of which a chest holds or a script gives
 
     def job_command(self, job):
         """The PR command that opens a job, or None. Every PR party has the Freelancer from the start and no command
@@ -1178,6 +1227,10 @@ class Port(SnesPort):
         mn = script_op
         if kind == "job":
             return self.job_command(value)
+        if kind == "other":
+            return mn("Nop", comment="reward: another game's")
+        if kind == "gil":
+            return mn("GetItem", i=[self.GIL_CONTENT, value]) if value else None       # as the PR's own scripts give it
         if kind == "ability":
             # no PR command teaches an ability: the kit's (PrKit/LearnAbility.cs), every owned character
             cs = self.reward_contents("ability", value)
@@ -1196,6 +1249,8 @@ class Port(SnesPort):
         if kind == "job":
             pid = self.idm.job(value)
             return self.gd.table("job").rows[pid]["mes_id_name"] if pid is not None else None
+        if kind == "other":
+            return self.other_key(value)
         if kind == "ability" or kind in self.progression:
             return PICKED       # the kit's call before the line writes what it gave there
         cid = (self.content_of_item(value) if kind == "item" else self.content_of_spell(value) if kind == "spell"
@@ -1254,12 +1309,14 @@ class Port(SnesPort):
             self.inn_offers[k] = {"ops": [script_op("SetGilTag", i=[group], comment=f"SNES inn {k}")], "offer": offer}
 
     def port_reward_lines(self):
-        """The gil lines a mod's reward slots can show, written before the tables are (the event package, which shows
-        them, is written after)."""
+        """The gil lines and other games' item names a mod's reward slots can show, written before the tables are (the
+        event package, which shows them, is written after)."""
         for r in self.mod_rewards()["slots"]:
             kind, value = self.slot_reward(r)
             if kind == "gil" and value:
                 self.gil_line(value)
+            elif kind == "other":
+                self.other_key(value)
 
     def reward_key(self, kind, value, count=None):
         """How a vanilla PR script gives that reward: ("sys", name) or ("get", content[, count])."""
@@ -1275,6 +1332,7 @@ class Port(SnesPort):
         reward in that command's place. A slot vanilla has no reward for (a boss's key item) waits for the mod's
         events."""
         slots = self.mod_rewards()["slots"]
+        self.slot_chests = {}      # a slot whose reward the PR keeps in a chest -> its treasure flags
         if not slots:
             return
         # every reward command in the PR's event scripts
@@ -1336,6 +1394,7 @@ class Port(SnesPort):
             if place[s["n"]][0] == "chest":
                 cid = (self.content_of_item(value) if kind == "item" else self.content_of_spell(value)
                        if kind == "spell" and kind not in self.progression else None)
+                self.slot_chests[s["n"]] = sorted({e["flag"] for e in place[s["n"]][1]})
                 want_c = {"content_id": 1, "content_num": value} if kind == "gil" else {"content_id": cid, "content_num": 1}
                 if kind != "gil" and not cid:
                     self.skip(f"{what}: no PR content for a {kind} reward in a chest yet")
@@ -1472,8 +1531,8 @@ class Port(SnesPort):
             elif op == reward_code and b and b[0] in slots:
                 kind, value = self.slot_reward(slots[b[0]])
                 last["reward"] = (kind, value)
-                if (kind, value) == NO_REWARD:
-                    return {"ops": []}         # an empty slot: the command gives nothing
+                if (kind, value) == NO_REWARD or kind == "other":
+                    return {"ops": []}         # an empty slot, or another game's: the command gives nothing
                 if kind == "key":
                     got = self.key_item_reward(value)
                     if got is None:
@@ -1667,6 +1726,8 @@ class Port(SnesPort):
                 name_key = self.reward_name_key(kind, value)
             elif kind == "gil":
                 text = f"{value} gil"
+            elif kind == "other":
+                name_key, text = self.other_key(value), self.others[value]
             if name_key == PICKED:
                 name_key = None
             text = text_of(name_key, text)
@@ -1679,7 +1740,17 @@ class Port(SnesPort):
             checks.append({"slot": sl["n"], "place": place["key"], "place_text": place["text"],
                            "needs": rule["needs"] if rule else [] if shared else None, "worlds": sorted(where),
                            "name": self.check_names.get(sl["n"]), "reward": name_key, "reward_text": text, "kind": kind,
-                           "marks": marks.get(sl["n"], []), "events": events})
+                           "marks": marks.get(sl["n"], []), "events": events,
+                           "address": sl["address"], "flags": self.slot_chests.get(sl["n"], [])})
+        # chests: each SNES chest a PR one stands for, and the PR treasure flags that say it was opened
+        chests, listed = [], set()
+        for c in self.mod.chests(self.chest_codes):       # (a chest two SNES maps list: once)
+            flag = self.chest_flags.get(c.index)
+            if flag is not None and c.index not in listed:
+                listed.add(c.index)
+                place = area_of(c.map)
+                chests.append({"chest": c.index, "address": 0xC00000 | self.chest_address(c.index), "flags": [flag],
+                               "snes_map": c.map, "place": place["key"], "place_text": place["text"]})
         # the world maps (SNES 0-2: worlds 1-3) as PR map ids, and the key items that bring a world's vehicles
         worlds = []
         for w in range(3):
@@ -1692,14 +1763,14 @@ class Port(SnesPort):
             hints.append({"lines": h["lines"], "keys": h["keys"], "who": h["who"], "place": place["key"],
                           "place_text": place["text"], "text": h["text"]})
         track = {"about": "the Track pages' data (tools/port_ff5.py write_track; PrKit/Events/PortTrack.cs)",
-                 "key_items": key_items, "checks": checks, "copies": facts.copies, "shares": rules.get("shares", []),
+                 "key_items": key_items, "checks": checks, "chests": chests, "copies": facts.copies, "shares": rules.get("shares", []),
                  "worlds": worlds, "hints": hints}
         EV.write_json(os.path.join(self.out, "track.json"), track)
         placed = sum(1 for c in checks if c["place"])
         told = sum(1 for c in checks if c["marks"])
         locks = sum(len(k["locks"]) for k in key_items)
         self.report["track"] = {"key_items": len(key_items), "locks": locks, "checks": len(checks), "placed": placed,
-                                "marked": told, "named": sum(1 for c in checks if c["name"]),
+                                "chests": len(chests), "marked": told, "named": sum(1 for c in checks if c["name"]),
                                 "ruled": sum(1 for c in checks if c["needs"] is not None), "hints": len(hints)}
         self.log(f"track: {len(key_items)} key items ({locks} locks), {len(checks)} checks ({placed} placed, "
                  f"{told} with a story bit of their own, {self.report['track']['ruled']} with a rule), {len(hints)} hints")

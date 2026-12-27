@@ -59,6 +59,7 @@ namespace PrKit.Events
                 catch (Exception e) { State = "unreadable: " + e.Message; }
             Data.Record = record;
             Data.Bit = b => SnesEventRunner.State?.Bit(b) ?? false;
+            Data.Flag = Opened;
             Data.Holds = HeldNow;
             Data.TextOf = Text;
             return KeyItems.Count + Checks.Count > 0;
@@ -137,6 +138,12 @@ namespace PrKit.Events
                 }
                 catch (Exception) { }
             return fallback ?? "";
+        }
+
+        static bool Opened(int flag)
+        {
+            try { return Last.Map.MapUIManager.GetTreasureFlag(flag); }
+            catch (Exception) { return false; }
         }
 
         // the party has the content, whatever its kind: an item held or worn, a spell or ability known (PartyContent)

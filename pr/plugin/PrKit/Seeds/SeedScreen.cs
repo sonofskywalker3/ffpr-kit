@@ -30,6 +30,7 @@ namespace PrKit.Seeds
         public string Name = "Mod";      // the randomizer's name, in titles and help
         public Func<bool> ModOn = () => true;
         public Func<bool> OnTitle = () => TitleScene();
+        public RunTimer Timer;           // the run's clock in the corner while the screen is closed (null: none)
 
         protected FlagValues values;
         protected string seedText = "", presetName = "", modeName = "";
@@ -247,6 +248,9 @@ namespace PrKit.Seeds
             if (modeName == "" && Defs.Modes.Count > 0) modeName = Defs.Modes[0].Name;
         }
 
+        // a seed made here is the game's now (Poll; not one brought back from the list)
+        protected virtual void SeedMade(SeedInfo s) { }
+
         // the current seed's own settings into the fields (a mod reads more of it, e.g. its mode)
         protected virtual void OnActiveSeed(SeedInfo s) { }
 
@@ -256,6 +260,7 @@ namespace PrKit.Seeds
             noteUntil = Time.unscaledTime + seconds;
             Kit.Info($"{Tag} " + text);
         }
+        protected string LastSaid => note ?? "";
 
         public static bool TitleScene()
         {
@@ -662,6 +667,15 @@ namespace PrKit.Seeds
         }
         static string Saves(int n) => n == 1 ? "1 save" : $"{n} saves";
 
+        // a seed with this text and these options, as if they had been set on the screen (the seed of the day)
+        protected void MakeSeed(string seed, string flags, string preset = "")
+        {
+            presetName = preset;
+            values.Parse(flags);
+            seedText = seed;
+            Generate();
+        }
+
         void Generate()
         {
             var seed = seedText.Trim();
@@ -684,6 +698,7 @@ namespace PrKit.Seeds
             var err = Lib.Apply(s);
             Lib.Prune();
             Say(err == null ? AppliedText(s, true) : "Couldn't apply the seed: " + err, 12);
+            if (err == null) SeedMade(s);
         }
 
         protected List<Row> FlagRows(Section sec)
@@ -823,6 +838,12 @@ namespace PrKit.Seeds
 
         // --- text editing -----------------------------------------------------------------
 
+        // a mod's own text fields (StartEdit with a name of its own): what the editor calls it, or null for the screen's own;
+        // whether its letters stay hidden; what was typed
+        protected virtual string EditTitle(string what) => null;
+        protected virtual bool EditHidden(string what) => false;
+        protected virtual void Edited(string what, string text) { }
+
         protected void StartEdit(string what, string text)
         {
             editing = what;
@@ -833,7 +854,8 @@ namespace PrKit.Seeds
         {
             var what = editing;
             editing = null;
-            if (what == "seed") seedText = new string(editBuffer.Trim().Where(SeedChar).ToArray());
+            if (EditTitle(what) != null) Edited(what, editBuffer);
+            else if (what == "seed") seedText = new string(editBuffer.Trim().Where(SeedChar).ToArray());
             else if (what == SetName) SaveSet(editBuffer);
             else if (what == "flags") { values.Parse(editBuffer); presetName = ""; Say($"{values.Count} flags set."); }
             else if (Defs.Flags.TryGetValue(what, out var d)) { values.SetText(d, editBuffer); presetName = ""; }
@@ -940,7 +962,7 @@ namespace PrKit.Seeds
         {
             if (sBg != null && Math.Abs(builtFor - S) < 0.01f) return;
             builtFor = S;
-            leftValue = null;
+            leftValue = sCorner = sAhead = sBehind = sEven = null;
             shadows.Clear();
             content = new GUIContent("");
             var edge = new Color(0.86f, 0.89f, 0.97f);
@@ -1005,6 +1027,24 @@ namespace PrKit.Seeds
             toastUntil = Time.unscaledTime + 6;
         }
 
+        // the run timer in the corner (RunTimer, [Timer] Show), and left of it (clear of the minimap) the gap to the run raced against
+        GUIStyle sCorner, sAhead, sBehind, sEven;
+        float cornerFontTry;
+
+        public void KeepDrawing() { if (!Active) { Active = true; Init(); } }
+
+        void DrawCorner(float w)
+        {
+            if (Timer?.CornerText() is not string corner) return;
+            if (!fontFound && Time.unscaledTime >= cornerFontTry) { cornerFontTry = Time.unscaledTime + 2; FindFont(); Styles(); }
+            GUI.Box(R(w - 250, 10, 236, 40), C(""), sPanel);
+            Label(w - 244, 10, 218, 40, corner, sCorner ??= Style(24, Color.white, TextAnchor.MiddleRight));
+            if (Timer.CornerRace() is not (string text, int sign)) return;
+            GUI.Box(R(w - 440, 10, 186, 40), C(""), sPanel);
+            Label(w - 434, 10, 168, 40, text, sign < 0 ? sAhead ??= Style(20, new Color(0.55f, 1f, 0.55f), TextAnchor.MiddleRight)
+                : sign > 0 ? sBehind ??= Style(20, new Color(1f, 0.6f, 0.55f), TextAnchor.MiddleRight) : sEven ??= Style(20, Color.white, TextAnchor.MiddleRight));
+        }
+
         GUIStyle LeftValue() => leftValue ??= Style(18, new Color(1f, 0.88f, 0.45f), TextAnchor.MiddleLeft);
 
         public void Draw()
@@ -1027,7 +1067,7 @@ namespace PrKit.Seeds
                 GUI.Box(R((w - 900) / 2, 30, 900, 48), C(""), sPanel);
                 Label((w - 900) / 2 + 20, 30, 860, 48, toast, LeftValue());
             }
-            if (!Open) return;
+            if (!Open) { DrawCorner(w); return; }
             if (editing != null && e != null) EditKeys(e);
             GUI.Box(R(0, 0, w, h), C(""), sBg);
             float px = (w - 1250) / 2, py = (h - 700) / 2;
@@ -1116,9 +1156,9 @@ namespace PrKit.Seeds
             float ex = (w - 1000) / 2, ey = (h - 170) / 2;
             GUI.Box(R(ex - 6, ey - 6, 1012, 182), C(""), sSel);
             GUI.Box(R(ex, ey, 1000, 170), C(""), sPanel);
-            var what = editing == "seed" ? "Seed" : editing == "flags" ? "Flags" : editing == SetName ? "A name for this flag set" : Defs.Flags.TryGetValue(editing, out var d) ? $"{d.Label} ({d.Code ?? d.Flag})" : editing;
+            var what = EditTitle(editing) is { } own ? own : editing == "seed" ? "Seed" : editing == "flags" ? "Flags" : editing == SetName ? "A name for this flag set" : Defs.Flags.TryGetValue(editing, out var d) ? $"{d.Label} ({d.Code ?? d.Flag})" : editing;
             Label(ex + 16, ey + 8, 960, 30, what, sHeader);
-            var shown = editBuffer;
+            var shown = EditHidden(editing) ? new string('*', editBuffer.Length) : editBuffer;
             if (shown.Length > 80) shown = "..." + shown.Substring(shown.Length - 77);
             bool caret = ((int)(Time.unscaledTime * 2)) % 2 == 0;
             GUI.Box(R(ex + 16, ey + 46, 968, 44), C(""), sEditBox);
