@@ -204,7 +204,7 @@ class Tables:
 
 def _drop_stale_tail(p):
     """p with a stale tail made the table's end: a mod that grew a list writes its new end offset but can leave
-    vanilla's old end in the slots after it, a run of equal offsets below the one before it (BNW's exits: ...7806,
+    vanilla's old end in the slots after it, a run of equal offsets below the one before it (a mod's exits: ...7806,
     then 7800 x98; its events ...6664, 6664, 6654, 6654; its NPCs ...20580, 20571). The longest rising run then
     took the stale run and dropped the real ends: map 413 lost its 4th exit, map 412 its two event tiles (one the
     Kefka's Tower recovery point). Those slots hold no map's records: they end where the table ends."""
