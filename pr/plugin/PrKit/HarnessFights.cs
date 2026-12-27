@@ -182,7 +182,8 @@ namespace PrKit
             f.Game += Time.deltaTime;
             float real = Time.realtimeSinceStartup;
             if (real - f.Said > 60f) { f.Said = real; Kit.Info("[fight] " + Text(f)); }
-            if (auto && (phase is "WinWait" or "WinResult" or "LoseWait" or "LoseResult") && Time.frameCount % 12 == 0) Harness.HoldKey("action", 2);
+            // (a lost battle's last words wait for a key, whoever fought it)
+            if ((auto && phase is ("WinWait" or "WinResult") || phase is "LoseWait" or "LoseResult") && Time.frameCount % 12 == 0) Harness.HoldKey("action", 2);
             var end = battle.BattleEndJugment?.GetEndJugment().ToString();
             if (end != null && end != "None") f.End = end;
             if (phase == "WinResult" && f.Exp < 0) Spoils(f, battle);
