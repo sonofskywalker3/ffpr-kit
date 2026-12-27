@@ -1214,7 +1214,6 @@ def snes_ai_data(van, mod, ab, vmo, scripts, mp=None, resolver=None, battle_line
             out["unmapped_messages"].append(k)
     # monsters' weak elements (byte $19 of their data: "if weak to element", FC 1A) and the SNES
     # formation each PR party stands for ("if this battle is formation n", FC 1B)
-    import ff6snes as S
     out["weak"] = {e: x.raw[0x19] for e, x in enumerate(S.enemies(mod)[:384]) if len(x.raw) > 0x19 and x.raw[0x19]}
     # each attack's SNES targeting byte (spell data byte 0), from the mod's own ROM: an attack its script gives
     # no target (no F1, no condition that sets one) goes where the SNES sends it, seen from the monster's side
