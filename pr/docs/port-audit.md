@@ -267,8 +267,8 @@ whose last warp leaves the party on another step trigger starts that one at once
 `--only DIR` takes a port folder as it is (one made before a fix, to see its fault again), kept out of the evidence;
 `--blind` plays without a graphics device, faster on a machine that other runs share (a second of game time takes 60
 frames, and with graphics three games at once draw 10 to 45): the way to play these, since nothing here is judged by a
-picture. Leave the clock at the runner's own: at `turbo 3` a New Game never loads its first map, and a flash right after
-a fight can meet the fight's own fade and wait for good.
+picture. Leave the clock at the runner's own: at `turbo 3` a New Game never loads its first map, and the game's white
+flash (`Flash`) never ends, so its scene never does.
 `--dll FILE` takes a host build made already; `--logs FILE ...` judges the run logs of the same cases again without
 playing them. All of a seed's starts: about 600 cases. Name the states to queue them one by one (`--starts full`, then
 `--starts krile`, ...): each is a batch of its own, and other runs get the machine in between.
