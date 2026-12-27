@@ -54,6 +54,19 @@ class BattleRows:
         self.mm.text("system_en")[key] = text
         return key
 
+    def message(self, number):
+        """The key of a battle message of the mod's own (the port's `messages`)."""
+        return self.port.key("BMSG", number) if number in self.port.messages else "None"
+
+    def told(self, conditions, abilities=()):
+        """What the game tells of a status when it comes, and what it calls an ability: {row: number of a battle message}."""
+        for row, n in dict(conditions).items():
+            self.set("condition", row, mes_id_description=self.message(n))
+        for ability, n in dict(abilities).items():
+            for i, r in self.table("content").rows.items():
+                if r["type_id"] == "4" and r["type_value"] == str(ability):
+                    self.set("content", i, mes_id_name=self.message(n))
+
     def _named(self, ability, text=None, like=None):
         """The content row a battle takes an ability's name from: its own text, or another ability's name."""
         content = self.table("content")

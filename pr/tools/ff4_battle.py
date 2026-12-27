@@ -269,6 +269,9 @@ def settings(port, rules):
         if rows.switches:
             result["switch_rows"] = rows.switches
         result["command_lists"] = {"by_job": rows.by_job}
+    if rules.get("auto"):
+        from ff4_battle_forms import autos
+        result["ff4_battle"]["auto"] = autos(port, rows, rules["auto"])
     if rules.get("evasion"):
         result["ff4_battle"].update(evasion(port, rows.copies, rules.get("sure_attacks", SURE)))
     if rules.get("blows"):
@@ -281,7 +284,4 @@ def settings(port, rules):
     if rules.get("arrivals"):
         result["ff4_battle"]["arrivals"] = {str(party(b)): {**a, "by": sorted(row for slot in a["by"] for row in rows.rows_of(slot))}
                                             for b, a in rules["arrivals"].items()}
-    if rules.get("auto"):
-        from ff4_battle_forms import autos
-        result["ff4_battle"]["auto"] = autos(port, rows, rules["auto"])
     return result

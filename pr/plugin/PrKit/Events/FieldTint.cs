@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -56,9 +57,10 @@ namespace PrKit
             Harness.Register("tint", args =>
             {
                 if (args.Length > 0 && args[0] == "off") Clear();
+                else if (args.Length > 0 && args[0] == "parts") return Parts();
                 else if (args.Length == 6) Run(args, true);
                 return $"tint: {Describe()}";
-            }, "tint [off | toggle R G B LEVEL FRAMES]: the color taken from the room's picture (FieldTint)");
+            }, "tint [off | toggle R G B LEVEL FRAMES | parts]: the color taken from the room's picture (FieldTint); parts: what the field's camera draws, and which of it gives the color away");
         }
 
         static string Describe() => $"{(Now == null ? "none" : $"{(Now.Red ? "red " : "")}{(Now.Green ? "green " : "")}{(Now.Blue ? "blue " : "")}-{Now.Level}/31")}, on screen {shown:0.#}; {Status}";
@@ -136,7 +138,36 @@ namespace PrKit
                 var at = camera.transform.position;
                 root.transform.position = new Vector3(at.x, at.y, at.z + Mathf.Max(camera.nearClipPlane + 1, 10));
             }
-            catch (Exception e) { Hooks.WarnOnce("fieldtint.show", e); Now = null; shown = 0; GiveBack(); }
+            catch (Exception e)
+            {
+                // (a room on its way out can be gone between two lines here: the next frame starts anew)
+                Hooks.WarnOnce("fieldtint.show", e);
+                Forget();
+                if (++failures > 600) { Now = null; shown = 0; }
+            }
+        }
+
+        static int failures;
+
+        // what the field's camera draws, by kind: how many, and how many of them give the color away
+        static string Parts()
+        {
+            if (camera == null) { cameraSought = -1000; camera = Find(); }
+            if (camera == null) return "tint parts: no field camera";
+            var kinds = new SortedDictionary<string, (int All, int Tinted)>(StringComparer.Ordinal);
+            foreach (var r in Object.FindObjectsOfType<Renderer>())
+            {
+                if (r == null || !r.enabled || !r.isVisible || !Drawn(r)) continue;
+                var m = r.sharedMaterial;
+                var sprite = r.TryCast<SpriteRenderer>();
+                string name = r.name, tex = sprite != null ? "a sprite" : m != null && m.HasProperty("_MainTex") && m.mainTexture != null ? m.mainTexture.name : "-";
+                string color = sprite != null ? sprite.color.ToString() : m != null && m.HasProperty("_Color") ? m.color.ToString() : "-";
+                string kind = $"queue {m?.renderQueue ?? -1} {r.GetIl2CppType().Name} {new string(name.Where(c => !char.IsDigit(c)).ToArray())} | {m?.shader?.name} | {tex} | {color}";
+                bool tinted = m != null && materials.ContainsKey(m.Pointer) || sprite != null && things.ContainsKey(sprite.Pointer);
+                kinds.TryGetValue(kind, out var n);
+                kinds[kind] = (n.All + 1, n.Tinted + (tinted ? 1 : 0));
+            }
+            return "tint parts:\n" + string.Join("\n", kinds.Select(k => $"  {k.Key}: {k.Value.All}, tinted {k.Value.Tinted}"));
         }
 
         // the room's tile layers and its things that are no people, as they come
@@ -171,7 +202,7 @@ namespace PrKit
                 if (now == null || ours.Contains(now.Pointer)) continue;
                 if (!textures.TryGetValue(now.Pointer, out var t))
                 {
-                    var copy = new RenderTexture(now.width, now.height, 0, RenderTextureFormat.ARGB32) { filterMode = now.filterMode, wrapMode = now.wrapMode };
+                    var copy = new RenderTexture(now.width, now.height, 0, RenderTextureFormat.ARGB32) { filterMode = now.filterMode, wrapMode = now.wrapMode, hideFlags = HideFlags.HideAndDontSave };      // (the engine clears unused assets away with each room)
                     textures[now.Pointer] = t = new Tiles { Was = now, Less = copy };
                     ours.Add(copy.Pointer);
                 }
@@ -181,7 +212,7 @@ namespace PrKit
             var target = RenderTexture.active;                  // (Blit leaves its own there)
             foreach (var t in textures.Values)
             {
-                if (t.Colors == colors && t.Less.IsCreated()) continue;
+                if (t.Was == null || t.Less == null || t.Colors == colors && t.Less.IsCreated()) continue;
                 t.Colors = colors;
                 layers[1].material.SetColor("_Color", less);
                 Graphics.Blit(t.Was, t.Less);
@@ -201,6 +232,11 @@ namespace PrKit
                 if (s != null) s.color = was;
             foreach (var t in textures.Values)
                 if (t.Less != null) { t.Less.Release(); Object.Destroy(t.Less); }
+            Forget();
+        }
+
+        static void Forget()
+        {
             materials.Clear();
             textures.Clear();
             things.Clear();
@@ -233,7 +269,7 @@ namespace PrKit
                 go.transform.localScale = new Vector3(4000, 4000, 1);
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = Sprite.Create(white, new Rect(0, 0, white.width, white.height), new Vector2(0.5f, 0.5f), white.width);
-                var m = new Material(shader) { renderQueue = FirstQueue + i };
+                var m = new Material(shader) { renderQueue = FirstQueue + i, hideFlags = HideFlags.HideAndDontSave };
                 m.SetInt("_ZTest", 8);                          // always
                 m.SetInt("_ZWrite", 0);
                 m.SetInt("_Cull", 0);

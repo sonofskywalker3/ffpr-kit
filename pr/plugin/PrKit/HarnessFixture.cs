@@ -72,6 +72,12 @@ namespace PrKit
             var list = new List<int>();
             var l = c?.LearningAbilitys;
             if (l != null) for (int i = 0; i < l.Count; i++) list.Add(l[i]);
+#if FF4_BUILD
+            // (no jobs here: that list stays empty, and a spell is known at skill 100)
+            if (c?.OwnedAbilityList != null)
+                foreach (var a in c.OwnedAbilityList)
+                    if (a?.Ability != null && a.SkillLevel >= 100 && !list.Contains(a.Ability.Id)) list.Add(a.Ability.Id);
+#endif
             return list;
         }
 
@@ -257,7 +263,7 @@ namespace PrKit
                 }
                 case "level":
                 {
-                    if (a.Length != 3 || !int.TryParse(a[2], out int lv) || lv < 1 || lv > 99) return "error: fixture level ID|party LV";
+                    if (a.Length != 3 || !int.TryParse(a[2], out int lv) || lv < 1 || lv > 255) return "error: fixture level ID|party LV";   // the game stops at its own highest
                     var who = Pick(a[1]);
                     if (who == null || who.Count == 0) return $"error: no owned character {a[1]}";
                     return "fixture level: " + string.Join("; ", who.Select(c => Level(c, lv)));
