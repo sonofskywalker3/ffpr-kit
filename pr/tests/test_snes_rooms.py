@@ -194,7 +194,7 @@ class AtlasVariants(unittest.TestCase):
     def test_a_room_takes_its_own_groups_drawing(self):
         def model(group):
             m = self.R.Model.__new__(self.R.Model)
-            m.group, m.textures, m._mines = group, {"castle"}, {}
+            m.group, m.textures, m._mines, m._oks, m._twins_oks = group, {"castle"}, {}, {}, {}
             return m
         chair, sword = (0, ("castle", 253), 0, 0), (0, ("castle@map_2", 253), 0, 0)
         self.assertTrue(model("map_1").ok(chair) and model("map_2").ok(sword))

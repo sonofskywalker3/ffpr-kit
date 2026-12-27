@@ -30,6 +30,7 @@ In code (no numpy needed):
 The same decoder reads a mod's own maps (`layout(rom, m)`, `properties(rom, m)`) when the mod keeps
 the US tables (a Japanese-ROM mod after tools/jp_layout.py, or with its own table offsets).
 """
+import functools
 import json
 import os
 import sys
@@ -704,9 +705,14 @@ def walk_agreement(rom, m, pr_map, dx, dy, rows=None, props=None):
 def pr_map_dirs():
     """{PR map name: folder} for every vanilla PR map with entities (world maps included: they have
     no tilemap.json, their tiles are chunked)."""
+    return dict(_pr_map_dirs(P.VANILLA))
+
+
+@functools.lru_cache(None)
+def _pr_map_dirs(vanilla):
     import glob
     out = {}
-    for p in glob.glob(os.path.join(P.VANILLA, "map_*", "Assets", "GameAssets", "Serial", "Res", "Map", "*", "*",
+    for p in glob.glob(os.path.join(vanilla, "map_*", "Assets", "GameAssets", "Serial", "Res", "Map", "*", "*",
                                     "entity_default.json")):
         out[os.path.basename(os.path.dirname(p))] = os.path.dirname(p)
     return out

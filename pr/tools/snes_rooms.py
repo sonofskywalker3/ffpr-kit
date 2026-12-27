@@ -819,9 +819,12 @@ class Model:
         self.formation = formation
         self.look = look               # the room's own Look: cells matched by their SNES picture
         self._alike, self._near, self._within, self._opened, self._overs, self._mines = {}, {}, {}, {}, {}, {}
+        self._oks, self._twins_oks = {}, {}
 
     def ok(self, stack):
-        return self.textures is None or all(not r or self.mine(r) for r in stack)
+        if stack not in self._oks:
+            self._oks[stack] = self.textures is None or all(not r or self.mine(r) for r in stack)
+        return self._oks[stack]
 
     def mine(self, ref):
         """The tile of this group's atlases that a learned name stands for, or None."""
@@ -863,7 +866,9 @@ class Model:
         return twins[ref]
 
     def twins_ok(self, stack):
-        return all(not r or self.twin(r) for r in stack)
+        if stack not in self._twins_oks:
+            self._twins_oks[stack] = all(not r or self.twin(r) for r in stack)
+        return self._twins_oks[stack]
 
     def shows(self, a, b, ok=None):
         """ok() (or that `ok`) for a cell: where the SNES shows more than the dark, a stack that is only the void's tile
@@ -880,6 +885,7 @@ class Model:
         if atlases not in self._within:
             m = copy.copy(self)
             m.textures, m._alike, m._near, m._within, m._overs, m._mines = atlases, {}, {}, {}, {}, {}
+            m._oks, m._twins_oks = {}, {}
             m.__dict__.pop("_pics", None)
             self._within[atlases] = m
         return self._within[atlases]
@@ -1520,7 +1526,7 @@ def _register(out, group, name, map_id, script_id, like, sc, map_row):
     folder_name = name.rsplit("_", 1)[0]
     dest = os.path.join(out, group, *RES.split("/"), folder_name, name)
     with open(os.path.join(dest, sc_name + ".json"), "w", encoding="utf-8") as f:
-        json.dump(sc, f, ensure_ascii=False)
+        f.write(json.dumps(sc, ensure_ascii=False))
     pkg_out = os.path.join(out, group, *RES.split("/"), folder_name, "package.json")
     pkg_src = pkg_out if os.path.exists(pkg_out) else os.path.join(P.VANILLA, group, *RES.split("/"), folder_name,
                                                                     "package.json")
@@ -1531,7 +1537,7 @@ def _register(out, group, name, map_id, script_id, like, sc, map_row):
         "entity_default": f"{name}/entity_default", "entity": [],
         "script": [{"name": sc_name, "asset": f"{name}/{sc_name}"}], "route_instruction": []}]
     with open(pkg_out, "w", encoding="utf-8") as f:
-        json.dump(pkg, f, ensure_ascii=False)
+        f.write(json.dumps(pkg, ensure_ascii=False))
     folder = f"{RES}/{folder_name}"
     assets = [(f"{name}/tilemap", f"{folder}/{name}/tilemap"), (f"{name}/collision", f"{folder}/{name}/collision"),
               (f"{name}/entity_default", f"{folder}/{name}/entity_default"),
@@ -1615,7 +1621,7 @@ def write_map(out, group, name, map_id, script_id, like, room, objects, tilesets
     os.makedirs(dest, exist_ok=True)
     for fname, doc in (("tilemap.json", tm), ("collision.json", coll), ("entity_default.json", ent)):
         with open(os.path.join(dest, fname), "w", encoding="utf-8") as f:
-            json.dump(doc, f, ensure_ascii=False)
+            f.write(json.dumps(doc, ensure_ascii=False))
     return _register(out, group, name, map_id, script_id, like, _map_script(src, like, name), map_row)
 
 
@@ -1680,7 +1686,7 @@ def clone_map(out, src_pr, name, map_id, script_id, objects, map_row=None, patch
     os.makedirs(dest, exist_ok=True)
     for fname, doc in (("tilemap.json", tm), ("collision.json", coll), ("entity_default.json", ent)):
         with open(os.path.join(dest, fname), "w", encoding="utf-8") as f:
-            json.dump(doc, f, ensure_ascii=False)
+            f.write(json.dumps(doc, ensure_ascii=False))
     return _register(out, group, name, map_id, script_id, src_pr, _map_script(src, src_pr, name), map_row)
 
 
@@ -1742,7 +1748,7 @@ def patch_map(out, pr, patch, keys_name="mod_maps"):
     os.makedirs(dest, exist_ok=True)
     for fname, doc in docs.items():
         with open(os.path.join(dest, fname), "w", encoding="utf-8") as f:
-            json.dump(doc, f, ensure_ascii=False)
+            f.write(json.dumps(doc, ensure_ascii=False))
     folder = rel.rsplit("/", 1)[0]
     assets = [(f"{pr}/tilemap", f"{folder}/{pr}/tilemap"), (f"{pr}/collision", f"{folder}/{pr}/collision")]
     add_keys(out, group, keys_name, assets)
@@ -1823,15 +1829,22 @@ def group_atlas(group, name, game=GAME):
 _group_atlases = {}
 
 
+@functools.lru_cache(None)
+def _packages():
+    """[(map group, its package.json's text)], the vanilla game's."""
+    import glob
+    out = []
+    for p in glob.glob(os.path.join(P.VANILLA, "map_*", *RES.split("/"), "*", "package.json")):
+        with open(p, encoding="utf-8") as f:
+            out.append((os.path.relpath(p, P.VANILLA).replace("\\", "/").split("/")[0], f.read()))
+    return out
+
+
 def atlas(name, game=GAME):
     """An atlas texture (w, h, rgba) from the game's map bundles (read only)."""
     if name not in _atlas:
-        import glob
         import pr_images
-        groups = [os.path.relpath(p, P.VANILLA).replace("\\", "/").split("/")[0]
-                  for p in glob.glob(os.path.join(P.VANILLA, "map_*", *RES.split("/"), "*", "package.json"))
-                  if f'"{name}"' in open(p, encoding="utf-8").read()]
-        for g in groups:
+        for g in [group for group, text in _packages() if f'"{name}"' in text]:
             try:
                 tex = pr_images.textures(pr_images.bundle_for(game, g))
             except FileNotFoundError:
