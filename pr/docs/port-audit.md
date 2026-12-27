@@ -187,9 +187,11 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
 - **How**: the mod's script gives the party (Career Day: four of level 99, a Ragnarok each). They fight by auto battle
   under `keepalive fit`, the frame clock at `turbo 4`. The monsters keep their own HP and nothing ends the battle but
   the game. An event the game doesn't come back from (the last fight, its ending) is the last of its launch, played to
-  the end of the battle.
-- **A fight that hangs** holds up the launch behind it, so the cases after it are played again in a new one
-  (`fights.held_up`, at most `TURNS` batches). The walker's limit per case is `SECONDS`; its wait in the batch must
+  the end of the battle. When the party's blows have hurt nobody for 20 s of the game (three images of a monster, where
+  only a hit on all three counts), it makes one attack on everybody; the record's `all` counts them.
+- **A fight that hangs** is ended by force when the next case starts, its end written down as "Held", so the launch
+  goes on. A case behind it that still got no battle is played again in a new launch (`fights.held_up`, at most
+  `TURNS` batches). The walker's limit per case is `SECONDS`; its wait in the batch must
   stay longer, or a walk still under way refuses the next cases.
 - **What it writes down**: the harness's `fights` (`PrKit/HarnessFights.cs`) puts a `[fight] {json}` line in the log
   per battle: the line-ups in order, how long a living monster went undrawn or stood off the picture, the battle

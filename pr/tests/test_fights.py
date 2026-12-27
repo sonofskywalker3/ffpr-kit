@@ -156,6 +156,9 @@ class Fights(unittest.TestCase):
         out = self.read(case % 0, "[fight] " + json.dumps(fight()), done % (0, "battle"), case % 1, "[fight] " + json.dumps(fight(over=False, case="c0001")),
                         done % (1, "stuck a battle"), case % 2, case % 3)
         self.assertEqual(fights.held_up(out), ["c0002", "c0003"])
+        # one that got its own battle all the same is its own
+        out["c0003"]["fights"].append(fight(case="c0003"))
+        self.assertEqual(fights.held_up(out), ["c0002"])
         self.assertEqual(fights.held_up(self.read(case % 0, "[fight] " + json.dumps(fight()), done % (0, "battle"), case % 1)), [])
 
     def judge(self, key="event:200", walk=("routed a", "battle"), step="stepped down", **kw):

@@ -186,6 +186,7 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
     def request(c):
         sheet = f"{shots}/{c['id']}.png".replace("\\", "/")
         film = f"film 12 40 {sheet} 480 each fight \\d+ form"
+        # (`case` also ends what a case that never came to its end left running, its battle written down as "Held")
         head = [f"fights case {c['id']}", f"fights second {'on' if c['second'] else 'off'}", film]
         over = rf'until "case":"{c["id"]}".*"over":true {seconds} check fights every 1'
         # (longer than the walker's own limit for each of its phases: a walk still under way is in the next case's way)
@@ -256,12 +257,12 @@ def read_log(path):
 
 def held_up(played):
     """The cases of one log (read_log) that came after one the game didn't come back from: a battle or an event still
-    under way is in their way, so what they show is not theirs."""
+    under way is in their way, so what they show is not theirs. One with a battle of its own fought to its end is."""
     order = sorted((c for c in played if played[c]["at"]), key=lambda c: played[c]["at"])
     for k, c in enumerate(order):
         v = played[c]
         if v["under"] or not v["fights"] and v["walk"] is None or v["walk"] and walker.game_shape(v["walk"])["stuck"]:
-            return order[k + 1:]
+            return [c for c in order[k + 1:] if not played[c]["fights"]]
     return []
 
 

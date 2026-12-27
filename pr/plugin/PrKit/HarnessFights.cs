@@ -14,12 +14,15 @@ namespace PrKit
     // fights.py) can say what a player would have seen: which monsters came, whether each was drawn and where, which
     // forms and scripts followed, how it ended and what it gave. It never ends a battle, and never touches a monster.
     //   fights on [auto]     every battle from now on is written down; auto: the party fights by auto battle, asked for
-    //                        again whenever a form or a script turned it off
+    //                        again whenever a form or a script turned it off, with an attack on every monster at once
+    //                        whenever its blows have hurt nobody for a while (a game that has one: Ff5/HarnessFights.cs)
     //   fights flee on|off   the party runs from each battle once it plays, as with the escape keys held (off: it fights)
     //   fights off           no more
     //   fights               the battle under way as JSON, else the last one ("none" before any)
     //   fights clear         the count starts again
-    //   fights case NAME     the battles from here on belong to NAME ("case" in their lines; a line "[fight] case NAME" too)
+    //   fights case NAME     the battles from here on belong to NAME ("case" in their lines; a line "[fight] case NAME" too);
+    //                        one still under way then has not ended by itself, however it ends: its end is "Held", and
+    //                        a `snesev walk` still under way is stopped, so the next one can start
     //   fights second on|off|draw   a battle command whose group has a second, rarer formation takes it, never takes it,
     //                        or draws as the game does (a port on the SNES event VM: SnesEventPackage.Pack)
     //   fights step          the party walks one cell, any way it can: "stepped down 12,3 -> 12,4", or "no step from ..."
@@ -31,19 +34,20 @@ namespace PrKit
     //   unseen               {"unit:monster id": the longest time a living one stood undrawn while the battle ran}
     //   outside              {"unit:monster id": the longest time a living one was drawn outside the picture}
     //   still                the longest time nobody acted
+    //   all                  attacks on every monster at once the party made because its own blows hurt nobody (auto only)
     //   acts                 actions ended; down: party members seen down at the end
     //   exp, ap, gil, drops  what the victory window counts up
     //   secs, game           real seconds and the game's own clock's
-    public static class HarnessFights
+    public static partial class HarnessFights
     {
         sealed class Watch { public float Now, Worst; }
 
         sealed class Fight
         {
-            public int N, Party, Acts, Down;
+            public int N, Party, Acts, Down, All, Hp = -1;
             public string End = "None", Phase = "", Case = "";
-            public float Began, Game, StillNow, Still, Said;
-            public bool Over;
+            public float Began, Game, StillNow, Still, Said, HurtAt;
+            public bool Over, Held;
             public readonly List<string> Phases = new List<string>(), Scripts = new List<string>();
             public readonly List<object> Forms = new List<object>();
             public string Who = "";
@@ -55,6 +59,7 @@ namespace PrKit
         }
 
         const float FormSettle = 1f;        // game seconds a new line-up has to appear before it is written down
+        const float Unhurt = 20f;           // game seconds of blows that hurt nobody before the party hits everybody
         static bool on, auto, flee, registered;
         static int count;
         static string caseName = "";
@@ -82,6 +87,10 @@ namespace PrKit
                 case "clear": count = 0; last = null; return "fights: clear";
                 case "case":
                     caseName = a.Length > 1 ? a[1] : "";
+                    if (now != null) now.Held = true;
+#if PRKIT_PORTS
+                    Events.SnesEventWalker.Command(new[] { "walk", "stop" });      // (the case before never came to its end)
+#endif
                     Kit.Info("[fight] case " + caseName);
                     return "fights: case " + caseName;
                 case "flee":
@@ -104,7 +113,7 @@ namespace PrKit
             ["phases"] = f.Phases, ["scripts"] = f.Scripts, ["forms"] = f.Forms,
             ["unseen"] = f.Unseen.Where(p => p.Value.Worst > 0f).ToDictionary(p => p.Key, p => Round(p.Value.Worst)),
             ["outside"] = f.Outside.Where(p => p.Value.Worst > 0f).ToDictionary(p => p.Key, p => Round(p.Value.Worst)),
-            ["still"] = Round(f.Still), ["acts"] = f.Acts, ["down"] = f.Down,
+            ["still"] = Round(f.Still), ["acts"] = f.Acts, ["all"] = f.All, ["down"] = f.Down,
             ["exp"] = f.Exp, ["ap"] = f.Ap, ["gil"] = f.Gil, ["drops"] = f.Drops,
             ["secs"] = Round(f.Over ? f.Secs : Time.realtimeSinceStartup - f.Began), ["game"] = Round(f.Game),
             ["now"] = f.Over ? null : (BattlePlugManager.Instance()?.GetEnemyUnits() ?? new BattleEnemyData[0]).Where(u => u != null)
@@ -120,6 +129,7 @@ namespace PrKit
             now = null;
             f.Over = true;
             if (end != "None") f.End = end;
+            if (f.Held) f.End = "Held";
             f.Secs = Time.realtimeSinceStartup - f.Began;
             last = f;
             Kit.Info("[fight] " + Text(f));
@@ -168,6 +178,7 @@ namespace PrKit
             f.Down = (battle.GetPlayerUnits() ?? new BattlePlayerData[0]).Count(u => (u?.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 1) <= 0);
 
             var units = battle.GetEnemyUnits() ?? new BattleEnemyData[0];
+            if (auto && !flee) HitAllWhenNobodyIsHurt(f, battle, units);
             string who = string.Join(" ", units.Where(u => u != null).Select(u => $"{u.UniqueId}:{u.MonsterMaster?.Id}"));
             if (who != f.Who) { f.Who = who; f.ChangedAt = f.Game; }
             var seen = units.Where(u => u != null).Select(u => (Unit: u, Look: Drawn(battle, u))).ToList();
@@ -205,6 +216,24 @@ namespace PrKit
             if (!of.TryGetValue(key, out var w)) of[key] = w = new Watch();
             w.Now = holds ? w.Now + Time.deltaTime : 0f;
             w.Worst = Math.Max(w.Worst, w.Now);
+        }
+
+        // the party's blows hurt nobody: one attack on everybody
+        static partial void HitAll(BattlePlugManager battle, BattlePlayerData who, BattleUnitData[] foes, ref bool done);
+
+        static void HitAllWhenNobodyIsHurt(Fight f, BattlePlugManager battle, BattleEnemyData[] units)
+        {
+            var foes = units.Where(u => (u?.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 0) > 0).ToArray();
+            int hp = foes.Sum(u => u.BattleUnitDataInfo.Parameter.CurrentHP);
+            if (hp != f.Hp) { f.Hp = hp; f.HurtAt = f.Game; }
+            if (f.Game - f.HurtAt < Unhurt || foes.Length == 0) return;
+            f.HurtAt = f.Game;
+            var who = (battle.GetPlayerUnits() ?? new BattlePlayerData[0]).FirstOrDefault(u => (u?.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 0) > 0);
+            bool done = false;
+            if (who != null) HitAll(battle, who, foes, ref done);
+            if (!done) return;
+            f.All++;
+            Harness.Note($"fight {f.N}: nobody hurt for {Unhurt:0} s, an attack on all");
         }
 
         static void FightOn()
@@ -252,35 +281,53 @@ namespace PrKit
             return (drawn, inside, at);
         }
 
-        // a box of the world on the picture of the camera that draws it (its layer; the camera of its own scene first,
-        // since the field's cameras stay on under a battle): the middle (0-1 across, 0-1 up) and size
+        // a box of the world on the picture of the camera that draws it: the middle (0-1 across, 0-1 up) and size. Several
+        // cameras have its layer (the field's stay on under a battle, a battle has more than one): the one with the box in
+        // its picture, else the one of its own scene
         static Rect Place(Bounds b, GameObject of)
         {
             var draws = Camera.allCameras.Where(c => c != null && (c.cullingMask & (1 << of.layer)) != 0).ToList();
-            var cam = draws.FirstOrDefault(c => c.gameObject.scene.name == of.scene.name) ?? draws.FirstOrDefault();
-            if (cam == null) return default;
-            var mid = cam.WorldToViewportPoint(b.center);
-            Vector3 lo = cam.WorldToViewportPoint(b.min), hi = cam.WorldToViewportPoint(b.max);
-            return new Rect(mid.x, mid.y, Math.Abs(hi.x - lo.x), Math.Abs(hi.y - lo.y));
+            Rect On(Camera cam)
+            {
+                var mid = cam.WorldToViewportPoint(b.center);
+                Vector3 lo = cam.WorldToViewportPoint(b.min), hi = cam.WorldToViewportPoint(b.max);
+                return new Rect(mid.x, mid.y, Math.Abs(hi.x - lo.x), Math.Abs(hi.y - lo.y));
+            }
+            var own = draws.Where(c => c.gameObject.scene.name == of.scene.name).Concat(draws).ToList();
+            var sees = own.FirstOrDefault(c => { var at = On(c); return at.x > 0f && at.x < 1f && at.y > 0f && at.y < 1f; }) ?? own.FirstOrDefault();
+            return sees == null ? default : On(sees);
         }
 
-        // --- step: the party can walk ----------------------------------------------------------------------------------
+        // --- step: the party can walk (from the cell beside it, where it stands on one nobody can leave: a walk puts the
+        // party on the chest it opens) ------------------------------------------------------------------------------------
 
         static string Said(string step) { Kit.Info("[fight] step " + step); return "fights: " + step; }
 
         static readonly string[] Ways = { "down", "up", "left", "right" };
-        static int way, wayFrame;
-        static Vector3 from;
+        static readonly (int X, int Y)[] Beside = { (0, 1), (0, -1), (-1, 0), (1, 0) };
+        static int way, wayFrame, side;
+        static Vector3 from, stood;
+
+        // the game's own gate: may the party step there
+        static bool Free(Vector3 at) => FieldMaps.Controller.IsCanMoveToDestPosition(FieldMaps.Controller.player, ref at);
 
         static string StepAway(int tick)
         {
             var player = FieldMaps.Controller?.player;
             if (player == null || Harness.InBattle) return "error: fights step: not on the field";
             var at = player.transform.position;
-            if (tick == 0) { way = -1; from = at; wayFrame = 0; }
+            if (tick == 0) { way = side = -1; from = at; wayFrame = 0; }
             if (Vector3.Distance(at, from) > 0.5f) return Said($"stepped {Ways[Math.Max(way, 0)]} from {from.x:0},{from.y:0}, field state {Harness.FieldState()}");
             if (way >= 0 && Time.frameCount - wayFrame < 40) return null;
-            if (++way >= Ways.Length) return Said($"no step from {from.x:0},{from.y:0} ({Harness.FieldBusy() ?? "the field is free"}, field state {Harness.FieldState()})");
+            if (++way >= Ways.Length)
+            {
+                if (side < 0) stood = from;
+                do side++; while (side < Beside.Length && !Free(stood + new Vector3(16 * Beside[side].X, 16 * Beside[side].Y)));
+                if (side >= Beside.Length)
+                    return Said($"no step from {stood.x:0},{stood.y:0} nor from the cells beside it ({Harness.FieldBusy() ?? "the field is free"}, field state {Harness.FieldState()}, player {FieldMaps.Current?.playerStateMachine?.Current})");
+                from = player.transform.position = stood + new Vector3(16 * Beside[side].X, 16 * Beside[side].Y);
+                way = 0;
+            }
             Harness.HoldKey(Ways[way], 16);
             wayFrame = Time.frameCount;
             return null;

@@ -511,8 +511,10 @@ launch ~30 s to the title, then a fixed 25 s, New Game, the warp: ~90 s before a
   a log line too.
 - `fights on [auto]` (FF IV/V/VI, `HarnessFights.cs`) writes every battle down as a `[fight] {json}` log line: line-ups
   in order, how long a living monster stood undrawn or off the picture, phases, battle scripts, the end, exp, gil and
-  drops. `auto` keeps the party on auto battle through forms and scripts and presses the victory window on; nothing
-  ends a battle or touches a monster. `fights` alone: the battle under way. `fights case NAME` tags what follows,
+  drops. `auto` keeps the party on auto battle through forms and scripts and presses the victory window on, and (FF V)
+  makes one attack on everybody after 20 s of the game in which its blows hurt nobody; nothing ends a battle or changes
+  a monster's HP. `fights` alone: the battle under way. `fights case NAME` tags what follows and stops a walk still
+  under way (its battle's end is then "Held"),
   `fights second on|off` picks a battle group's rarer formation or never does (SNES event VM), `fights flee on|off`
   has the party run, `fights step` walks it one cell. The fight runner uses them (docs/port-audit.md).
 - `film N EVERY sheet.png W each REGEX` takes one picture EVERY frames after each battle log line that matches (a
