@@ -5,6 +5,12 @@ missing only when neither has it.
             over to (ChangeScript, the script after a map change, a fight or a timer) that no file holds; a line
             (Msg) whose key has no text in any message file; a fight whose party has no row in monster_party.csv
   object    an object of a room file the port wrote: a script id with no row in script.csv, a line key with no text
+  glide     a script that glides one of its room's people (Lerp) in an animation their sprite lacks and the script
+            doesn't bring: the engine throws, that walk never ends, and what the scene asks of them next is lost
+  gear      a character who starts with something a slot doesn't take (a relic as a hat): the game leaves the
+            character without that slot, and its own lookups throw in the first fight
+  battles   a room with monsters where no step brings a battle nearer
+  learns    a character who learns an ability by level and has no command that lists it: it can't be used
   dialog    an event-VM port: a line the mod's reachable events or its people show that the package gives no text, or
             gives a PR line that has none
   wording   a text the port ships that is the base translation's wording (snes_wording.py's index of it), which no
@@ -137,12 +143,138 @@ def run(port):
                 if key and isinstance(key, str) and key not in texts:
                     out.append(finding(AUDIT, "object", f"{short(path)}:e{eid}:line", "medium",
                                        f"{rel(path)} object {eid} ({o.get('name', '')}): the line {key} has no text"))
+    out += glides(port)
+    out += gear(port)
+    out += learns(port)
+    out += battles(port)
     if port.pkg:
         out += commands(port)
         out += dialog(port, texts)
         out += wording(port)
         out += audio(port)
     return out
+
+
+def _json(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def glides(port):
+    """Glides in an animation the sprite lacks (a mod's own sprite, whose animations no file of the game's lists, and a
+    person of no file of the room are passed over)."""
+    sprites = {i: row.get("asset_name") for i, row in port.table("mapobject").items()}
+    have, rooms, out = {}, {}, []
+
+    def animations(asset):
+        name = sprites.get(asset)
+        if asset not in have:
+            info = next(iter(_files(os.path.join(port.van, name), lambda f: f == "anim_info.json")), None) if name else None
+            have[asset] = {a["name"] for a in _json(info).get("animation", [])} if info else set()
+        return have[asset]
+
+    def people(room):                       # {entity id: sprites} over the room's files, the port's and the game's
+        if room not in rooms:
+            rooms[room] = who = {}
+            files = {f for root in [port.van] + port.roots if os.path.isdir(d := os.path.join(root, *room.split("/")))
+                     for f in os.listdir(d) if f == "entity_default.json" or f.startswith("ev_") and f.endswith(".json")}
+            for f in files:
+                doc = _json(port.path(*room.split("/"), f))
+                for layer in doc.get("layers", []) if isinstance(doc, dict) else []:
+                    for o in layer.get("objects", []):
+                        p = {x["name"]: x["value"] for x in o.get("properties", [])}
+                        if p.get("entity_id") and p.get("asset_id"):
+                            who.setdefault(p["entity_id"], set()).add(p["asset_id"])
+        return rooms[room]
+    for path in port.walk(lambda f: f.startswith("sc_") and f.endswith(".json")):
+        sc = _json(path)
+        ms = sc.get("Mnemonics") or []
+        if not any(m.get("mnemonic") == "Lerp" for m in ms):
+            continue
+        rel = port.rel(path)
+        theirs, own = _vanilla_names(port, path), {a.get("name") for a in sc.get("Animations") or []}
+        for m in ms:
+            ints = m["operands"].get("iValues") or []
+            if m.get("mnemonic") != "SetPuppet" or len(ints) < 3:
+                continue
+            looks = [a for a in map(animations, people(rel.rsplit("/", 1)[0]).get(ints[1], ())) if a]
+            for i in range(ints[2], len(ms)):
+                name = next((s for s in ms[i]["operands"].get("sValues") or [] if s), None)
+                if ms[i]["mnemonic"] in ("Exit", "Return"):
+                    break
+                if ms[i]["mnemonic"] == "Lerp" and name and looks and name not in own and ("Lerp", name) not in theirs \
+                        and not any(name in a for a in looks):
+                    out.append(finding(AUDIT, "glide", f"{'/'.join(rel.split('/')[-2:])}:{i}", "high",
+                                       f"{rel} command {i}: entity {ints[1]} glides as {name}, which its sprite lacks"))
+    return out
+
+
+def gear(port):
+    """A slot takes the kinds (weapon or armor row, its parts_group_id) the game's own characters start with there;
+    the two hands take the same."""
+    contents, theirs = port.table("content"), port.table("content", game=True)
+    rows = {"2": port.table("weapon"), "3": port.table("armor")}
+    game = {"2": port.table("weapon", game=True), "3": port.table("armor", game=True)}
+
+    def kind(cid, content, tables):
+        c = content.get(int(cid or 0))
+        row = c and tables.get(c["type_id"], {}).get(int(c["type_value"]))
+        return (c["type_id"], row.get("parts_group_id")) if row else None
+    chars, slots = port.table("character_status", game=True), range(1, 7)
+    if not chars or "content_id1" not in next(iter(chars.values())):
+        return []
+    takes = {k: {kind(r[f"content_id{k}"], theirs, game) for r in chars.values()} for k in slots}
+    takes[1] = takes[2] = takes[1] | takes[2]
+    out = []
+    for cid, r in port.table("character_status").items():
+        for k in slots:
+            item = r[f"content_id{k}"]
+            if kind(item, contents, rows) not in takes[k]:
+                out.append(finding(AUDIT, "gear", f"{cid}:{k}", "high",
+                                   f"character_status {cid} starts with content {item} in slot {k}, which doesn't take it"))
+    return out
+
+
+def learns(port):
+    """A character who learns an ability by level has a command that lists it (FF VI adds the Magic command only when an
+    esper is put on, so a mod's natural caster needs it in the starting list). Only what the port's own rows teach: a
+    port that hands a command to someone else leaves its old owner's lessons. Lessons go by job, and the moogles who
+    fight for Narshe have Mog's: a lesson somebody of the job can use is that one's."""
+    learning, contents, abilities = port.table("learning"), port.table("content"), port.table("ability")
+    theirs = port.table("learning", game=True)
+    chars, cmds = port.table("character_status"), port.table("command")
+    if not chars or "command_id1" not in next(iter(chars.values())):
+        return []
+    group = {i: r.get("ability_group_id", "0") for i, r in cmds.items()}
+    listed = set(group.values()) - {"0", None}
+    out, by_job = [], {}
+    for r in chars.values():
+        by_job.setdefault(r["job_id"], set()).update(
+            group.get(int(r[f"command_id{k}"] or 0)) for k in range(1, 7) if f"command_id{k}" in r)
+    for cid, r in chars.items():
+        has, lacks = by_job[r["job_id"]], {}
+        for i, row in learning.items():
+            if row["type_id"] != "1" or row["job_id"] != r["job_id"] or theirs.get(i) == row:
+                continue
+            c = contents.get(int(row["content_id"]))
+            a = c and c["type_id"] == "4" and abilities.get(int(c["type_value"]))
+            if a and a.get("ability_group_id") in listed - has:
+                lacks.setdefault(a["ability_group_id"], []).append(int(c["type_value"]))
+        for g, ids in sorted(lacks.items()):
+            out.append(finding(AUDIT, "learns", f"{cid}:{g}", "high",
+                               f"character_status {cid} learns abilities {ids[:6]} by level and has no command that lists them"))
+    return out
+
+
+def battles(port):
+    """A room with monsters whose steps don't count down (map.csv subtract_steps 0) never has a battle."""
+    return [finding(AUDIT, "battles", str(i), "high",
+                    f"map {i} ({r['map_name']}) has monster set {r['monster_set_id']} and no battle ever comes (subtract_steps 0)")
+            for i, r in sorted(port.table("map").items())
+            if int(r.get("monster_set_id") or 0) > 0 and int(r.get("subtract_steps") or 1) <= 0]
 
 
 def commands(port):

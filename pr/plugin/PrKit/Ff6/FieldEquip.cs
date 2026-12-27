@@ -33,7 +33,7 @@ namespace PrKit.Ff6
 
         // a mod whose equipment a test reads calls this itself when it doesn't use the commands
         public static void RegisterHarness() => Harness.Register("kitequip", Probe, "kitequip <PR character id> [unequip|optimize]: the character's " +
-            "equipment (content id per slot 1-6), after running KIT:unequip / KIT:optimize on it when asked");
+            "equipment (content id per slot 1-6, 'missing': a slot the character doesn't have, which stops the game's own lookups), after running KIT:unequip / KIT:optimize on it when asked");
 
         static string Probe(string[] a)
         {
@@ -46,7 +46,7 @@ namespace PrKit.Ff6
             for (int k = 1; k <= 6; k++)
             {
                 var key = (global::Last.Defaine.EquipSlotType)k;
-                slots.Add(eq != null && eq.ContainsKey(key) && eq[key] != null ? eq[key].ContentId.ToString() : "-");
+                slots.Add(eq == null || !eq.ContainsKey(key) ? "missing" : eq[key] != null ? eq[key].ContentId.ToString() : "-");
             }
             return $"kitequip {who}{(a.Length > 1 ? " after " + a[1] : "")}: {c.Name} slots {string.Join(" ", slots)}";
         }

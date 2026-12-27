@@ -2,42 +2,45 @@ using System;
 using HarmonyLib;
 using Last.Battle;
 using Last.Battle.Effect;
+using Serial.FF6.Management;
 
 namespace PrKit.Ff6
 {
-    // A status that is there when a battle opens, before anyone has acted. When a status's effect starts, FF VI asks
-    // whether the last act's effect was cut short (SerialBattleUtility.IsForcedExitEffect: one attack whose every target
-    // was missed), and reads that act from the battle's effect controller. Before the first act the controller has none:
-    // the game throws, each frame anew, before it gets to anybody's turn, and the battle stands still for good. It shows
-    // with a status whose effect colors or shakes its bearer, given at the battle's start by a mod's equipment.
+    // A status that is there before the battle's first act: given at the start by a mod's equipment or rule, or by an SOS
+    // relic on a wearer who walks in Near Fatal. Each frame its effect asks SerialBattleUtility.IsForcedExitEffect whether
+    // the running act is one that cuts effects short, and that function reads the act's ability and results from
+    // EffectEntityController without checking that any act has played yet (decompile tools/decomp/dance_bg). Before the
+    // first act there is none, so it throws every frame, which ends BattleController.UpdateBattle early: no gauge moves,
+    // nobody acts, and the battle stands still for good. Only a status whose effect colors or shakes its bearer does it.
     //
     //   EarlyStatusEffects.Apply(harmony);
     //
-    // With no act yet there is nothing to cut short, so the question isn't asked.
+    // With no act there is nothing to cut short, so the answer is no.
     public static class EarlyStatusEffects
     {
-        static bool applied;
-        public static int Skipped { get; private set; }     // effects that would have stopped a battle
+        static bool applied, said;
+        static string tag;
 
-        public static bool Apply(Harmony harmony)
+        public static bool Apply(Harmony h, string logTag = "[kit]")
         {
             if (applied) return true;
             if (!Game.Require(PrGame.FF6)) return false;
-            return applied = Hooks.Patch(harmony, typeof(EffectReactionInspector), "CheckIsForcedExitEffect",
-                typeof(EarlyStatusEffects), prefix: nameof(Asked));
+            tag = logTag;
+            return applied = Hooks.Patch(h, typeof(SerialBattleUtility), nameof(SerialBattleUtility.IsForcedExitEffect),
+                typeof(EarlyStatusEffects), prefix: nameof(IsForcedExitEffect_Prefix), args: new[] { typeof(EffectReactionInspector) });
         }
 
-        static bool Asked()
+        public static bool IsForcedExitEffect_Prefix(ref bool __result)
         {
             try
             {
-                var acts = BattlePlugManager.Instance()?.EffectEntityController;
-                if (acts != null && acts.effectAssetLoader != null && acts.ICalcResult != null) return true;
-                Skipped++;
-                Hooks.NoteOnce("early-status-effects", () => "[status effects] one began before the battle's first act: shown, the battle goes on");
+                var act = BattlePlugManager.Instance()?.EffectEntityController;
+                if (act != null && act.effectAssetLoader != null && act.ICalcResult != null) return true;
+                __result = false;
+                if (!said) { said = true; Kit.Info($"{tag} a status effect plays before the battle's first act"); }
                 return false;
             }
-            catch (Exception e) { Hooks.WarnOnce("early-status-effects", e); return true; }
+            catch (Exception ex) { Hooks.WarnOnce("early status effects", ex); return true; }
         }
     }
 }
