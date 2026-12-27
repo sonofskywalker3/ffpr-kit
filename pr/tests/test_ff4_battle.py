@@ -1,0 +1,131 @@
+"""ff4_battle and ff4_battle_rows: a FF IV mod's battle rules from its ROM. Vanilla stands in for the mod: what is read from
+its ROM must be what the Pixel Remaster's own tables say."""
+import contextlib
+import io
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+import ff4_battle as FB  # noqa: E402
+import ff4snes as F4  # noqa: E402
+import switch_rows  # noqa: E402
+from ff4_battle_rows import BattleRows  # noqa: E402
+from prkit import data  # noqa: E402
+
+ROM = F4.vanilla_rom_path()
+READY = bool(ROM and os.path.exists(ROM))
+try:
+    GAME = data.GameData("ff4")
+    READY = READY and GAME.extracted
+except (KeyError, FileNotFoundError):
+    READY = False
+
+
+@unittest.skipUnless(READY, "needs the original game's ROM and the extracted game")
+class Vanilla(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with open(ROM, "rb") as f:
+            cls.rom = f.read()
+
+    def setUp(self):
+        import port_ff4
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.port = port_ff4.Port(self.rom, "test", self.rom, GAME, read_font=False)
+        self.rows = BattleRows(self.port)
+
+    def test_hands(self):
+        before = {i: r["dominant_arm"] for i, r in GAME.table("character_status").rows.items()}
+        self.rows.hands()
+        after = {i: r["dominant_arm"] for i, r in self.port.mm.table("character_status").rows.items()}
+        self.assertEqual({i: after[i] for i in range(1, 14)}, {i: before[i] for i in range(1, 14)})     # row 14 is a guest of the story
+
+    def test_start_spells_are_the_remasters(self):
+        """Every list vanilla starts someone with is the group the PR gives them, the trait for two weapons included. FuSoYa has
+        lists of his own (the PR's group is the US game's), and Edge knows Flame from the start on the PR alone."""
+        self.assertEqual(set(self.rows.start_spells()), {11, 12})
+
+    def test_commands_of_the_us_game(self):
+        sets = self.rows.command_sets()
+        self.assertEqual(sets[4], [1, 7, 8, 9, 3])
+        self.assertEqual(sets[13], [1, 7, 14, 57, 3])                  # Cover, and Cease Cover behind it
+        self.assertEqual(sets[11], [1, 16, 17, 15, 3])
+        row = self.port.mm.table("character_status").rows[13]
+        self.assertEqual([row[f"command_id{k}"] for k in range(1, 7)], ["1", "7", "14", "57", "3", "0"])
+
+    def test_waits_are_the_remasters(self):
+        ability = GAME.table("ability").rows
+        for code, row in {0x05: 165, 0x07: 180, 0x0A: 175, 0x0C: 168, 0x11: 173, 0x12: 172}.items():
+            self.assertEqual(self.rows.wait(code), int(ability[row]["ability_wait"]), f"command {code:02X}")
+
+    def test_groups_are_found_or_made(self):
+        r = self.rows
+        self.assertEqual(r.function_group((2,)), 2)
+        self.assertEqual(r.function_group((38, 36), (41, 215)), 60)
+        new = r.function_group((38, 99))
+        self.assertNotIn(new, GAME.table("function_group").rows)
+        self.assertEqual(r.function_group((38, 99)), new)
+        self.assertEqual(r.conditions(r.condition_group([32])), {32})
+        more = r.condition_group([32, 36])
+        self.assertEqual(r.conditions(more), {32, 36})
+        r.also_off([1], 36)
+        self.assertEqual(self.port.mm.table("command").rows[1]["condition_group_id"], str(more))
+
+    def test_draw_takes_the_old_rows_away(self):
+        self.rows.draw(1, [(57, 64), (59, 191, 72)])
+        t = self.port.mm.table("ability_random_group").rows.values()
+        self.assertEqual([(r["ability_id"], r["invocation_rate"], r["condition_group_id"]) for r in t if r["group_id"] == "1"],
+                         [("57", "64", "0"), ("59", "191", "72")])
+        self.assertGreater(self.rows.draw(None, [(57, 1)]), 16)
+
+    def test_a_spell_of_no_list(self):
+        new = self.rows.spell(0x1D, picture=0x23, standard_value=7)
+        row, fire, lit = (self.port.mm.table("ability").rows[i] for i in (new, self.port.spell_row(0x1D), self.port.spell_row(0x23)))
+        self.assertEqual((row["use_value"], row["ability_group_id"], row["standard_value"]), ("0", "0", "7"))
+        self.assertEqual(row["battle_function_group_id"], fire["battle_function_group_id"])
+        self.assertEqual(row["battle_effect_asset_id"], lit["battle_effect_asset_id"])
+        names = [r["mes_id_name"] for r in self.port.mm.table("content").rows.values() if r["type_value"] == str(new) and r["type_id"] == "4"]
+        self.assertEqual(len(names), 1)
+        self.assertNotIn(names[0], ("", "None"))
+
+    def test_thefts(self):
+        self.rows.thefts()
+        t, base = self.port.mm.table("monster").rows, GAME.table("monster").rows
+        vanilla = [m for m in self.port.van.monsters() if self.port.monster_row(m.id) in base]
+        self.assertGreater(len(vanilla), 200)
+        for m in vanilla:
+            row = t[self.port.monster_row(m.id)]
+            self.assertEqual([int(row[f"steal_content_id{k}"]) for k in (1, 2, 3)], [self.port.content_of_item(i) or 0 for i in m.drops[:3]])
+
+    def test_switch_rows_hold_both_sides(self):
+        mm = self.port.mm
+        e = switch_rows.entry(mm, "test", (5, {"game_constant_int": {110: {"value1": 150}}}, {"MSG_SYSTEM_085": "Fight"}),
+                              (6, {"game_constant_int": {112: {"value1": 14999}}}))
+        plain = {i: ",".join(mm.table("game_constant_int").rows[i].values()) for i in (110, 112)}
+        first, second = e["choices"]
+        self.assertEqual((first["when"], second["when"]), (5, 6))
+        self.assertEqual(first["rows"]["game_constant_int"], [plain[110].replace("99", "150"), plain[112]])
+        self.assertEqual(second["rows"]["game_constant_int"], [plain[110], plain[112].replace("9999", "14999")])
+        self.assertEqual(e["else"]["rows"]["game_constant_int"], [plain[110], plain[112]])
+        self.assertEqual((first["texts"], second["texts"], e["else"]["texts"]),
+                         ({"MSG_SYSTEM_085": "Fight"}, {"MSG_SYSTEM_085": "Attack"}, {"MSG_SYSTEM_085": "Attack"}))
+        with self.assertRaises(KeyError):
+            switch_rows.entry(mm, "test", (5, {"game_constant_int": {110: {"value": 150}}}))
+
+    def test_settings(self):
+        proof = {"13/FE89": "00 00 00 00 00 02"}
+        found = FB.settings(self.port, {"proof": proof, "hit_limit": 9999, "swings": [8],
+                                        "rewards": {"drops": {"rates": {0: 0, 1: 5, 2: 25, 3: 100}, "weights": [1], "twice": {"held": {3: [119], 1: [22]}}}},
+                                        "rows": lambda b: {"acts": {"again": {b.ability(1, "New"): [1]}}, "swings": [9]}})
+        b = found["ff4_battle"]
+        self.assertEqual((b["hit_limit"], b["swings"]), (9999, [9]))
+        self.assertEqual([len(v) for v in b["rewards"]["drops"]["twice"]["held"].values()], [1, 1])
+        self.assertTrue(all(isinstance(k, str) for k in b["acts"]["again"]))
+        self.assertEqual(FB.settings(self.port, None), {})
+        with self.assertRaises(ValueError):
+            FB.settings(self.port, {"proof": {"13/FE89": "01"}})
+
+
+if __name__ == "__main__":
+    unittest.main()

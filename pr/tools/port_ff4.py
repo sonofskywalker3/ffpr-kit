@@ -802,11 +802,11 @@ class Port(SnesPort):
     vanilla_rom_path = staticmethod(F4.vanilla_rom_path)
 
     def port_battle(self):
-        """The mod's battle rules for the kit's hosts: "ff4_battle" in combat.json (ff4_battle.py)."""
-        rules = FB.settings(self, self.battle)
-        if rules:
-            self.combat_settings = {**(self.combat_settings or {}), "ff4_battle": rules}
-            self.report["ff4_battle"] = sorted(rules)
+        """The mod's battle rules for the kit's hosts, and the rows they need (ff4_battle.py)."""
+        found = FB.settings(self, self.battle)
+        if found:
+            self.combat_settings = {**(self.combat_settings or {}), **found}
+            self.report["ff4_battle"] = sorted(found["ff4_battle"])
 
     def write_ai(self):
         with open(os.path.join(self.out, "snes_ai.json"), "w", encoding="utf-8", newline="\n") as f:

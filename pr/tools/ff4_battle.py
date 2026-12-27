@@ -10,12 +10,21 @@ SNES ids, each with the bytes that prove it at its address, so another version o
                "fixed_items": {item: damage}, "pierce": [{"weapon": [item..], "type": creature bit, "shift": n}],
                "sure": {ability: {...}}},
      "sweeps": {ability: {"strong_from": n, "strong_jobs": [PR job..], "defense": bool, "undead_quarter": bool,
-                          "spares": [creature bit..]}}}
+                          "spares": [creature bit..]}},
+     "swings": [n..],                           a hand shows one more swing from each of these attack multipliers
+     "steal": {"base", "margin", "hurt", "slots": {"held": gear, "odds": [[of 256, slot]..]},
+               "mug": {"held": gear, "chance": of 256, "after": [ability..]}},
+     "rewards": {"drops": {"rates": {rate in the monster's record: of 99}, "weights": [..], "twice": {"held": gear}},
+                 "gil": {"held": gear}, "experience": {"held": gear}},
+     "rows": function(BattleRows) -> {..}}      the mod's own rows (ff4_battle_rows.py); what it gives back is laid over the
+                                                settings, in the PR's ids
 
-Items are SNES item ids, creature bits the SNES's (0x80 = the undead); abilities are the PR's (the commands' own rows).
+Items are SNES item ids, creature bits the SNES's (0x80 = the undead); abilities are the PR's (the commands' own rows). gear:
+[item..], or {PR equip slot: [item..]} for a piece that counts in that place alone.
 """
 from collections import Counter
 
+from ff4_battle_rows import BattleRows
 
 def rom_bytes(data, where, n):
     """n bytes at "bank/address" of a LoROM image."""
@@ -62,10 +71,24 @@ def critical_rates(port):
     return out
 
 
+def laid_over(base, more):
+    """base with more's values, dictionaries joined."""
+    out = dict(base)
+    for k, v in more.items():
+        out[k] = laid_over(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
+    return out
+
+
+def drop_rate(monster):
+    """The two bits of a monster's record that say how often it leaves something, and guard what it carries (3: always)."""
+    return monster.drop_rate
+
+
 def settings(port, rules):
-    """The "ff4_battle" block, or None when the mod names no battle rules."""
+    """combat.json's part of the battle: {"ff4_battle": ..[, "switch_rows": .., "command_lists": ..]}, {} when the mod names no
+    battle rules."""
     if not rules:
-        return None
+        return {}
     wrong = proven(port.mod.data, rules.get("proof", {}))
     if wrong:
         raise ValueError(f"the mod's battle rules were read from another version of its ROM: {', '.join(wrong)} differ")
@@ -102,4 +125,28 @@ def settings(port, rules):
         out["fight"] = fight
     if rules.get("sweeps"):
         out["sweeps"] = {str(k): {**v, "spares": kinds(v.get("spares", ()))} for k, v in rules["sweeps"].items()}
-    return out
+
+    def gear(of):
+        return {**of, "held": {str(slot): items(ids) for slot, ids in of["held"].items()} if isinstance(of["held"], dict) else items(of["held"])}
+
+    monsters = [(port.monster_row(m.id), drop_rate(m)) for m in port.mod.monsters()]
+    if rules.get("swings"):
+        out["swings"] = rules["swings"]
+    if rules.get("steal"):
+        r = rules["steal"]
+        out["steal"] = {**r, "nothing": sorted({row for row, rate in monsters if row and rate == 3}),
+                        **{k: gear(r[k]) for k in ("slots", "mug") if k in r}}
+    if rules.get("rewards"):
+        r = rules["rewards"]
+        out["rewards"] = {k: gear(r[k]) for k in ("gil", "experience") if k in r}
+        if "drops" in r:
+            d = r["drops"]
+            out["rewards"]["drops"] = {**d, "rates": {str(row): d["rates"][rate] for row, rate in monsters if row}, "twice": gear(d["twice"])}
+    result = {"ff4_battle": out}
+    if rules.get("rows"):
+        rows = BattleRows(port)
+        result["ff4_battle"] = laid_over(out, rows.of(rules["rows"]))
+        if rows.switches:
+            result["switch_rows"] = rows.switches
+        result["command_lists"] = {"by_job": rows.by_job}
+    return result

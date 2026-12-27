@@ -31,7 +31,8 @@ namespace PrKit.Ff4
         const int Most = 99, MessageSeconds = 2;
 
         static int start, margin, hurt, mugChance;
-        static HashSet<int> nothing = new HashSet<int>(), slotGear = new HashSet<int>(), mugAfter = new HashSet<int>(), mugGear = new HashSet<int>();
+        static HashSet<int> nothing = new HashSet<int>(), mugAfter = new HashSet<int>();
+        static SnesFight.Gear slotGear = new SnesFight.Gear(), mugGear = new SnesFight.Gear();
         static readonly List<(int Under, int Slot)> odds = new List<(int, int)>();
         static float hideAt;
 
@@ -44,13 +45,13 @@ namespace PrKit.Ff4
             nothing = SnesBattle.Numbers(steal, "nothing");
             if (steal.TryGetProperty("slots", out var slots))
             {
-                slotGear = SnesBattle.Numbers(slots, "held");
+                slotGear = new SnesFight.Gear(slots, "held");
                 foreach (var o in SnesBattle.List(slots, "odds")) odds.Add((o[0].GetInt32(), o[1].GetInt32()));
             }
             if (steal.TryGetProperty("mug", out var mug))
             {
                 mugAfter = SnesBattle.Numbers(mug, "after");
-                mugGear = SnesBattle.Numbers(mug, "held");
+                mugGear = new SnesFight.Gear(mug, "held");
                 mugChance = SnesBattle.Number(mug, "chance");
             }
             var report = new HookGroup(h, typeof(SnesThief), "FF IV SNES steal")
@@ -63,7 +64,7 @@ namespace PrKit.Ff4
 
         static int Slot(OwnedCharacterData hero)
         {
-            if (odds.Count == 0 || !SnesFight.Wears(hero, slotGear)) return 1;
+            if (odds.Count == 0 || !slotGear.On(hero)) return 1;
             int roll = SnesBattle.Dice(0, 255);
             foreach (var (under, slot) in odds) if (roll < under) return slot;
             return 1;
@@ -93,7 +94,7 @@ namespace PrKit.Ff4
         // after a blow (SnesActs)
         internal static void Mug(OwnedCharacterData hero, int ability, IEnumerable<BattleUnitData> targets)
         {
-            if (mugChance == 0 || !mugAfter.Contains(ability) || !SnesFight.Wears(hero, mugGear)) return;
+            if (mugChance == 0 || !mugAfter.Contains(ability) || !mugGear.On(hero)) return;
             foreach (var u in targets)
             {
                 var monster = u.GetMonster();

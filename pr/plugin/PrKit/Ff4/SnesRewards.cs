@@ -12,16 +12,17 @@ using Last.Data.User;
 namespace PrKit.Ff4
 {
     // What a won battle leaves, by the SNES's rule ("rewards" of the port's "ff4_battle"):
-    //   "drops": {"rates": {"<monster>": 5}, "weights": [128, 80, 44, 4], "twice": {"held": [content..]}}
+    //   "drops": {"rates": {"<monster>": 5}, "weights": [128, 80, 44, 4], "twice": {"held": gear}}
     //        a monster leaves something when 0..98 is under its rate (100: always; halved while someone wears one of those),
     //        and which of its things by the weights
-    //   "gil": {"held": [content..], "half_more": true}         half as much again, once, while anyone wears one
-    //   "experience": {"held": [content..], "half_more": true}  half as much again for whoever wears it
+    //   "gil": {"held": gear, "half_more": true}         half as much again, once, while anyone wears one
+    //   "experience": {"held": gear, "half_more": true}  half as much again for whoever wears it
+    // gear: [content..], or {"<equip slot>": [content..]} (SnesFight.Gear)
     public static class SnesRewards
     {
         static readonly Dictionary<int, int> rates = new Dictionary<int, int>();
         static int[] weights = Array.Empty<int>();
-        static HashSet<int> dropGear = new HashSet<int>(), gilGear = new HashSet<int>(), expGear = new HashSet<int>();
+        static SnesFight.Gear dropGear = new SnesFight.Gear(), gilGear = new SnesFight.Gear(), expGear = new SnesFight.Gear();
 
         public static string Apply(Harmony h)
         {
@@ -31,12 +32,12 @@ namespace PrKit.Ff4
             {
                 if (drops.TryGetProperty("rates", out var r)) foreach (var p in r.EnumerateObject()) rates[int.Parse(p.Name)] = p.Value.GetInt32();
                 weights = SnesBattle.List(drops, "weights").Select(x => x.GetInt32()).ToArray();
-                if (drops.TryGetProperty("twice", out var twice)) dropGear = SnesBattle.Numbers(twice, "held");
+                if (drops.TryGetProperty("twice", out var twice)) dropGear = new SnesFight.Gear(twice, "held");
                 said.Add($"drops of {rates.Count} monsters: " + new HookGroup(h, typeof(SnesRewards), "FF IV SNES drops")
                     .Add(typeof(BattleItemDropPlug), "Lot", prefix: nameof(Lot_Prefix)).Apply());
             }
-            if (rewards.TryGetProperty("gil", out var gil)) gilGear = SnesBattle.Numbers(gil, "held");
-            if (rewards.TryGetProperty("experience", out var exp)) expGear = SnesBattle.Numbers(exp, "held");
+            if (rewards.TryGetProperty("gil", out var gil)) gilGear = new SnesFight.Gear(gil, "held");
+            if (rewards.TryGetProperty("experience", out var exp)) expGear = new SnesFight.Gear(exp, "held");
             if (gilGear.Count + expGear.Count > 0)
             {
                 if (BattleResultHooks.Applied) said.Add("gil and EXP: this plugin has a reward policy of its own");
@@ -49,7 +50,7 @@ namespace PrKit.Ff4
 
         static IEnumerable<OwnedCharacterData> Fighters() => BattleProbes.Players().Select(SnesActs.Hero).Where(c => c != null);
 
-        static bool AnyWears(HashSet<int> gear) => gear.Count > 0 && Fighters().Any(c => SnesFight.Wears(c, gear));
+        static bool AnyWears(SnesFight.Gear gear) => Fighters().Any(gear.On);
 
         public static bool Lot_Prefix(Monster __0, ref DropItemData __result)
         {
@@ -87,7 +88,7 @@ namespace PrKit.Ff4
 
         static int Share(OwnedCharacterData who, int share)
         {
-            int exp = SnesFight.Wears(who, expGear) ? share + share / 2 : share;
+            int exp = expGear.On(who) ? share + share / 2 : share;
             SnesBattle.Tell(() => $"EXP of {who.Name}: {share} -> {exp}");
             return exp;
         }

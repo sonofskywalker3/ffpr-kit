@@ -79,6 +79,7 @@ namespace PrKit.Ff4
                     UndeadQuarter = SnesBattle.Flag(r, "undead_quarter"),
                 };
             SnesBattle.RegisterTell();
+            Harness.Register("ff4force", Force, "ff4force <Attack|HitRate|Multiplier|CritRate> <n> ..|off: every attacker's number from now on (a blow at the limit without the gear for it)");
             var report = new HookGroup(h, typeof(SnesFight), "FF IV SNES fight")
                 .Add(typeof(CalcControllerProvider), "GetFightStatus", postfix: nameof(Fight_Postfix), priority: Priority.First)
                 .Add(typeof(CalcControllerProvider), "GetUniqueStatus", postfix: nameof(Unique_Postfix), priority: Priority.First)
@@ -87,6 +88,18 @@ namespace PrKit.Ff4
                 .Apply();
             on = true;
             return $"{report}; {doublers.Count} critical doublers, {fixedItems.Count} fixed items, {pierces.Count} pierce, {sure.Count} sure acts, {sweeps.Count} sweeps";
+        }
+
+        // tests only: a player's attack and hit count come from the gear, so no written stat reaches the limits
+        static readonly Dictionary<string, int> forced = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        static int Forced(string name, int own) => forced.Count > 0 && forced.TryGetValue(name, out int n) ? n : own;
+
+        static string Force(string[] a)
+        {
+            forced.Clear();
+            for (int i = 0; i + 1 < a.Length; i += 2) if (int.TryParse(a[i + 1], out int n)) forced[a[i]] = n;
+            return "ff4force " + (forced.Count == 0 ? "off" : string.Join(" ", forced.Select(f => $"{f.Key} {f.Value}")));
         }
 
         static HashSet<int> Statuses(CharacterParameterBase p)
@@ -110,6 +123,26 @@ namespace PrKit.Ff4
             var e = c?.EquipmentData;
             var key = (EquipSlotType)slot;
             return e != null && e.ContainsKey(key) ? e[key] : null;
+        }
+
+        // Pieces that count while they are worn: [content..] in any place, or {"<equip slot>": [content..]} (1 the right hand, 2 the
+        // left, 3 head, 4 body, 5 arm)
+        internal sealed class Gear
+        {
+            readonly HashSet<int> any = new HashSet<int>();
+            readonly Dictionary<int, HashSet<int>> places = new Dictionary<int, HashSet<int>>();
+
+            public Gear() { }
+
+            public Gear(System.Text.Json.JsonElement of, string name)
+            {
+                if (of.ValueKind != System.Text.Json.JsonValueKind.Object || !of.TryGetProperty(name, out var e)) return;
+                if (e.ValueKind != System.Text.Json.JsonValueKind.Object) { any = SnesBattle.Numbers(of, name); return; }
+                foreach (var p in e.EnumerateObject()) places[int.Parse(p.Name)] = SnesBattle.Numbers(e, p.Name);
+            }
+
+            public int Count => any.Count + places.Values.Sum(p => p.Count);
+            public bool On(OwnedCharacterData c) => Count > 0 && c != null && (Wears(c, any) || places.Any(p => Worn(c, p.Key) is OwnedItemData o && p.Value.Contains(o.ContentId)));
         }
 
         internal static bool Wears(OwnedCharacterData c, HashSet<int> contents)
@@ -232,6 +265,10 @@ namespace PrKit.Ff4
                 if (species.Contains(p.Species) && ((right != null && Holds(hero, 1, p.Weapons)) || (left != null && Holds(hero, 2, p.Weapons))))
                     on.Defense >>= p.Shift;
 
+            by.Attack = Forced("Attack", by.Attack);
+            by.HitRate = Forced("HitRate", by.HitRate);
+            by.Multiplier = Forced("Multiplier", by.Multiplier);
+            by.CritRate = Forced("CritRate", by.CritRate);
             int element = Element(hero, right, left, a, t);
             int type = Type(calc, hero, right, left, a, species);
             var blow = SnesFightRules.Fight(by, on, element, type, limit, SnesBattle.Dice);
@@ -356,7 +393,7 @@ namespace PrKit.Ff4
             var t = calc.target;
             if (a == null || t == null) return;
             var species = Set(t.ConfirmedRaceList());
-            int attack = Math.Min(a.ConfirmedAttack(), 255), times = a.ConfirmedDamageDiemeter();
+            int attack = Forced("Attack", Math.Min(a.ConfirmedAttack(), 255)), times = Forced("Multiplier", a.ConfirmedDamageDiemeter());
             int job = calc.userCharaData?.JobId ?? 0;
             int multiplier = SnesFightRules.SweepMultiplier(times, rule.StrongFrom, rule.StrongJobs.Contains(job));
             bool quarter = rule.UndeadQuarter && species.Contains(UndeadSpecies);

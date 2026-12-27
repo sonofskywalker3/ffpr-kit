@@ -24,7 +24,7 @@ namespace PrKit.Ff4
     //        a part of the caster's full HP, paid when the act is done; it can take the last of them
     //   "riders": [{"ability": 168, "when": 0xD7, "who": "self", "condition": 25},
     //              {"ability": 173, "who": "party", "stats": ["Spirit"], "add": 16, "max": 255},
-    //              {"ability": 172, "who": "targets", "stats": ["Defense"], "less": {"stat": "Spirit", "divide": 2, "shared": true}}]
+    //              {"ability": 172, "who": "targets", "stats": ["Defense"], "min": 1, "less": {"stat": "Spirit", "divide": 2, "shared": true}}]
     //        a status (condition id) or a change of numbers for the rest of the battle, once the act is done
     // Follow-up acts go on the battle's interrupting stack, so they come before anyone else's.
     public static class SnesActs
@@ -35,7 +35,7 @@ namespace PrKit.Ff4
 
         sealed class Rider
         {
-            public int Ability, When, Unless, Condition, Add, Max, Less, LessDivide;
+            public int Ability, When, Unless, Condition, Add, Min, Max, LessDivide;
             public string Who, LessStat;
             public bool Shared;
             public string[] Stats;
@@ -80,7 +80,7 @@ namespace PrKit.Ff4
                 riders.Add(new Rider
                 {
                     Ability = SnesBattle.Number(r, "ability"), When = SnesBattle.Number(r, "when", -1), Unless = SnesBattle.Number(r, "unless", -1),
-                    Condition = SnesBattle.Number(r, "condition"), Add = SnesBattle.Number(r, "add"), Max = SnesBattle.Number(r, "max", 255),
+                    Condition = SnesBattle.Number(r, "condition"), Add = SnesBattle.Number(r, "add"), Min = SnesBattle.Number(r, "min"), Max = SnesBattle.Number(r, "max", 255),
                     Who = SnesBattle.Text(r, "who") ?? "self", Stats = SnesBattle.Texts(r, "stats"),
                     LessStat = SnesBattle.Text(less, "stat"), LessDivide = Math.Max(1, SnesBattle.Number(less, "divide", 1)), Shared = SnesBattle.Flag(less, "shared"),
                 });
@@ -221,7 +221,7 @@ namespace PrKit.Ff4
                     if (r.Condition > 0) BattlePlugManager.Instance()?.BattleConditionController?.InterruptAddCondition(u, r.Condition);
                     foreach (string stat in r.Stats)
                     {
-                        int before = FighterStats.Get(u, stat), after = FighterStats.Set(u, stat, Math.Clamp(before + r.Add - less, 0, r.Max));
+                        int before = FighterStats.Get(u, stat), after = FighterStats.Set(u, stat, Math.Clamp(before + r.Add - less, r.Min, r.Max));
                         SnesBattle.Tell(() => $"rider of ability {ability} on {Harness.Who(u)}: {stat} {before} -> {after}");
                     }
                     if (r.Condition > 0) SnesBattle.Tell(() => $"rider of ability {ability} on {Harness.Who(u)}: condition {r.Condition}");
