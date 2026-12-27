@@ -333,19 +333,20 @@ namespace PrKit.Events
             foreach (var (at, mask, add) in m.Plus)
                 if ((B(addr + at) & mask) != 0) v += add;
             if (m.MapBankFirst >= 0 && SnesMap >= m.MapBankFirst && SnesMap != m.MapBankNot) v += m.MapBankAdd;
-            if (m.MapSet != null && Package.MapSets.TryGetValue(m.MapSet, out var maps) && maps.Contains(SetMap)) v += m.MapSetAdd;
+            if (m.MapSet != null && InSet(m.MapSet)) v += m.MapSetAdd;
             if (m.MapShift >= 0) v += Math.Max(0, SnesMap) << m.MapShift;
             return v + m.Add;
         }
 
-        // the map whose properties hold: the one the script runs on, or on a map that keeps the last one's, that one
-        int SetMap
+        // whether the map the script runs on is one of the package's set `name`. On a map that keeps the last room's properties
+        // it goes by that room: by the set `name`_kept where there is one (the rooms whose properties say so, without
+        // those that are in the set by their number)
+        bool InSet(string name)
         {
-            get
-            {
-                State.Entered(SnesMap, Dialect.MapSetKeeps);
-                return Array.IndexOf(Dialect.MapSetKeeps, SnesMap) >= 0 ? State.PropsMap : SnesMap;
-            }
+            State.Entered(SnesMap, Dialect.MapSetKeeps);
+            bool keeps = Array.IndexOf(Dialect.MapSetKeeps, SnesMap) >= 0;
+            return (keeps && Package.MapSets.TryGetValue(name + "_kept", out var maps) || Package.MapSets.TryGetValue(name, out maps)) &&
+                   maps.Contains(keeps ? State.PropsMap : SnesMap);
         }
 
         // the end of the innermost block being run (a length-bounded repeat), or -1
@@ -757,7 +758,8 @@ namespace PrKit.Events
                 case "message":
                     Told(ins.Arg("dlg"));
                     break;
-                case "item": Trace.Add("item", (ins.Name.EndsWith("remove") ? "-" : "+") + ins.Arg("item")); break;
+                case "item": Trace.Add("item", (ins.Name.EndsWith("remove") || ins.Name == "item_take_all" ? "-" : "+") + ins.Arg("item")); break;
+                case "spell": Trace.Add("learn", $"{ins.Arg("list")} {ins.Arg("spell")}"); break;
                 case "gil": Trace.Add("gil", (ins.Name.EndsWith("remove") ? "-" : "+") + ins.Arg("gil")); break;
                 case "esper": Trace.Add("esper", (ins.Name.EndsWith("remove") ? "-" : "+") + ins.Arg("esper")); break;
                 case "battle": Trace.Add("battle", ins.Arg("pack").ToString()); break;

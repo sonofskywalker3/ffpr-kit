@@ -292,12 +292,12 @@ def flags_put(cases, seen):
 def event_play(text):
     """An event to play as the command line names it: "N", or "N:A,A" with what the party answers (0 yes, 1 no)."""
     e, _, answers = text.partition(":")
-    return compare.snes.Play(int(e), tuple(int(a) for a in answers.split(",") if a))
+    return compare.Play(int(e), tuple(int(a) for a in answers.split(",") if a))
 
 
 def case_plays(case):
     """{event: how the SNES plays it (snes_ff5.Play)} of a case. (No draw: the game makes its own.)"""
-    return {e: compare.snes.Play(e, tuple(case.get("answers") or ()), case.get("gil") if case.get("answers") else None)
+    return {e: compare.Play(e, tuple(case.get("answers") or ()), case.get("gil") if case.get("answers") else None)
             for e in case["events"]}
 
 
@@ -1025,7 +1025,7 @@ def walk(profile, evidence_path, workshop, machine, image_of, cache, only=None, 
         for a, fn in profile.audits.items():
             found += list(fn(port))
         jobs = compare.jobs(port)
-        events = [e if isinstance(e, compare.snes.Play) else compare.snes.Play(e) for e in events]
+        events = [e if isinstance(e, compare.Play) else compare.Play(e) for e in events]
         asked = [finding("snes", "asked", f"event:{p.event}{p.tag()}", "high", f"event {p.event}: played because it was asked for",
                          event=p.event, **({"answers": list(p.answers)} if p.answers else {})) for p in events]
         if recheck:

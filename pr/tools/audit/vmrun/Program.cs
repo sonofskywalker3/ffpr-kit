@@ -16,7 +16,9 @@ namespace VmRun
     //   warp map x y vehicle [people]    (vehicle: the one the command says the party rides, 0 none, -1 a warp that names
     //                             none; people: the map's NPCs whose switch is on as it loads)
     //   op mnemonic [i] [s] [r]   one of the package's PR ops
+    //   move object dir steps     an object walks (0 up, 1 right, 2 down, 3 left)
     //   show|hide object          an object's action; person slot 1|0: a person shown or hidden by the write of its bit
+    //   tint 1|0                  a colour added to the picture, or taken off
     //   fade in|out               the picture; none name: a command the port has nothing for
     //   asked                     a question (its answer is the trace's "choice")
     //   ends                      the remaster's own script takes over, or the game is over (Over): nothing after it counts
@@ -30,6 +32,7 @@ namespace VmRun
         public readonly List<object[]> Acts = new List<object[]>();
         readonly Dictionary<int, SnesEventPackage.Ops> afterWarp = new Dictionary<int, SnesEventPackage.Ops>();
         int riding;     // the transportation the last arrival put the party on
+        bool tinted;
 
         void Act(string what, SnesEventInstr ins, params object[] rest) => Acts.Add(new object[] { what, ins.Addr }.Concat(rest).ToArray());
 
@@ -58,6 +61,7 @@ namespace VmRun
                 case "actor":
                     foreach (var a in ins.Actions ?? Array.Empty<SnesEventAction>())
                         if (a.Name == "show" || a.Name == "hide") Act(a.Name, ins, ins.Object);
+                        else if (a.Name == "move") Act("move", ins, ins.Object, a.Args[0], a.Args[1]);
                     return null;
                 case "actor_show":
                 case "actor_hide": Act(ins.Prim.Substring(6), ins, ins.Arg("obj")); return null;
@@ -77,7 +81,13 @@ namespace VmRun
                 // the host's own work, nothing of it lasting (or, for what is given, in the trace)
                 case "message": case "message_close": case "message_wait": case "actor_wait": case "wait": case "fade_wait":
                 case "item": case "song": case "song_stop": case "song_resume": case "sound": case "shake":
-                case "flash": case "actor_event": case "party_pos": case "object_pos": case "status": return null;
+                case "flash": case "actor_event": case "party_pos": case "object_pos": case "status":
+                case "party_restore": case "party_status": case "mosaic": case "open_door": return null;
+                case "tint_toggle":     // a colour over the picture, or whatever lies there off
+                    tinted = !tinted;
+                    Act("tint", ins, tinted ? 1 : 0);
+                    return null;
+                case "item_ask": return new SnesEventWait(() => true) { Value = Answer(ins) == 0 ? ins.Arg("item") : -1 };
                 default: Splice(vm, ins); return null;
             }
         }
@@ -127,7 +137,7 @@ namespace VmRun
             }
             if (vm.Package.TryOps(ins.Addr, -1, out _)) Splice(vm, ins);
             int bit = ins.Arg("bit");
-            if (vm.SnesMap >= 0 && vm.Package.Maps.TryGetValue(vm.SnesMap, out var m))
+            if (!vm.Dialect.NpcSwitchesAtLoad && vm.SnesMap >= 0 && vm.Package.Maps.TryGetValue(vm.SnesMap, out var m))
                 foreach (var npc in m.Npcs)
                     if (npc.ShowBit == bit) Act("person", ins, npc.Index, ins.Name.EndsWith("clear", StringComparison.Ordinal) ? 0 : 1);
             return false;

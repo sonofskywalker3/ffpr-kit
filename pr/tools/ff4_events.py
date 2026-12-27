@@ -19,8 +19,8 @@ tools/event_vm_data.py gives it FF6:
 
 FF IV's event state: event switches 0-255 are VM bits 0-255; NPC switches (NPC ids 0-511) are bits 256-767. A map's
 NPC slot n is event object n. NPC lists, NPC scripts and NPC switches come in two banks of 256: the second is for maps
-256 and up and for the maps whose own properties say so (Rom.second_bank); a world map keeps the bank of the room the
-party left. Battles have their two banks by the map's number alone.
+256 and up and for the maps whose own properties say so (Rom.second_bank); on the overworld the last room's properties
+alone say it. Battles have their two banks by the map's number alone.
 
 Dialogue ids (the dialect's operand adjustments make them): event dialogue 1 = 0-511 (F0, F1 = 256+, F8), event
 dialogue 2 = 0x1000+, battle = 0x8000+, map dialogue = 0x10000 + map * 256 + n (EF; EE indexes the talking NPC's
@@ -563,6 +563,14 @@ def is_world(m):
     return m >= WORLD_MAP
 
 
+def wrapped(m, x, y, row):
+    """An SNES cell of map m as one its PR room (a room row) has: the moon goes round at its edges, and the PR cut it elsewhere."""
+    if m != WORLD_MAP + 2:
+        return x, y
+    w, h = room_size(row["name"])
+    return (x + row["dx"]) % w - row["dx"], (y + row["dy"]) % h - row["dy"]
+
+
 def warp_at(code, pos, op, n):
     """(SNES map, x, y) the warp command at pos lands on, or None (no warp)."""
     if op != 0xFE or n != 5:
@@ -824,6 +832,8 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
             dest, x, y = at
             # (a world: its first room, at the cell as it is; the command names no facing there)
             rows = maps.get(str(dest), {}).get("rooms", [])[:1 if is_world(dest) else None]
+            if rows:
+                x, y = wrapped(dest, x, y, rows[0])
             w = FE.landing(rows, dest, x, y, added_points, None if is_world(dest) else rom.code[pos + 2] >> 6) or warp(dest, x, y)
             if w:
                 warps[str(pos)] = w
@@ -851,7 +861,9 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
             if nm:
                 ops[str(pos)] = {"ops": [_op("SysCall", s=[nm + ("加入" if op == 0xE7 else "離脱")],
                                              comment=f"SNES party {'add' if op == 0xE7 else 'remove'} {c}")]}
-    extra = {"map_sets": {"second_bank": sorted(rom.second_bank())}, "init_bits": {"first": 0, "hex": rom.init_bits().hex()}}
+    second = rom.second_bank()
+    extra = {"map_sets": {"second_bank": sorted(second), "second_bank_kept": sorted(m for m, p in enumerate(rom.map_props()) if p[10] & 0x80)},
+             "init_bits": {"first": 0, "hex": rom.init_bits().hex()}}
     if whole and (start := FE.start(rom.code, rom.events, dl, warps, NEW_GAME_EVENT)):
         extra["start"] = start
     if added_points:

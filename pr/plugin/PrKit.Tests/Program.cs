@@ -723,7 +723,7 @@ static class Program
         {
             using var dd = System.Text.Json.JsonDocument.Parse(dialect);
             using var pd = System.Text.Json.JsonDocument.Parse(
-                "{\"code\": \"" + Convert.ToBase64String(Convert.FromHexString(code)) + "\", \"events\": [0, 0], \"map_sets\": {\"second\": [88, 300]}, " +
+                "{\"code\": \"" + Convert.ToBase64String(Convert.FromHexString(code)) + "\", \"events\": [0, 0], \"map_sets\": {\"second\": [88, 300], \"second_kept\": [88]}, " +
                 "\"maps\": {\"5\": {\"npcs\": [[0, 1, 1, 0, 256], [1, 2, 2, 0, 257]], \"rooms\": []}}}");
             var d = PrKit.Events.SnesEventDialect.Parse(dd.RootElement);
             var host = new LosingHost { Lose = lose };
@@ -746,6 +746,7 @@ static class Program
         Eq("bit +101, end end", Run("F401FF", 5, false).Trace, "the first bank");
         Eq("warp 507 200 9, bit +201, end end", Run("FEFBC80900" + "F401FF", 88, false).Trace, "a world map after a room of the second bank");
         Eq("warp 300 8 9, bit +201, end end", Run("FE2CC80980" + "F401FF", 5, false).Trace, "a room of the other half of the numbers");
+        Eq("warp 507 200 9, bit +101, end end", Run("FEFBC80900" + "F401FF", 300, false).Trace, "a world map after one that is in the second bank by its number alone");
         // a black screen: a warp that fades in lights it, any other leaves it as it was
         Eq("fade_out map fade_in fade_out", Run("DAFE05010120DAFF", 5, false).Done, "lit on arrival: the next toggle is a fade out");
         Eq("fade_out map fade_in", Run("DAFE05010100DAFF", 5, false).Done, "black through the warp");

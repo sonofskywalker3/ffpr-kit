@@ -90,6 +90,12 @@ class OriginalGameTest(unittest.TestCase):
         off = [m for m in range(EV.MAP_COUNT - 1) if r.chest_rows(m) != sum(t[2] == "chest" for t in r.map_triggers().get(m, []))]
         self.assertLessEqual(len(off), 11)
 
+    def test_a_cell_past_the_moon_s_edge(self):
+        row = {"name": "Map_10030", "dx": -6, "dy": 12}
+        self.assertEqual(EV.wrapped(EV.WORLD_MAP + 2, 54, 55, row), (54, -9))      # the PR's (48, 3)
+        self.assertEqual(EV.wrapped(EV.WORLD_MAP + 2, 20, 30, row), (20, 30))
+        self.assertEqual(EV.wrapped(EV.WORLD_MAP + 1, 205, 62, row), (205, 62))    # the underground is 256 cells across
+
     def test_worlds(self):
         worlds = [r for m, r in sorted(self.r.map_triggers().items()) if m >= EV.WORLD_MAP]
         self.assertEqual([len(w) for w in worlds], [58, 17, 7])
