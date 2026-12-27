@@ -47,6 +47,7 @@ MONSTER_CONTROL = (0x105600, 4)  # 384 x 4: control / charmed attacks
 MONSTER_SPECIAL = (0x109900, 2)  # 384 x 2
 MONSTER_AI_PTRS = 0x109C00      # 384 x 2 (+$D00000)
 MONSTER_GFX = (0x14B180, 5)     # 384 x 5: the picture (2 bytes), its colors (2), its shape
+MONSTER_POS = (0x108900, 8)     # 512 battles x 8: where each monster stands, in tiles (x << 4 | y)
 POW10 = (1, 10, 100, 1000, 10000, 100000, 1000000)
 
 # The learned-abilities bitfield (the menu's ability list, and the index a mod uses to give an ability) numbers the
@@ -286,6 +287,12 @@ class Game:
             out.append(Formation(i, mons, {"intro": rec[0], "flee": rec[1], "ap": rec[2], "visible": rec[3],
                                            "palettes": (rec[12], rec[13]), "music": rec[14], "flags": rec[15]}))
         return out
+
+    def standing(self, formation):
+        """Where the monsters a battle starts with stand, [(x, y)] in the order of Formation.shown."""
+        at = MONSTER_POS[0] + MONSTER_POS[1] * formation.id
+        return [(b >> 4, b & 15) for k, b in enumerate(self.data[at:at + MONSTER_POS[1]])
+                if formation.monsters[k] is not None and formation.props["visible"] >> (7 - k) & 1]
 
     def shops(self):
         """[(type, [item or spell ids])]: type & 7 names the shop (shop_name); a magic shop sells spells."""

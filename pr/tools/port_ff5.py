@@ -483,7 +483,25 @@ class Port(SnesPort):
                         ("ap", lambda f: f.props["ap"], "get_ap", "identity"),
                         ("music", lambda f: f.props["music"], "battle_bgm_asset_id", None)])
         n = self.port_parties([(f"formation {v.id}", party(v.id), m.shown) for v, m in zip(van, mod) if v.shown != m.shown])
+        for v, m in zip(van, mod):
+            if len(m.shown) > len(v.shown) and pid_of(v):
+                self.place_monsters(pid_of(v), m)
         self.log(f"monster_party: {n} formations")
+
+    def place_monsters(self, pid, formation):
+        """A battle the mod gives more monsters than the PR's party has places for: they stand as in the vanilla battle
+        whose monsters stand most like them on the SNES."""
+        t, base = self.mm.table("monster_party"), self.gd.table("monster_party")
+        ids = [self.idm.monster(x) for x in formation.shown]
+        like = self.idm.stand_like(self.mod.standing(formation))
+        if like is None or None in ids:
+            return
+        party, slots = like
+        for k in range(1, 10):
+            t.set(pid, f"monster{k}", ids[slots.index(k)] if k in slots else 0)
+            for part in ("x_position", "y_position", "group"):
+                t.set(pid, f"monster{k}_{part}", base[party][f"monster{k}_{part}"])
+        self.report.setdefault("battles placed like another", {})[str(pid)] = party
 
     BATTLE_SCRIPT_DIR = "Assets/GameAssets/Serial/Res/Battle/BattleScript"
 

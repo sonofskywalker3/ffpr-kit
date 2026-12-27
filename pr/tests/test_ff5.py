@@ -175,6 +175,27 @@ class OutOfTheWall(unittest.TestCase):
         self.assertEqual([r["condition_id"] for r in groups.values() if r["group_id"] == haste], ["23"])
 
 
+class Placed(unittest.TestCase):
+    def test_three_where_the_party_had_room_for_one(self):
+        from types import SimpleNamespace as NS
+        import ff5_idmap
+        import port_ff5
+        row = lambda **kw: {f"monster{k}{p}": kw.get(f"m{k}{p}", "0") for k in range(1, 10)  # noqa: E731
+                            for p in ("", "_x_position", "_y_position", "_group")}
+        base = MonsterNames.Table({8: row(m2="5", m2_x_position="15", m4="6", m9="7", m9_y_position="10"), 9: row(m5="1"),
+                                   10: row(m1="5", m2="6", m3="7")})
+        new = MonsterNames.Table({p: dict(r) for p, r in base.items()})
+        port = port_ff5.Port.__new__(port_ff5.Port)
+        port.mm, port.gd, port.report = NS(table=lambda _t: new), NS(table=lambda _t: base), {}
+        port.idm = ff5_idmap.IdMap({"items": {}, "spells": {}, "content": {}, "monsters": {"0": 1, "1": 2, "2": 3},
+                                    "places": {"8": "2:12,9 4:6,0 9:5,12", "10": "1:1,1 2:1,2 3:1,3", "11": "2:12,9 4:6,0"}})
+        port.mod = NS(standing=lambda _f: [(7, 0), (2, 11), (12, 11)])
+        port.place_monsters(9, NS(shown=[0, 1, 2]))
+        self.assertEqual({k: v for k, v in new[9].items() if v not in ("0", 0)},
+                         {"monster4": 1, "monster9": 2, "monster2": 3, "monster2_x_position": "15", "monster9_y_position": "10"})
+        self.assertEqual(port.report["battles placed like another"], {"9": 8})
+
+
 class KnownBits(unittest.TestCase):
     """A monster's flags as the PR's groups, by members the game's own facts give."""
 

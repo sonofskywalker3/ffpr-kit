@@ -20,8 +20,10 @@ Every pair is scored; the build lists the weak ones.
 
 The map is built once on the dev PC; players never need a ROM (it ships as data).
 """
+import itertools
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -35,7 +37,7 @@ CONTENT_TYPE = IM.CONTENT_TYPE
 SONGS = range(87, 95)                   # the bard's songs
 SONG_ANCHOR = ("Requiem", "Requiem")    # the one song with the same name in both games (RPGe's, the PR's)
 SONG_SCORE = 6.0                        # placed by order inside the block (port_ff5.SPELL_TRUST takes it)
-KEYS = ("items", "spells", "monsters", "jobs", "shops", "pictures")
+KEYS = ("items", "spells", "monsters", "jobs", "shops", "pictures", "places")
 
 
 class IdMap(IM.IdMap):
@@ -51,6 +53,20 @@ class IdMap(IM.IdMap):
         """The PR monster with the picture of an SNES monster_gfx record, in its colors if one has them; or None."""
         same = {k: v for k, v in self.doc["pictures"].items() if k.startswith(gfx[:2].hex())}
         return self.monster(same.get(gfx.hex(), min(same.values()))) if same else None
+
+    def stand_like(self, points):
+        """The vanilla battle whose monsters stand most like these ([(x, y)] in SNES tiles): (its PR party, the party's
+        slot for each point), or None where no battle has as many."""
+        best = None
+        for party, places in self.doc["places"].items():
+            slots = [tuple(map(int, re.split("[:,]", p))) for p in places.split()]
+            if len(slots) != len(points):
+                continue
+            for order in itertools.permutations(slots):
+                off = sum(abs(x - a) + abs(y - b) for (a, b), (_s, x, y) in zip(points, order))
+                if best is None or (off, int(party)) < best[:2]:
+                    best = off, int(party), [s for s, _x, _y in order]
+        return best and best[1:]
 
 
 def load(path=PATH):
@@ -174,6 +190,16 @@ def build(rom_path=None, gd=None, verbose=True):
     for m in mons:
         if str(m.id) in out["monsters"]:
             out["pictures"].setdefault(m.gfx.hex(), m.id)
+
+    # where the monsters of a battle stand, for one the PR has no places for: {PR party: "PR slot:x,y ..."}, of the
+    # battles whose monsters are all different (which one is in which slot is then plain) and four at most
+    out["places"], parties = {}, {int(r["id"]): r for r in gd.table("monster_party")}
+    for f in g.formations():
+        row = parties.get(IdMap.PARTY_OF.get(f.id, f.id + 1), {})
+        slot = {int(row[f"monster{k}"]): k for k in range(1, 10) if int(row.get(f"monster{k}") or 0)}
+        ids = [out["monsters"].get(str(m)) for m in f.shown]
+        if 1 < len(ids) < 5 and len(set(ids)) == len(ids) and set(ids) == set(slot):
+            out["places"][str(row["id"])] = " ".join(f"{slot[i]}:{x},{y}" for i, (x, y) in zip(ids, g.standing(f)))
 
     # jobs: by name
     J = list(gd.table("job"))
