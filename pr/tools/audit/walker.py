@@ -303,9 +303,11 @@ def case_plays(case):
 
 
 def start_bits(records, marker, events):
-    """The flags the SNES run of a case's first recorded event started from (the marker's own bit cleared)."""
+    """The flags the SNES run of a case's first recorded event started from (the marker's own bit, if it is a flag, cleared)."""
     for e in events:
         bits = (records.get(e) or {}).get("start_bits")
+        if bits and marker is None:
+            return bits
         if bits:
             b = bytearray.fromhex(bits)
             b[marker >> 3] &= ~(1 << (marker & 7)) & 0xFF
@@ -979,6 +981,14 @@ def _ports(profile, only):
         yield profile.open(folder), folder in made
 
 
+def _name(profile, port, word=""):
+    """The batch's name: the port under the name its files carry (a Magicite folder's name is the port's), and a mark of
+    this checkout: another checkout's walk of the same port can be in the same machine's queue."""
+    work = os.path.abspath(os.path.join(profile.work, "walker")).lower()
+    return (f"walk-{profile.name if profile.build else port.name}{'-' + word if word else ''}-"
+            f"{hashlib.sha256(work.encode()).hexdigest()[:4]}")
+
+
 def _play(profile, port, workshop, machine, todo, bits, per_launch, dry, word="", dll=None, logs=(), blind=False):
     """The cases played on the port -> ({case id: lines}, the runner's last words, seconds, launches). logs: read, instead."""
     import shutil
@@ -987,10 +997,8 @@ def _play(profile, port, workshop, machine, todo, bits, per_launch, dry, word=""
         return _seen(logs), "", 0, len(logs)
     work = os.path.join(profile.work, "walker")
     os.makedirs(work, exist_ok=True)
-    # the port under the name its files carry (a Magicite folder's name is the port's), and a mark of this checkout:
-    # another checkout's walk of the same port can be in the same machine's queue
     build = profile.build
-    name = f"walk-{profile.name if build else port.name}{'-' + word if word else ''}-{hashlib.sha256(os.path.abspath(work).lower().encode()).hexdigest()[:4]}"
+    name = _name(profile, port, word)
     dest = os.path.join(work, "ports", port.name + ("-" + word if word else ""), profile.port_name)
     if build:
         holds(build.zip, port)
@@ -1031,14 +1039,15 @@ def _seen(logs):
 
 
 def walk(profile, evidence_path, workshop, machine, image_of, cache, only=None, limit=None, per_launch=150, dry=False,
-         say=print, events=(), triggers=(), recheck=False, dll=None, blind=False):
+         say=print, events=(), triggers=(), recheck=False, dll=None, blind=False, logs=()):
     """Every port's unwalked candidates played, port by port (a later port only plays what the earlier ones didn't
     settle: most findings are the base's, the same in every seed). image_of(port) -> the port's SNES ROM or None.
     events: SNES events to play as well, finding or not (each from the trigger the SNES comparison starts it at), set
     against the SNES's record; what the game did is printed and kept under "snes/asked/event:N". One given as a play
     (event_play) is answered as it says.
     recheck: only the confirmed scripts the audit no longer lists (recheck_cases), on every port asked for.
-    dll: a host build made already (host_dll's), not built again. blind: without a graphics device (batch)."""
+    dll: a host build made already (host_dll's), not built again. blind: without a graphics device (batch).
+    logs: the run logs of the batch that a dry walk wrote, played since: its cases are judged from them and nothing runs."""
     from . import gate
     work = os.path.join(profile.work, "walker")
     os.makedirs(work, exist_ok=True)
@@ -1083,6 +1092,9 @@ def walk(profile, evidence_path, workshop, machine, image_of, cache, only=None, 
         todo += extra
         for i, c in enumerate(todo):
             c["id"] = f"c{i:04d}"
+        if logs:
+            with open(os.path.join(work, _name(profile, port) + ".cases.json"), encoding="utf-8") as f:
+                todo = json.load(f)
         if not todo:
             say(f"walker: {port.name}: nothing to walk")
             continue
@@ -1098,7 +1110,7 @@ def walk(profile, evidence_path, workshop, machine, image_of, cache, only=None, 
         bits = {c["id"]: start_bits(of[c["id"]], marker, c["events"]) for c in todo if c["events"]}
         kinds = ", ".join(f"{k} {n}" for k, n in _count(c["kind"] for c in todo))
         say(f"walker: {port.name}: {len(todo)} case(s) ({kinds})")
-        seen, tail, took, launches = _play(profile, port, workshop, machine, todo, bits, per_launch, dry, dll=dll, blind=blind)
+        seen, tail, took, launches = _play(profile, port, workshop, machine, todo, bits, per_launch, dry, dll=dll, blind=blind, logs=logs)
         if dry:
             continue
         reads = read_bits(port)

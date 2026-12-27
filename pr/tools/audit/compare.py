@@ -485,12 +485,12 @@ def differences(seed, e, rec, vm, slots):
 
 
 def silent(seed, ev, vm):
-    """The lines a play showed that the package has no text for, of a game whose lines go by the map (lint checks the others)."""
+    """The lines a play showed that the package has no row for, of a game whose lines go by the map (lint checks the others)."""
     if not any("map_shift" in (spec[2] if len(spec) > 2 else {}) for row in ev.ops.values() for spec in row.get("args", [])):
         return []
     table = seed.pkg.get("dialog") or {}
     said = {int(t.split()[1]) for t in vm["trace"] if t.startswith("line ") and t.split()[1].isdigit()}
-    return sorted(d for d in said if not ((row := table.get(str(d))) and (row.get("text") or row.get("key") or row.get("keys"))))
+    return sorted(d for d in said if str(d) not in table)       # (a row with no text: the ROM's own line is empty)
 
 
 def skipped(rec, ops):
