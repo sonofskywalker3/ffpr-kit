@@ -90,6 +90,8 @@ static class Program
         Test("multiworld: a port's places (taken, closed, given by the plugin) and a save's record", MultiworldChecks.Room_Places);
         Test("multiworld: a session (offline checks, busy game, older save, goal)", MultiworldChecks.Session);
         Test("multiworld: the web host's room page", MultiworldChecks.WebRoom);
+        Test("PR scripts: the view goes with the party", PrScriptChecks.View);
+        Test("PR scripts: a block before all that gathered", PrScriptChecks.First);
         Test("battle ledger: the ring keeps the newest rows", LedgerChecks.Ring);
         Test("battle ledger: CSV cells, columns and notes", LedgerChecks.Csv);
         Test("bug report: zip names, the file plan, a log's tail", LedgerChecks.BundlePlan);
