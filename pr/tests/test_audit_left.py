@@ -20,7 +20,7 @@ import ff5_events as EV  # noqa: E402
 
 PARTY = (0, 1, 2, 3)                # Bartz, Lenna, Galuf, Faris
 WORLD, CASTLE, ROOM, CELLAR = 0, 90, 91, 92
-JOIN, LEAVE = ([c + n for n in EV.PARTY_NAMES] for c in (EV.PARTY_JOIN, EV.PARTY_LEAVE))
+JOIN, LEAVE = ([f"{EV.MEMBER} {way}{n}" for n in range(1, 6)] for way in "+-")
 
 
 def ram(at=CASTLE, party=PARTY, riding=0, vehicles=None, timer=None, hidden=False, dark=False, people=(0, 1), cell=(8, 8)):
@@ -235,10 +235,9 @@ class Commands(unittest.TestCase):
         return (name, *i, *s)
 
     def test_krile_takes_galufs_place(self):
-        self.assertEqual(EV.party_ops(bytes([4]), self.mn), [("SysCall", LEAVE[2]), ("SysCall", JOIN[4])])
-        self.assertEqual(EV.party_ops(bytes([0x84]), self.mn), [("SysCall", LEAVE[2]), ("SysCall", LEAVE[4])])
-        self.assertEqual(EV.party_ops(bytes([0x83]), self.mn), [("SysCall", LEAVE[3])])
-        self.assertEqual(EV.party_ops(bytes([0x0B]), self.mn), [("SysCall", JOIN[3])])
+        for b, call in ((4, JOIN[4]), (0x84, LEAVE[4]), (0x83, LEAVE[3]), (0x0B, JOIN[3])):
+            self.assertEqual(EV.party_ops(bytes([b]), self.mn), [("SysCall", call)])
+        self.assertEqual(EV.party_after(frozenset(PARTY), EV.party_call(JOIN[4])), {0, 1, 4, 3})
 
     def test_vehicles(self):
         rows = {0: [(1, "W", 0, 0, True)], 2: [(19, "W3", 1, 2, True)], 4: [(29, "Sea", 0, 0, True)], 221: [(299, "Sky", 9, 7, True)],
