@@ -85,21 +85,25 @@ def listed(words, last="and"):
     return words[0] if len(words) == 1 else f"{', '.join(words[:-1])}{',' if len(words) > 2 else ''} {last} {words[-1]}"
 
 
-def ailments(status, some="various status ailments"):
+def slashed(words, last=None):
+    return "/".join(w.removeprefix("the ").removeprefix("a ").removeprefix("instant ") for w in words)
+
+
+def ailments(status, some="various status ailments", say=listed):
     got = [AILMENTS[c] for c in sorted(FX.conditions(status))]
     if len(got) <= 3:
-        return listed(got) if got else ""
-    return f"{AILMENTS[FX.KO]} and {some}" if status & 0x80 else some
+        return say(got) if got else ""
+    return say([AILMENTS[FX.KO], some]) if status & 0x80 else some
 
 
-def kinds(mask, plural):
+def kinds(mask, plural, say=listed):
     names = [n for bit, n in SPECIES_NAMES.items() if mask & bit]
     if len(names) == 8:
-        return "all enemies" if plural else "all"
+        return "all enemies" if plural and say is listed else "all"
     if len(names) > 4:
         rest = [n for bit, n in SPECIES_NAMES.items() if not mask & bit]
-        return "all but " + listed([PLURAL.get(n, n + "s") for n in rest]) if plural else "all but " + listed(rest)
-    return listed([PLURAL.get(n, n + "s") for n in names] if plural else names)
+        return "all but " + say([PLURAL.get(n, n + "s") for n in rest]) if plural else "all but " + say(rest)
+    return say([PLURAL.get(n, n + "s") for n in names] if plural else names)
 
 
 class WholePort(Port):
@@ -196,7 +200,7 @@ class WholePort(Port):
 
     def class_jobs(self):
         """{SNES class: PR job}: the class number is the bit of the equipment masks (job_bits, learned from vanilla before the
-        id map becomes the mod's); class 15, Golbez's, has none."""
+        id map becomes the mod's); 15 is Golbez's, whom vanilla never lets in."""
         return {**self._job_bits, 15: 15}
 
     # --- texts ----------------------------------------------------------------------------------
@@ -508,35 +512,47 @@ class WholePort(Port):
                 self.skip(f"item {i} {x.name}: no description")
         self.log("; ".join(f"{k}: {len(self.mm.table(k).changed)} rows" for k in ("weapon", "armor", "item")))
 
+    HELP_LINE = 100                 # letters: the longest line of the PR's own help texts
+
     def facts(self, i):
-        """The second line of a piece of equipment's description: what its record does, in the remaster's phrases."""
+        """The second line of a piece of equipment's description: what its record does, in the remaster's phrases, or in fewer
+        words when that is longer than a line of the help window."""
+        for short in (False, True):
+            text = self.facts_said(i, short)
+            if len(text) <= self.HELP_LINE:
+                break
+        return text
+
+    def facts_said(self, i, short):
         it = self.item_records[i]
         e, es = it.equip, it.element_status
         if not e:
             return ""
         elem, status, sp = es.get("element", 0), es.get("status", 0), e["creatureType"]
         names = [ELEMENT_NAMES[a] for a in sorted(FX.elements(elem))]
+        say = slashed if short else listed
+        some = "ailments" if short else "various status ailments"
         out = []
         if it.kind == "weapon":
             if names:
-                out.append(f"{listed(names)} elemental")
+                out.append(f"{say(names)}{'' if short else ' elemental'}")
             if elem & FX.DRAINS:
                 out.append("absorbs HP")
             if status:
-                out.append(f"may cause {ailments(status)}")
+                out.append(f"{'causes' if short else 'may cause'} {ailments(status, some, say)}")
             if sp:
-                out.append(f"effective against {kinds(sp, True)}")
+                out.append(f"{'bane of' if short else 'effective against'} {kinds(sp, True, say)}")
             if e.get("spellCast"):
-                out.append(f"casts {self.spell_name(e['spellCast'])} when used in battle")
+                out.append(f"casts {self.spell_name(e['spellCast'])}{'' if short else ' when used in battle'}")
         else:
             if names:
-                out.append(f"{'nullifies' if elem & FX.VERY else 'halves'} {listed(names)} damage")
+                out.append(f"{'nullifies' if elem & FX.VERY else 'halves'} {say(names)}{'' if short else ' damage'}")
             if elem & FX.DRAINS:
                 out.append("absorbs elements")
             if sp:
-                out.append(f"resistant to {kinds(sp, False)} attacks")
+                out.append(f"{'resists' if short else 'resistant to'} {kinds(sp, False, say)}{'' if short else ' attacks'}")
             if status:
-                out.append(f"prevents {ailments(status)}")
+                out.append(f"prevents {ailments(status, some, say)}")
         text = "; ".join(out)
         return text[:1].upper() + text[1:] + "." if text else ""
 
@@ -804,23 +820,31 @@ class WholePort(Port):
             m["hidden"] = {0: False, 1: m["type"] == 1 and not any(x["type"] == 1 for x in out[:n]), 2: m["type"] > 0, 3: m["type"] == 2}[hide]
         return out[:8]
 
+    FLOOR = 148                     # the lowest the PR lets a monster stand (its Demon Wall); below that is the window
+
     def feet(self, f, m):
-        """The bottom centre of a member's picture, in pixels of the monster field."""
+        """The bottom centre of a member's picture, in pixels of the monster field; None: the ROM has no place for it (15, 15).
+        The SNES draws a tall boss on down behind its window; the PR stands it on the floor (Zemus: 184 there, 130 here)."""
         import ff4_art
         if not hasattr(self, "_pictures"):
             self._pictures = ff4_art.Pictures(self.mod.img.data)
             self._places = self.mod.img.read("monsterPosition")
         at, p = self._places[f["raw"]["monsterPosition"]][m["n"]], self._pictures.picture(m["slot"])
+        if (at["x"], at["y"]) == (15, 15):
+            return None
         w, h = (32, 32) if m["egg"] or p is None else (p.w, p.h)
-        return 8 * at["x"] + w / 2, 8 * at["y"] + h
+        return 8 * at["x"] + w / 2, min(8 * at["y"] + h, self.FLOOR)
 
     def layout_of(self, f, members):
-        """{PR slot: (member, x, y)}: each member in the free slot nearest its feet, moved to stand on them."""
+        """{PR slot: (member, x, y)}: each member in the free slot nearest its feet, moved to stand on them; one without a place
+        on a free slot's own point."""
         free, out = set(self.CELL_FEET), {}
-        for m in members:
-            fx, fy = self.feet(f, m)
+        for m in sorted(members, key=lambda m: (self.feet(f, m) is None, m["n"])):
+            fx, fy = self.feet(f, m) or self.CELL_FEET[5]
             k = min(sorted(free), key=lambda c: (self.CELL_FEET[c][0] - fx) ** 2 + (self.CELL_FEET[c][1] - fy) ** 2)
             free.discard(k)
+            if self.feet(f, m) is None:
+                fx, fy = self.CELL_FEET[k]
             out[k] = m, round((fx - self.CELL_FEET[k][0]) / self.OFFSET_PX[0]), round((fy - self.CELL_FEET[k][1]) / self.OFFSET_PX[1])
         return out
 
@@ -893,7 +917,7 @@ class WholePort(Port):
                     who = [m for m in left if row_of(m) == int(old[f"monster{k}"])]
                     x, y = int(old[f"monster{k}_x_position"]), int(old[f"monster{k}_y_position"])
                     at = self.CELL_FEET[k][0] + self.OFFSET_PX[0] * x, self.CELL_FEET[k][1] + self.OFFSET_PX[1] * y
-                    m = min(who, key=lambda m: sum((a - b) ** 2 for a, b in zip(self.feet(f, m), at)))
+                    m = min(who, key=lambda m: sum((a - b) ** 2 for a, b in zip(self.feet(f, m) or at, at)))
                     left.remove(m)
                     layout[k] = m, x, y
             else:
@@ -936,8 +960,9 @@ class WholePort(Port):
                     r["egg"] = True
                 if m["hidden"]:
                     r["hidden"] = True
-                    if not r["slot"]:                   # where it will stand
-                        k, (_, x, y) = next((k, v) for k, v in self.layout_of(f, members).items() if v[0] is m)
+                    if not r["slot"]:                   # where it will stand; without a place, where the first one did
+                        who = m if self.feet(f, m) else members[0]
+                        k, (_, x, y) = next((k, v) for k, v in self.layout_of(f, members).items() if v[0] is who)
                         r["place"] = [k, x, y]
             for name, on in (("boss_death", a & 2), ("lose_on", b & 2), ("characters", b & 0x10), ("transparent", b & 0x80),
                              ("moon", on_moon), ("still", i in lists["still"]), ("no_rewards", i in lists["no_rewards"])):

@@ -90,7 +90,7 @@ class Item:
     equip: dict = field(default_factory=dict)       # weaponArmorProperties fields
     use: dict = field(default_factory=dict)         # itemConsumable fields
     spell_power: int = 0
-    equip_mask: int = 0                             # characters (bit = character graphic) who can equip
+    equip_mask: int = 0                             # the classes (bit = class number) who can equip
     element_status: dict = field(default_factory=dict)
     description: str = ""
 
@@ -186,7 +186,8 @@ class Game:
         equip = self.img.read("weaponArmorProperties")
         use = self.img.read("itemConsumable")
         power = self.img.read("weaponSpellPower")
-        masks = self.img.read("itemEquipability")
+        # a bit for each of the 16 class numbers (menu/equip.asm CheckClassEquip); the asset list stops at vanilla's 14
+        masks = [int.from_bytes(r, "little") for r in self.img.records("itemEquipability")]
         es = self.img.read("attackElementStatus")
         desc = self.descriptions()
         out = []
