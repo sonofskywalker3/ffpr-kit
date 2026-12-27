@@ -120,7 +120,9 @@ def port(van, mod, tables, out_dir, log, profile):
         else:
             ent_src = ent
         doc = json.load(open(ent_src, encoding="utf-8"))
-        layer = next(l for l in doc["layers"] if l.get("name") == "UpperObject")
+        # the NPC layer: UpperObject, else GroundObject (rooms with one object layer: the Phantom Train's cars)
+        layer = next((l for l in doc["layers"] if l.get("name") == "UpperObject"), None) or \
+            next(l for l in doc["layers"] if l.get("name") == "GroundObject")
         npc = copy.deepcopy(template_npc())
         npc["id"] = max(o["id"] for l in doc["layers"] for o in (l.get("objects") or [])) + 1
         npc["name"] = m.get("label", f"{profiles.KEY_TAG} merchant")
