@@ -309,6 +309,14 @@ namespace PrKit.Events
             if (off) sentOff.Add(entity); else sentOff.Remove(entity);
         }
 
+        // an event shows or hides one: its own from then on
+        public static void Brought(int entity, bool on)
+        {
+            if (entity <= 0) return;
+            if (on) staged.Add(entity); else staged.Remove(entity);
+            SentOff(entity, !on);
+        }
+
         // An event is about to play an object: false when it isn't on the field (its NPC's switch is off), and the event
         // doesn't bring it on (`shows`). The game waits for a move of such an object for good, so its steps are made
         // here at once, unseen, as on the SNES. One it brings on is made ready for the script's Show.

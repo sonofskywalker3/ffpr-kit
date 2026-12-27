@@ -241,7 +241,11 @@ class People:
         """An object for each NPC in each room of its map (added: snes_event_common.AddedPeople). size(room name) -> cells."""
         for key, d in maps.items():
             m = int(key)
-            if E.is_world(m) or not d["rooms"]:
+            if E.is_world(m):
+                continue
+            pace = {p.slot: p.speed for p in self.of(m)}
+            d["npcs"] = [[*row[:5], pace.get(row[0], 0)] for row in d["npcs"]]        # (how long an event's step of theirs takes)
+            if not d["rooms"]:
                 continue
             for p in self.of(m):
                 self.tally["people"] += 1

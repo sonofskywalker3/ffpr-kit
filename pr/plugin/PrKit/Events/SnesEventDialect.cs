@@ -135,6 +135,11 @@ namespace PrKit.Events
         // An event plays in the game's own Event state, as the remaster's do: no minimap, button guide or talk bubble
         // ("event_state").
         public bool EventState;
+        // How long what a map object does lasts, in frames ("actors"; 0: the remaster's own times): a step or turn of an NPC of
+        // the slowest pace (each pace above halves it), a step of the party, and one while an event has it hurry. The looks
+        // of the poses, by their facing's number: an animation of the figure's, and which moment of it.
+        public int ActorFrames, PartyFrames, PartyFast;
+        public readonly Dictionary<int, (string Key, float Frame)> Poses = new Dictionary<int, (string, float)>();
         public bool EventKeepsSong;         // a room an event's warp loads doesn't start its own song: the one that plays goes on
 
         // A map that loads plays its own song (the package's Room.Song) unless this bit is set: the one that plays goes on.
@@ -255,6 +260,12 @@ namespace PrKit.Events
                         }
                         b.Tables[t.Name == "default" ? -1 : int.Parse(t.Name)] = rows.ToArray();
                     }
+            }
+            if (e.TryGetProperty("actors", out var ac))
+            {
+                d.ActorFrames = Int(ac, "npc", 0); d.PartyFrames = Int(ac, "party", 0); d.PartyFast = Int(ac, "party_fast", d.PartyFrames);
+                if (ac.TryGetProperty("poses", out var poses))
+                    foreach (var p in poses.EnumerateObject()) d.Poses[int.Parse(p.Name)] = (p.Value[0].GetString(), p.Value[1].GetSingle());
             }
             if (e.TryGetProperty("operand_actions", out var oa))
             {

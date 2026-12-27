@@ -39,6 +39,7 @@ namespace PrKit.Events
             try
             {
                 Host.Pump();
+                SnesActors.Update();
                 if (Vm.Running) Vm.Tick();
                 else if (finishing && Host.Idle)
                 {
@@ -46,6 +47,7 @@ namespace PrKit.Events
                     if (!Host.Returned(Vm)) return;
                     finishing = false;
                     Host.EndEventState();
+                    SnesActors.Ended();
                     SnesEventPrHost.AfterEvent?.Invoke();
                     Kit.Info($"[snesev] done: {Vm.Steps} instructions, {Host.Scripts} PR scripts" + (Vm.Error != null ? $", error {Vm.Error}" : ""));
                     SnesEventRouter.EventDone(Vm.Error == null ? Host.Landing : null);
@@ -57,6 +59,7 @@ namespace PrKit.Events
                 Vm.Stop("exception");
                 finishing = false;
                 Host.EndEventState();
+                SnesActors.Ended();
                 try { SnesEventPrHost.AfterEvent?.Invoke(); }
                 catch (Exception e2) { Kit.Warn($"[snesev] {e2.Message}"); }
             }
@@ -162,6 +165,10 @@ namespace PrKit.Events
             FieldTint.Enable(h, loaded);       // an event's color over the room and not the people
             TaughtSpells.Enable(h, loaded);    // a spell an event writes into a character's list, whoever is there
             NamingWindow.Enable(h);            // the field takes no input behind the window that names a character
+            SnesActors.Enable(h, loaded);      // the people of a scene, in the SNES game's own time
+#if PRKIT_PORTS
+            PartyFigure.Enable(h, loaded);     // who walks for the party while a scene plays
+#endif
             MissingActors.Enable(h, loaded);   // a translated scene's extra the room hasn't loaded is left out
 #if FF4_BUILD || FF5_BUILD || FF6_BUILD
             FieldShops.Enable(h, loaded);

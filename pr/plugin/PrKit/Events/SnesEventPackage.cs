@@ -41,11 +41,12 @@ namespace PrKit.Events
         // another's room; its NPCs show only while that room stands for their SNES map and their show bit is set
         // (a game whose port places all its people says more of them, for SnesPeople: Rank and Away: one look of an NPC who is
         // the Rank-th of those who are away, shown while that one is `People` row Away, -1 nobody; Follows: a picture that is
-        // there while that entity is, or with Tiles the room's own at X, Y, played to its end while it is; Pose: the animation it holds; Ground, Speed: a wanderer's cells and pace)
+        // there while that entity is, or with Tiles the room's own at X, Y, played to its end while it is; Pose: the animation it holds; Ground, Speed: a wanderer's cells and pace; Thing: it has no sides, only its
+        // picture; Facing: the SNES game's number of the way it faces all the same)
         public sealed class AddedNpc
         {
-            public int SnesMap, Npc, ShowBit, Entity, Rank = -1, Away = -1, Follows, Ground = -1, Speed, X, Y;
-            public bool Tiles, Unseen;
+            public int SnesMap, Npc, ShowBit, Entity, Rank = -1, Away = -1, Follows, Ground = -1, Speed, X, Y, Facing;
+            public bool Tiles, Unseen, Thing;
             public string Pose;
         }
         // package "people": the event flag of each one who can be away, in the order the game counts them, and the wanderers'
@@ -128,7 +129,7 @@ namespace PrKit.Events
             public bool Gated => Role == TriggerRole.Gated;
             public bool StandIn => Role == TriggerRole.StandIn;
         }
-        public sealed class Npc { public int Index, X, Y, Event, ShowBit; }
+        public sealed class Npc { public int Index, X, Y, Event, ShowBit, Speed; }      // (Speed: its pace, 0 the slowest)
         // an SNES map: its first PR room (PrMap, PrName, Entities: phase 1's form), all its PR rooms, and its own
         // triggers from the ROM's tables (entrance event, tile events, NPC talk events)
         public sealed class Room
@@ -426,7 +427,8 @@ namespace PrKit.Events
                         foreach (var t in tl.EnumerateArray()) room.Tiles[(t[0].GetInt32(), t[1].GetInt32())] = t[2].GetInt32();
                     if (x.Value.TryGetProperty("npcs", out var np))
                         foreach (var t in np.EnumerateArray())
-                            room.Npcs.Add(new Npc { Index = t[0].GetInt32(), X = t[1].GetInt32(), Y = t[2].GetInt32(), Event = t[3].GetInt32(), ShowBit = t[4].GetInt32() });
+                            room.Npcs.Add(new Npc { Index = t[0].GetInt32(), X = t[1].GetInt32(), Y = t[2].GetInt32(), Event = t[3].GetInt32(), ShowBit = t[4].GetInt32(),
+                                                    Speed = t.GetArrayLength() > 5 ? t[5].GetInt32() : 0 });
                     if (x.Value.TryGetProperty("rooms", out var rs))
                         foreach (var r in rs.EnumerateArray())
                         {
@@ -534,7 +536,8 @@ namespace PrKit.Events
                         l.Add(new AddedNpc { SnesMap = v.GetProperty("snes_map").GetInt32(), Npc = v.GetProperty("npc").GetInt32(),
                                              ShowBit = v.GetProperty("show_bit").GetInt32(), Entity = v.GetProperty("entity").GetInt32(),
                                              Rank = Int("rank", -1), Away = Int("away", -1), Follows = Int("follows", 0), Ground = Int("ground", -1),
-                                             Speed = Int("speed", 0), X = Int("x", 0), Y = Int("y", 0),
+                                             Speed = Int("speed", 0), X = Int("x", 0), Y = Int("y", 0), Facing = Int("facing", 2),
+                                             Thing = v.TryGetProperty("thing", out var th) && th.ValueKind == JsonValueKind.True,
                                              Tiles = v.TryGetProperty("body", out var body) && body.GetString() == "tiles", Unseen = body.ValueKind == JsonValueKind.String && body.GetString() == "spot",
                                              Pose = v.TryGetProperty("pose", out var pose) ? pose.GetString() : null });
                     }

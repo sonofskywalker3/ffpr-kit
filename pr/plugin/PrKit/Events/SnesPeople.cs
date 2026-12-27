@@ -27,6 +27,8 @@ namespace PrKit.Events
         static readonly Dictionary<IntPtr, Walker> walkers = new Dictionary<IntPtr, Walker>();
         static readonly Dictionary<int, FieldEntity> posed = new Dictionary<int, FieldEntity>();
         static readonly HashSet<int> stand = new HashSet<int>();                      // wanderers an event moved
+        static readonly Dictionary<int, int> things = new Dictionary<int, int>();     // who has no sides -> the facing they count as
+        static readonly Dictionary<int, Vector3> apart = new Dictionary<int, Vector3>();   // a picture that follows an object: how far from it
         static readonly Dictionary<int, bool> broken = new Dictionary<int, bool>();   // tiles that follow an object (their row's entity): played?
         static bool hooked, dressed;
         static Harmony own;
@@ -37,12 +39,13 @@ namespace PrKit.Events
         {
             if (visit == revision) return;
             visit = revision;
-            bodies.Clear(); walkers.Clear(); posed.Clear(); stand.Clear(); broken.Clear();
+            bodies.Clear(); walkers.Clear(); posed.Clear(); stand.Clear(); broken.Clear(); things.Clear(); apart.Clear();
             dressed = false;
             if (!p.Added.TryGetValue(prMap, out var list)) return;
             var room = p.ByPrMap(prMap, snesMap)?.Pr;
             foreach (var a in list)
             {
+                if (a.Thing || a.Unseen) things[a.Entity] = a.Facing;
                 if (a.Rank < 0 || a.SnesMap != snesMap || p.BodyOf(a.Rank, SnesEventRunner.State) != a.Away) continue;
                 bodies.Add(a.Entity);
                 int obj = (SnesEventRunner.Dialect?.NpcFirst ?? 0) + a.Npc;
@@ -55,6 +58,9 @@ namespace PrKit.Events
 
         // an event moves the object: a wanderer goes no way of its own any more
         public static void Moved(int entity) => stand.Add(entity);
+
+        // the facing of an object that has no sides (null: somebody who has)
+        public static int? Thing(int entity) => things.TryGetValue(entity, out int f) ? f : null;
 
         // each frame on the field
         public static void Update(SnesEventPackage p, int prMap)
@@ -88,7 +94,7 @@ namespace PrKit.Events
             if (Time.frameCount % 6 == 0)
                 foreach (var (id, e) in posed)
                 {
-                    if (e == null || e.gameObject == null || !e.gameObject.activeInHierarchy || stand.Contains(id)) continue;
+                    if (e == null || e.gameObject == null || !e.gameObject.activeInHierarchy) continue;
                     string pose = list.Find(x => x.Entity == id).Pose;
                     if (e.GetCurrentAnimKey() != pose) e.CueAnimation(pose);
                 }
@@ -114,7 +120,13 @@ namespace PrKit.Events
                 }
                 int id = e.Property?.EntityId ?? 0;
                 var a = id > 0 ? list.Find(r => r.Entity == id && r.Follows > 0) : null;
-                if (a != null && e.gameObject.activeSelf != there.Contains(a.Follows)) e.gameObject.SetActive(there.Contains(a.Follows));
+                if (a == null) continue;
+                if (e.gameObject.activeSelf != there.Contains(a.Follows)) e.gameObject.SetActive(there.Contains(a.Follows));
+                FieldEntity led = null;
+                foreach (var o in fc.entityList) if (o?.Property != null && o.Property.EntityId == a.Follows) { led = o; break; }
+                if (led == null) continue;
+                if (!apart.TryGetValue(id, out var off)) apart[id] = off = e.transform.position - led.transform.position;
+                if ((led.transform.position + off - e.transform.position).sqrMagnitude > .01f) e.transform.position = led.transform.position + off;
             }
         }
 
