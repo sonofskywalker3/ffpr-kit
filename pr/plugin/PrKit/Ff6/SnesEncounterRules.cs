@@ -52,6 +52,8 @@ namespace PrKit.Ff6
         // other maps (PR map, its set) -> the set to fight
         public Dictionary<(int, int, int), int> WorldPlaceSet;
         public Dictionary<(int, int), int> MapPlaceSet;
+        // a battle a scene starts that may be one of several (an event group with the mark): its party -> theirs
+        public Dictionary<int, int[]> EventGroups;
         public string Name = "vanilla";
 
         public static SnesEncounterRules Vanilla => new SnesEncounterRules();
@@ -123,6 +125,24 @@ namespace PrKit.Ff6
             return MapPlaceSet != null && MapPlaceSet.TryGetValue((s.MapId, s.Set), out int m) ? m : 0;
         }
 
+        // a scene's party slots with each marked one drawn (pick(n): 0 to n - 1), or null where none is marked
+        public int[] DrawEvent(IReadOnlyList<int> parties, Func<int, int> pick)
+        {
+            if (EventGroups == null || parties == null) return null;
+            int[] drawn = null;
+            for (int i = 0; i < parties.Count; i++)
+            {
+                if (!EventGroups.TryGetValue(parties[i], out var ids) || ids.Length == 0) continue;
+                if (drawn == null)
+                {
+                    drawn = new int[parties.Count];
+                    for (int k = 0; k < drawn.Length; k++) drawn[k] = parties[k];
+                }
+                drawn[i] = ids[pick(ids.Length)];
+            }
+            return drawn;
+        }
+
         // The chance a step ends in a battle at this danger, and the mean steps from 0 to a battle at a
         // rate (offline checks: tests, the log)
         public double BattleChance(int danger)
@@ -149,7 +169,8 @@ namespace PrKit.Ff6
 
         // the mod's data ({"name", "world_rates", "map_rates", "roll": {"add", "range"}, "world_zones":
         // {"1": [64], "2": [64]}, "foot_group": {"1": {"foot": group}}, "set_codes": {"set": code}, "map_codes":
-        // {"PR map": code}, "place_sets": {"world": {"1": {"zone": {"set": set}}}, "maps": {"PR map": {"set": set}}}})
+        // {"PR map": code}, "place_sets": {"world": {"1": {"zone": {"set": set}}}, "maps": {"PR map": {"set": set}}},
+        // "event_groups": {"party a scene starts": [the parties it may be]}})
         public static SnesEncounterRules Parse(JsonElement e)
         {
             var r = new SnesEncounterRules();
@@ -198,6 +219,12 @@ namespace PrKit.Ff6
                         if (int.TryParse(m.Name, out int map))
                             foreach (var (set, to) in IntMap(m.Value)) r.MapPlaceSet[(map, set)] = to;
                 }
+            }
+            if (e.TryGetProperty("event_groups", out var eg) && eg.ValueKind == JsonValueKind.Object)
+            {
+                r.EventGroups = new Dictionary<int, int[]>();
+                foreach (var g in eg.EnumerateObject())
+                    if (int.TryParse(g.Name, out int party)) r.EventGroups[party] = Ints(g.Value, g.Value.GetArrayLength());
             }
             return r;
         }

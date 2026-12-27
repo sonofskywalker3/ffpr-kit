@@ -817,6 +817,10 @@ static class Program
         var sixteen = Enumerable.Range(0, 16).Select(i => (100 + i, i < 12 ? 80 : 16)).ToArray();
         Eq(1024, PrKit.Ff6.SnesEncounterRules.Total(sixteen), "sixteen parties");
         Eq(16, Enumerable.Range(0, 1024).Select(x => PrKit.Ff6.SnesEncounterRules.Draw(sixteen, x)).Distinct().Count(), "each of the sixteen comes");
+        var ev = PrKit.Ff6.SnesEncounterRules.Parse(System.Text.Json.JsonDocument.Parse("{\"event_groups\": {\"66\": [66, 2066, 2067], \"67\": [2070]}}").RootElement);
+        Eq("2067 2070 0 0", string.Join(" ", ev.DrawEvent(new[] { 66, 67, 0, 0 }, n => n - 1)), "a scene's two parties, each drawn from its own");
+        Eq(true, ev.DrawEvent(new[] { 5 }, n => 0) == null, "a scene's own battle stays");
+        Eq(true, r.DrawEvent(new[] { 66 }, n => 0) == null, "no event groups");
     }
 
     // a mod's (its ROM, tools/port_encounter_rates.py): the roll 4 + random x 233 / 256, so no battle until

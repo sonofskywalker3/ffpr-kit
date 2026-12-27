@@ -402,7 +402,9 @@ Sixteen battles (2026-12-27, `pack_draws`): a pack entry with bit 15 stands for 
 each as likely (C2/310F takes the bit off and adds a random 0-3). Vanilla marks one pack (112; the PR's set 290 holds its
 sixteen battles) and a mod can mark any (BNW 9, a randomizer nearly all), so a set gets up to 16 parties, their weights in
 the mod's odds times 4 (times 12 where a next formation has no monster and can't come). `SnesEncounters` draws against the
-weights' sum. Until then such a place fought only the four formations named. A group an event names ignores the mark still.
+weights' sum. Until then such a place fought only the four formations named. A group an event names
+can carry the mark too (`event_groups`: {the party a scene starts: the parties it may be}); a mod whose groups do calls
+`SnesEncounters.PatchEventGroups`, which draws as the script starts the battle.
 Rates (tools/port_encounter_rates.py -> the mod's data -> the kit's PrKit/Ff6/SnesEncounters.cs, the SNES
 danger counter on the PR's steps): the rate tables C0/C29F and C0/C2BF, the battle roll (C0/C48C; BNW
 4 + random x 233 / 256), world codes per zone (CF/5800, CF/5840) and the cell's terrain group from its
