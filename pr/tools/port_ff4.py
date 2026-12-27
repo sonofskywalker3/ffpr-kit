@@ -497,13 +497,20 @@ class Port(SnesPort):
                         slot_votes.setdefault(f, Counter())[k] += 1
         slot = {f: v.most_common(1)[0][0] for f, v in slot_votes.items()}
         self.report["fits"]["character equipment slots"] = slot
+        # a slot left empty holds the PR's own "nothing" item of that slot: a 0 there stops the first command of a battle
+        bare = {k: Counter(int(base[self.idm.character(c.id)][f"content_id{k}"]) for c in vr
+                           if self.idm.character(c.id) in base.rows and c.e.get(f, 0) in self.van.layout.nothing) for f, k in slot.items()}
+        empty = {k: v.most_common(1)[0][0] for k, v in bare.items() if v}
+        if not self.same_items:         # an item id that means another thing now must not land in an armor slot
+            self.skip("start equipment: the mod's item ids are not tied yet")
+            slot = {}
         for v, m in zip(vr, mr):
             pid = self.idm.character(v.id)
             if pid not in t.rows:
                 continue
             for f, k in slot.items():
                 if m.e.get(f) != v.e.get(f):
-                    cid = self.content_of_item(m.e.get(f, 0))
+                    cid = self.content_of_item(m.e.get(f, 0)) or empty.get(k)
                     if cid is None:
                         self.skip(f"character {v.id} {f}: item {m.e.get(f)} has no PR row")
                         continue
@@ -698,7 +705,8 @@ class Port(SnesPort):
     def port_events(self):
         """The mod's own events for the kit's event VM (tools/ff4_events.py): event_vm.json beside the port, with FF IV's
         dialect as event_dialect.json (SnesEventHost loads both from the installed port; players need no ROM). Lines
-        play under the port's own keys (port_dialogue); the VM runs the triggers of the maps the mod changed."""
+        play under the port's own keys (port_dialogue); the VM runs every trigger, person and exit, New Game included
+        (own="all"), so the PR's battle scripts of its own scenes go too: their fights are the mod's now."""
         import ff4_events as EV
         mod = self.mod.img.data
         van = self.van.img.data
@@ -711,17 +719,31 @@ class Port(SnesPort):
                 c = None
             if c:
                 items[i] = c
-        pkg = EV.package(mod, self.name, vanilla=van, own="changed",
-                         dialog_key=lambda key: dialogue_key(self.name, key), parties=parties, items=items)
+        import ff4_song_map as SM
+        songs, sounds = SM.load()
+        pkg = EV.package(mod, self.name, vanilla=van, own="all",
+                         dialog_key=lambda key: dialogue_key(self.name, key), parties=parties, items=items,
+                         songs=songs, sounds=sounds, ambience=SM.AMBIENCE)
         rom = EV.Rom(mod, van)
         pkg["dialect"] = "event_dialect.json"
+        self.added_npcs(pkg["added"])
+        self.added_points(pkg["added_points"])
+        t = self.mm.table("monster_party")
+        scripted = [i for i, r in t.rows.items() if r["script_name"] not in ("", "0")]
+        for i in scripted:
+            t.set(i, "script_name", 0)
+        self.set_start(pkg["start"])
+        self.mm.write()              # (this stage runs after the tables' write)
+        self.report["start"] = pkg["start"]
+        self.log(f"start: New Game on PR map {pkg['start']['map']} point {pkg['start']['point']}, then event "
+                 f"{pkg['start']['event']:#x} (SNES map {pkg['start']['snes_map']}); {len(scripted)} parties lose the "
+                 f"battle scripts of the PR's own scenes")
         os.makedirs(self.out, exist_ok=True)
         EV.write_json(os.path.join(self.out, "event_vm.json"), pkg)
         EV.write_json(os.path.join(self.out, "event_dialect.json"), EV.dialect(rom.ext))
         trig = sum(len(r["triggers"]) for m in pkg["maps"].values() for r in m["rooms"])
         self.report["events"] = {"owned_maps": len(pkg["owned"]), "events": len(pkg["events"]), "entries": len(pkg["entries"]),
-                                 "routed_triggers": trig, "warps": len(pkg["warps"]), "moved_tables": rom.moved,
-                                 "commands": rom.notes}
+                                 "routed_triggers": trig, "warps": len(pkg["warps"]), **pkg["notes"]}
         self.log(f"events: {len(pkg['owned'])} SNES maps on the VM, {trig} routed triggers, {len(pkg['warps'])} warps; "
                  f"moved {rom.moved}; {rom.notes}")
 
