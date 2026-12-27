@@ -14,6 +14,7 @@ Needs BepInEx 6 (IL2CPP) and Magicite in the game first (the README says so).
 """
 import collections
 import hashlib
+import json
 import os
 import zipfile
 
@@ -97,6 +98,18 @@ def game_files_in(entries, vanilla):
     return hits
 
 
+def mixed_rooms(entries):
+    """The rooms whose tilemap names more than one tile sheet: the game draws a room from its first alone, so the others'
+    tiles would show as wrong ones (tools/one_sheet.py puts such a room on one sheet)."""
+    out = []
+    for src, name in entries:
+        if name.endswith("/tilemap.json"):
+            with open(src, encoding="utf-8-sig") as fh:
+                if len(json.load(fh).get("tilesets") or ()) > 1:
+                    out.append(name.split("/")[-2])
+    return out
+
+
 def runs_setup(m):
     """The plugin's DLL names its player_setup script (it runs it on the player's machine)."""
     needle = m.player_setup.encode("utf-16-le")     # .NET string literals are UTF-16
@@ -140,6 +153,10 @@ def package(mod_id, out=None, root=PR):
         entries += _tree(m.path(src), f"{m.data_dir or plugin}/{name}", leave_out=leave)
     if m.magicite and m.package_magicite:
         entries += _tree(m.path(m.magicite), magicite, m.magicite_skip)
+    mixed = mixed_rooms(entries)
+    if mixed:
+        print(f"package: WARNING: {m.name}: {len(mixed)} rooms name more than one tile sheet, and the game draws a room "
+              f"from one, so they show wrong tiles: {', '.join(mixed[:8])} (one_sheet.lower, MODDING.md)")
     vanilla = m.game.vanilla
     if os.path.isdir(vanilla):
         hits = game_files_in(entries, vanilla)

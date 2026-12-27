@@ -374,7 +374,11 @@ it out), and `python tools/mod_maps.py MOD.sfc [--json report.json] [--build OUT
 - A mod's own rooms and rules go in a subclass: `tools/ted_maps.py`'s Builder is T-Edition's (its location
   names, its rooms that replace vanilla rooms, Falcon and Ultima fixes, its events).
 - A redrawn cell takes a tile of the map's own atlases first, then of its group's others, which join the map's
-  tilesets. A cell no rule has a tile for takes the nearest one of its wall or floor.
+  tilesets. **The game draws a room from its first tileset alone** (`MapTileGroupData.TileTexture`; none of its own rooms
+  names two), so a mod's build ends with `one_sheet.lower(folder, room colors file, {PR map: map id})`: it puts each such
+  room on one sheet, moves the numbers in the room's scripts along, and writes into the room colors file which tiles of
+  the other sheets go to squares the room's own leaves empty (`RoomColors` copies them there while the room is up). The
+  packager warns of a room that still has two tilesets. A cell no rule has a tile for takes the nearest one of its wall or floor.
 - Not yet: a new room's random battles and song wait for the encounter and music steps to name a monster set and BGM
   (`map_extra`). A whole new room on a vanilla slot is drawn over the PR map's area, and that map's own doors and
   arrivals stay where the PR had them.
@@ -406,7 +410,7 @@ castle, without drawing a tile. The remaster's tiles are painted, one atlas for 
 - What no rule knows, a mod sets by hand: `Builder.adjust_patch` (a copied room's cells) and `adjust_convert`.
 - **In the plugin** (FF IV, V, VI): `RoomColors.Install(harmony, file)` once and `RoomColors.Tick()` every frame. The
   atlases are repainted in place on the GPU (`PrKit/PaintedTextures.cs`) while the party is in such a room, and put back
-  in the next. No picture ships. An add-on with room art of its own leaves a room to the mod while
+  in the next. A room's `tiles` (the entry above) are copied in first. No picture ships. An add-on with room art of its own leaves a room to the mod while
   `ArtClaims.By(ArtClaims.OfRoom(map))` names one.
 - By tile sheet instead (`sheets` in the same file; `tools/ff6_palettes.py` writes it): every map that draws with a sheet
   takes its change, with the sheet's animated colors, the pictures behind and before the map and the water's color. For a
@@ -491,6 +495,9 @@ port gets it):
 - NPC visibility: setting an untied NPC show bit (300-6FF) shows or hides the NPC's PR entity in
   the room (`npc_show_bits`, `untied`); hiding or deleting an NPC the PR room has no entity for is
   nothing, and showing one records it in `needs_npcs` for the builder to add.
+- The room's colors (50-57, 60, 61): `snes_tints.py` keeps what the commands have made of each palette color and the script
+  gets the one `ColorFade` closest to it: a loop of steps is one fade of the same length, a change to a few palettes or
+  to the people alone shows nothing, 55 flashes in its own color.
 - Tile changes (73/74/75): a change over a TileAnimRegion cues it, a change the PR map already
   shows is nothing, any other becomes `SysCall "KIT:tiles px,py=sx,sy[:attr] ..."` (`tiles_command`,
   `tiles_call`: cells copied from the same PR map, `snes_rooms.tile_plan`, with the cell's collision
