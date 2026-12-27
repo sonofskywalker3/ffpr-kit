@@ -66,7 +66,7 @@ namespace PrKit.Events
     {
         const int Segment = 256, Segments = 4;
 
-        sealed class Picture
+        internal sealed class Picture
         {
             public byte[] Bits;
             public int[] Story = new int[Segment * Segments], Chests = new int[Segment * Segments];
@@ -119,7 +119,7 @@ namespace PrKit.Events
         static DataStorage.Category Story(int seg) => (DataStorage.Category)seg;         // kScenarioFlag1-4
         static DataStorage.Category Chest(int seg) => (DataStorage.Category)(4 + seg);   // kTreasureFlag1-4
 
-        static Picture Take()
+        internal static Picture Take()
         {
             var p = new Picture();
             var s = SnesEventRunner.State;
@@ -165,7 +165,7 @@ namespace PrKit.Events
             return p;
         }
 
-        static void Differ(Picture a, Picture b, List<string> o)
+        internal static void Differ(Picture a, Picture b, List<string> o)
         {
             for (int i = 0; i < Math.Min(a.Bits.Length, b.Bits.Length) * 8; i++)
             {
@@ -283,7 +283,7 @@ namespace PrKit.Events
         }
 
         // nothing of a scene left: no fight, no VM event, no script, the field the player's
-        static string Busy()
+        internal static string Busy()
         {
             if (Harness.InBattle && !Harness.StaleBattle()) return "a battle";
             if (NamingWindow.IsOpen) return "the window that names a character";
@@ -425,7 +425,7 @@ namespace PrKit.Events
             SnesEventRunner.ToFloor(fc, from);
         }
 
-        static bool Shows(FieldEntity e) => e.gameObject == null || e.gameObject.activeInHierarchy;
+        internal static bool Shows(FieldEntity e) => e.gameObject == null || e.gameObject.activeInHierarchy;
 
         // the tilemap cell an object of the field stands on
         static (int X, int Y) CellOf(Last.Map.FieldController fc, FieldEntity e) => SnesEventRunner.CellOf(fc, e.transform.position);

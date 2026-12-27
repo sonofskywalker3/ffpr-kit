@@ -1,0 +1,94 @@
+"""The story runner (tools/audit/story.py): a route read, its batch, the verdict on what the game wrote down.
+
+    python -m unittest tests.test_story_run -v
+"""
+import os
+import sys
+import tempfile
+import types
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools"))
+from audit import story  # noqa: E402
+
+ROUTE = """
+# a comment
+seed 7
+def shard
+do press menu
+free -> 656, loose
+leg one The first
+ride
+fly10,20          # there
+c5,6 side=below -> 203, fight, key Bell
+use shard
+leg two
+e4/5 answer 0 1 -> item 12 1
+"""
+PORT = types.SimpleNamespace(table=lambda name: {})
+NAMES = {"key Bell": "bit +1BF"}
+
+
+def log(*lines):
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "run.log")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines))
+        return story.read_log(path)
+
+
+class StoryRun(unittest.TestCase):
+    def test_a_route_is_read(self):
+        r = story.Route(ROUTE)
+        self.assertEqual(r.settings, {"seed": "7"})
+        self.assertEqual([x.id for x in r.legs], ["one", "two"])
+        one, two = r.legs
+        self.assertEqual([s.id for s in one.stops], ["one.1", "one.2", "one.3", "one.4"])
+        self.assertIsNone(one.stops[0].wants)
+        self.assertEqual(one.stops[2].wants, ["203", "fight", "key Bell"])
+        self.assertEqual(one.stops[2].options, ["side=below"])
+        self.assertEqual(one.steps[3], "press menu")
+        self.assertEqual(two.stops[0].answers, [0, 1])
+        self.assertEqual(two.stops[0].wants, ["item 12 1"])
+
+    def test_a_wrong_line_is_said(self):
+        for text in ("leg a\nx5,6", "leg a\nc5,6 fast", "leg a\nleg a", "leg a\nuse none"):
+            with self.assertRaises(ValueError):
+                story.Route(text)
+
+    def test_the_batch_goes_on_from_the_runs_own_save(self):
+        r = story.Route(ROUTE)
+        whole = story.batch("s", r, ["newgame"], ["load SLOT title"], ["fixture heal"], "C:/shots", {"run": {"game": "ff5"}})
+        first, one, two = whole["runs"][0]["requests"]
+        self.assertEqual(first["steps"][0], "newgame")
+        self.assertEqual(first["steps"][-1], "fixture heal")
+        self.assertEqual(one["steps"][-2:], ["shot C:/shots/one.png 1280", "save 1"])
+        self.assertEqual(two["steps"][-1], "save 2")
+        self.assertIn("snesev answer 0 1", two["steps"])
+        self.assertEqual(two["steps"][-4], "snesev answer")
+        later = story.batch("s", r, ["newgame"], ["load SLOT title"], ["fixture heal"], "C:/shots", {}, first="two")["runs"][0]["requests"]
+        self.assertEqual(later[0]["steps"][0], "load 1 title")
+        self.assertNotIn("fixture heal", later[0]["steps"])
+        self.assertEqual(len(later), 2)
+
+    def test_a_stop_is_judged_by_what_it_was_to_do(self):
+        r = story.Route(ROUTE)
+        seen = log("[Info :x] [play] play done one.3 | from 202 5,7; way 3; bit +1BF; battle; song 12; at 204 5,6; seconds 9.1",
+                   "[Error  : Unity] NullReferenceException", "[Info :x] [play] play failed two.1 | absent e4/5; from 204 5,6")
+        bad, look = story.judge(PORT, r.legs[0].stops[2], seen["one.3"], NAMES)
+        self.assertEqual(bad, ["the party is on PR map 204, not 203", "its battle never came to its end"])
+        self.assertFalse(look)
+        self.assertEqual(story.judge(PORT, r.legs[1].stops[0], seen["two.1"], NAMES)[0], ["absent e4/5"])
+
+    def test_what_nobody_asked_for_is_a_fault(self):
+        r = story.Route("leg a\nc1,1 -> 5\nc2,2")
+        seen = log("[play] play done a.1 | from 4 1,2; way none; party -3; screen faded out; player hidden; song 0; at 5 1,1; seconds 1",
+                   "[play] play done a.2 | from 5 1,1; way 2; battle; song 3; at 5 2,2; seconds 1")
+        bad, look = story.judge(PORT, r.legs[0].stops[0], seen["a.1"], {})
+        self.assertEqual(bad, ["the party changed: party -3", "screen faded out", "player hidden"])
+        self.assertEqual(look, ["no song plays", "no way on foot to where it starts (from 4 1,2)"])
+        self.assertEqual(story.judge(PORT, r.legs[0].stops[1], seen["a.2"], {})[0][0], "1 battle(s) nobody asked for")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -390,6 +390,41 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
   monsters: the first port kept the game's attack count on 79 of a seed's bosses, and nobody had noticed.
 - **Results**: `build/audit/fights/results.json`, `fights.md` (the table), `shots/<seed>/<case>.png`.
 
+## The story run
+
+The walker and the fight runner start each case from a state of their own. What an earlier scene leaves behind (a member
+missing, a vehicle on the wrong shore, a song, a dark screen, a door shut from the inside) only shows when nothing is put
+back. `tools/audit/story.py` plays one seed from New Game to its end, in an order a player can follow, as one game: the
+party, the items, the flags, the vehicles and the story carry over, and it loads no save but its own.
+
+It skips the walking. At each stop `snesev play` (plugin/PrKit/Events/SnesEventStory.cs) puts the party on a cell beside the
+target and then takes the last step, or turns and presses the action key, for real: the game itself starts the event, opens the
+door, boards the ship. Maps are changed only that way. The stops of a leg are lines of a route file (the grammar is at the top
+of story.py):
+
+    leg wind The Wind Shrine
+    ride
+    fly182,53
+    land
+    c182,52 -> 202
+    c14,12 side=below -> fight, key Bracelet
+
+What stands after the arrow must come of the stop; a fight, a change of the party or a map it doesn't name is a fault, and so
+are a screen left dark, a hidden player, a battle that doesn't end in a win, a monster that stands undrawn, and an error line.
+
+**The way.** Each record says how many steps the game's own route search (the one a tap on the field walks by) needs from where
+the last scene left the party to where the stop starts. "way none" is listed for a look: the party may be shut in, or a bridge or
+a stair fools the search. `snesev way X,Y ...` asks it for any cell. What a run can't show is the walk itself: write the steps
+out by hand (one `c` stop a cell) where the path is what may be wrong.
+
+**Its saves.** Each leg ends with a picture and a save made on the field (`save SLOT`). A test run never writes the save folder;
+this one has a sandbox of its own (`savesandbox=<dir>` with `writesaves=1`, which does nothing without one), so its saves and
+the mods' files beside them are written there as for a player. The folder comes back after the launch, and `--from LEG` goes on
+from the save the leg before it left.
+
+**The help it gives** is the mod's to name (Career Day: tools/cd_story.py `PARTY`): levels, gear, auto battle, no fall in battle,
+no random battles. The bosses keep their HP and nobody ends a battle for the party.
+
 ## The remaster's own events in a room the mod owns
 
 The event router runs the mod's event for a PR object the package ties to an SNES trigger, and the remaster's own

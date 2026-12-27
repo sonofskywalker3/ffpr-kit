@@ -34,6 +34,7 @@ namespace PrKit.Events
             ItemEvents.Update();
 #if FF4_BUILD || FF5_BUILD
             SnesEventWalker.Update();
+            SnesEventStory.Update();
 #endif
             FieldTimers.Update();
             if (Vm == null) return;
@@ -418,7 +419,7 @@ namespace PrKit.Events
             Host.Missing.Clear();
             Host.TestBattles = TestRun.Running;
 #if FF4_BUILD || FF5_BUILD
-            if (SnesEventWalker.OwnFights) Host.TestBattles = false;     // the request fights with the monsters' own HP
+            if (SnesEventWalker.OwnFights || SnesEventStory.On) Host.TestBattles = false;     // the request fights with the monsters' own HP
 #endif
             Host.Log = l => Kit.Info("[snesev] " + l);
 #if FF6_BUILD
@@ -479,6 +480,8 @@ namespace PrKit.Events
                 "default the package's first item event; " +
                 "walk base | start ID MAP POINT SNESMAP e<entity>|enter [bits=HEX] [secs=N] [near=X,Y] | status | stop: the port audit's walker, " +
                 "one candidate played and what the game did (Events/SnesEventWalker.cs); " +
+                "play on|off | ID TARGET [...] | status | stop: a story played on, stop by stop, nothing put back (Events/SnesEventStory.cs); " +
+                "way X,Y [X,Y ...]: how many steps the game's own route search takes there from the party's cell (and to the nearest cell beside it); " +
                 "host: the installed port's package the plugins' host loaded (SnesEventHost; another plugin's kit copy that hosts it answers every snesev command)");
         }
 
@@ -611,6 +614,10 @@ namespace PrKit.Events
 #if FF4_BUILD || FF5_BUILD
                     case "walk":
                         return SnesEventWalker.Command(a);
+                    case "play":
+                        return SnesEventStory.Command(a);
+                    case "way":
+                        return a.Length < 2 ? "error: snesev way X,Y [X,Y ...]" : SnesEventStory.Ways(a);
 #endif
                     case "start":
                         return "start: " + (Package?.Start is { } st ? $"event {st.Event} on SNES map {st.SnesMap}, PR map {st.Map} point {st.Point}; " : "none; ") + PortStart.State;

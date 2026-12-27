@@ -531,6 +531,7 @@ namespace PrKit
             }, "idle <minutes>: quit after that many minutes with no client and no command, or when Wow.exe starts then (0: off)");
             Add("slots", _ => Slots(), "slots: the save slots (read only)");
             Add("load", Load, "load [slot|party] [goto]: the latest save, a slot, or the newest with 3+ in its party (at the title the title's load; goto: the in-game load)");
+            Add("save", Save, "save <slot>: the game's own save of the field as it is, into a slot (only in a run with writesaves=1, in its savesandbox)");
             AddTick("warp", Warp, "warp <map> [point] [nofade]: to a map's entrance, as ChangeMap does (nofade: EventGotoMap's skipFade), " +
                                   "once the field has settled (no script or map change on its way; 20 s at most)");
             AddTick("mapload", MapLoad, "mapload [pump] [seconds]: whether the map load (MapLoadProcessor) has finished, and the field's state; " +
@@ -902,6 +903,18 @@ namespace PrKit
             }
             var why = ModSaves.LoadAtTitle(slot);
             return why == null ? $"loading save {slot.Id} ({slot.TimeStamp}) from the title" : $"error: {why}";
+        }
+
+        static string Save(string[] a)
+        {
+            if (!TestRun.WritesSaves) return "error: this run writes no saves (savesandbox=DIR writesaves=1)";
+            if (a.Length != 1 || !int.TryParse(a[0], out int slot) || slot < 1 || slot > 22) return "error: save <slot 1-22>";
+            if (FieldBusy() is { } busy) return "error: " + busy;
+            var mgr = SaveSlotManager.Instance();
+            if (mgr == null) return "error: no save manager";
+            mgr.Save(slot, null, false);
+            var sd = slot == 21 ? mgr.AutoSlot : slot == 22 ? mgr.SuspendedSlot : mgr.GetTargetSaveSlotData(slot);
+            return $"saved slot {slot}: {sd?.TimeStamp} {sd?.CurrentArea}/{sd?.CurrentLocation}, map {ModSaves.MapId(sd)}";
         }
 
         // warp, polled: the game's own map change first. A warp sent while one is on its way (a script's ChangeMap after
