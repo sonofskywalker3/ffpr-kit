@@ -92,7 +92,7 @@ OPS = {
     0xD3: ("moon_travel", "unsupported", []),
     0xD4: ("fat_chocobo", "unsupported", []),
     0xD5: ("secret_door", "open_door", []),
-    0xD6: ("d6", "unsupported", []),
+    0xD6: ("jolt", "shake", [_a("frames", at=0, mask=0, add=2)]),       # (two frames, the picture up half the time)
     0xD7: ("speed_toggle", "nop", []),
     0xD8: ("song_fade_out", "song_stop", []),
     0xD9: ("namingway", "naming", []),
@@ -148,6 +148,7 @@ STATUSES = [10, 9, 6, 403, 401, 402, 11, 5]
 ALL_OF_IT = 0xFE * 10           # DE and DF: all the HP or MP there is
 INN_PRICES = 0x00EA83, 9        # DC's prices (InnGilTbl)
 INN_LINES = {"ask": 0x1A, "refused": 0x1B, "poor": 0x19, "paid": -1}
+SCENES = 0x41                    # FD's scenes
 NAMING = "ネミングウェイ"        # the PR's own naming window
 
 ROW_EXTRA = {0xF8: {"no_after": 0xFF, "no_from": 1},
@@ -361,6 +362,21 @@ def lorom(addr):
     return ((addr >> 16) & 0x7F) * 0x8000 + (addr & 0x7FFF)
 
 
+SPELL_LISTS = 0x1560, 24, 13    # the party's spell lists in RAM: address, spells in one, lists
+COPY = re.compile(rb"\xBF(...)\x9D(..)\xE8\xE0(..)\xD0", re.S)       # LDA long,X / STA abs,X / INX / CPX # / BNE
+
+
+def list_written(data, code):
+    """(spell list, [its spells]) that a piece of the mod's code writes whole from a table in the ROM, or None."""
+    first, size, lists = SPELL_LISTS
+    for m in COPY.finditer(code):
+        to, n = (int.from_bytes(m.group(k), "little") for k in (2, 3))
+        if n == size and (to - first) % size == 0 and 0 <= to - first < size * lists:
+            at = lorom(int.from_bytes(m.group(1), "little"))
+            return (to - first) // size, [s for s in data[at:at + n] if s]
+    return None
+
+
 class Rom:
     """One FF IV ROM's event data, its tables found where its own field code reads them (vanilla's places from the rip)."""
 
@@ -388,6 +404,25 @@ class Rom:
                 p, _op, n = w[-1]
                 end = max(end, p + max(n, 1))
         self.code = bytes(window[:end])
+
+    def scene_lists(self):
+        """{FD's number: (spell list, [spells])}: the scenes that end in code of the mod's which fills a spell list."""
+        d, van = self.data, self.van
+        i = van.find(DISPATCH, 0, 0x8000)
+        if i < 0 or d is van:
+            return {}
+        handler = self.word((self.word(i + len(DISPATCH)) & 0x7FFF) + 2 * (0xFD - 0xD0)) & 0x7FFF
+        table = self.word(d.index(b"\xBD", handler) + 1) & 0x7FFF               # LDA table,X
+        starts = {k: self.word(table + 2 * k) & 0x7FFF for k in range(SCENES)}
+        out = {}
+        for k, at in starts.items():
+            end = min((a for a in starts.values() if a > at), default=at + 0x200)
+            for p in range(at, end):
+                if d[p] in (0x5C, 0x22) and d[p:p + 4] != van[p:p + 4]:         # (a jump the mod put there)
+                    to = lorom(int.from_bytes(d[p + 1:p + 4], "little"))
+                    if to + 0x40 <= len(d) and (row := list_written(d, d[to:to + 0x40])):
+                        out[k] = row
+        return out
 
     def word(self, off):
         return self.data[off] | self.data[off + 1] << 8
@@ -826,7 +861,13 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     if vrom is not None:
         tally["people_gone"] = NS.left_behind(rom, vrom, maps, owned)
     # warps and PR ops, per command
-    warps, ops, added_points = {}, {}, {}
+    warps, ops, added_points, scene_lists = {}, {}, {}, rom.scene_lists()
+
+    def teach(k, spells_, comment):
+        who = ",".join(map(str, (spell_lists or {}).get(k, ())))
+        tied = [a for s in spells_ if (a := (spells or {}).get(s))]
+        tally["spells_untied"] += len(spells_) - (len(tied) if who else 0)
+        return [_op("SysCall", s=[f"KIT:teach {who} {a}"], comment=comment) for a in tied if who]
     for pos, op, n in FE.each_command(rom.code, rom.events, dl):
         if at := warp_at(rom.code, pos, op, n):
             dest, x, y = at
@@ -844,12 +885,12 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
             ask = str(INN_LINES["ask"])
             dialog[ask] = FE.ask_row(dict(dialog.get(ask, {})))
         elif op == 0xE2 and n == 3:
-            who, spell = (spell_lists or {}).get(rom.code[pos + 1]), (spells or {}).get(rom.code[pos + 2])
-            if who and spell:
-                ops[str(pos)] = {"ops": [_op("SysCall", s=[f"KIT:teach {','.join(map(str, who))} {spell}"],
-                                             comment=f"SNES spell {rom.code[pos + 2]:02X} to list {rom.code[pos + 1]}")]}
-            else:
-                tally["spells_untied"] += 1
+            if row := teach(rom.code[pos + 1], [rom.code[pos + 2]], f"SNES spell {rom.code[pos + 2]:02X} to list {rom.code[pos + 1]}"):
+                ops[str(pos)] = {"ops": row}
+        elif op == 0xFD and n == 2 and rom.code[pos + 1] in scene_lists:
+            k, learned = scene_lists[rom.code[pos + 1]]
+            ops[str(pos)] = {"ops": teach(k, learned, f"SNES scene {rom.code[pos + 1]:02X}: spell list {k}"),
+                             "learn": [[k, s] for s in learned]}
         elif op == 0xED and n == 2:
             if (group := (shops or {}).get(rom.code[pos + 1])) is not None:
                 ops[str(pos)] = {"ops": [_op("SysCall", s=[f"KIT:shop {group}"], comment=f"SNES shop {rom.code[pos + 1]:02X}")]}

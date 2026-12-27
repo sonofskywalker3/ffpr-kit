@@ -45,6 +45,9 @@ static class ScriptBuilderChecks
         s.Puppet(-1001, Walk(), false); s.Puppet(-3, Walk(), true);
         Reads(s, "Call FinishPuppet Call Exit", "0,-1001,1 1,-3,0", "a place in the party may be that character");
         s.Clear();
+        s.Jolt(0.033); s.Jolt(0.033); s.Add("Msg"); s.Jolt(0.033);
+        Reads(s, "Shake Wait Wait Shake Msg Shake Wait Shake Exit", "", "jolts in a row are one shake");
+        s.Clear();
         for (int e = 1; e <= 33; e++) s.Puppet(e, Walk(), false);
         Is(Read(s).Main.Split(' ').Count(o => o == "FinishPuppet") == 2, "33 people: a track is free again before the 33rd takes it");
     }

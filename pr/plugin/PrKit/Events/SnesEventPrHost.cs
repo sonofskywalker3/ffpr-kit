@@ -85,6 +85,7 @@ namespace PrKit.Events
             battleError = null;
             nameKept = null;
             raised = false;
+            shaking = false;
             lineNumber = -1;
         }
 
@@ -343,7 +344,10 @@ namespace PrKit.Events
                     });
                 case "shake":
                     if (SnesEventRouter.ShowsRoomChange) return null;
-                    script.Add("Shake", new object[] { (ins.Arg("mode") & 3) != 0 ? 1 : 0, 1 }); return null;
+                    if (ins.Args.ContainsKey("frames")) { script.Jolt(Math.Round(ins.Arg("frames") / vm.Dialect.FrameRate, 3)); return null; }
+                    shaking = ins.Args.ContainsKey("mode") ? (ins.Arg("mode") & 3) != 0 : !shaking;       // (without a mode: on, and off)
+                    script.Add("Shake", new object[] { shaking ? 1 : 0, 1 });
+                    return null;
                 case "flash": script.Add("Flash", new object[] { 255, 255, 255, 255 }, r: new[] { 0.2 }); return null;
                 case "open_door": return OpenDoor(vm);
                 case "tint_toggle":
@@ -438,6 +442,7 @@ namespace PrKit.Events
         int lineItem;           // the content id of the item an event last gave (a line's "Received ...!")
         int lineNumber = -1;    // the number a command has for a line that names one (an inn's price)
         bool raised;            // the event cleared the party's statuses, a fall included
+        bool shaking;           // a shake that is on until the next command (FF IV's stays on over maps and events)
         string nameKept;        // name_check: the name kept aside (null: none)
 
         // where the event's last warp put the party: the SNES map and cell it names, and the cell of the PR room
@@ -450,6 +455,7 @@ namespace PrKit.Events
             SnesEventRouter.Settle();
             Landing = SnesEventRunner.PlayerCell() is { } cell ? (warp.SnesMap, ins.Arg("x"), ins.Arg("y"), cell) : null;
             SnesRoomSong.Entered(warp.SnesMap, true);
+            if (shaking) script.Add("Shake", new object[] { 1, 1 });         // (the next room shakes too)
             // the warp's own ops (the vehicle it says the party arrives on), then those another command keeps for the arrival
             if (vm.Package.TryOps(ins.Addr, -1, out var own)) script.AddRaw(own.Main, own.Blocks, $"SNES {ins.Name} {ins.Addr:X6}");
             if (afterWarp.Remove(ins.Addr, out var ops))

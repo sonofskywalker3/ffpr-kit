@@ -44,6 +44,17 @@ namespace PrKit.Events
             main.Add(Make(mnemonic, i, s, r, 1, "", comment));
         }
 
+        // the picture shaken for a moment; one more at once goes on with it
+        public void Jolt(double seconds)
+        {
+            if (main.Count > 0 && ReferenceEquals(main[^1], jolted)) main.RemoveAt(main.Count - 1);
+            else Add("Shake", new object[] { 1, 1 });
+            Add("Wait", r: new[] { seconds });
+            Add("Shake", new object[] { 0, 1 });
+            jolted = main[^1];
+        }
+        Op jolted;
+
         // Ops a scene can run while its people still walk; before any other the walks are waited for (a battle, a map, the
         // scene's end). The same list as the translator's (tools/event_translate.py BESIDE_MOVES).
         static readonly HashSet<string> BesideMoves = new HashSet<string>

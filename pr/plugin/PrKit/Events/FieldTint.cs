@@ -44,9 +44,8 @@ namespace PrKit
             {
                 if (args.Length > 0 && args[0] == "off") Clear();
                 else if (args.Length == 6) Run(args, true);
-                else if (args.Length > 0 && args[0] == "renderers") return "tint: " + RoomBackdrops.Renderers();
                 return $"tint: {Describe()}";
-            }, "tint [off | toggle R G B LEVEL FRAMES | renderers]: the color taken from the room's picture (FieldTint)");
+            }, "tint [off | toggle R G B LEVEL FRAMES]: the color taken from the room's picture (FieldTint)");
         }
 
         static string Describe() => $"{(Now == null ? "none" : $"{(Now.Red ? "red " : "")}{(Now.Green ? "green " : "")}{(Now.Blue ? "blue " : "")}-{Now.Level}/31")}, on screen {shown:0.#}; {Status}";

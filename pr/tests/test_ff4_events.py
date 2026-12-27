@@ -50,6 +50,15 @@ class WalkTest(unittest.TestCase):
         self.assertEqual(EV.check_dialect(EV.dialect()), [])
 
 
+class SceneList(unittest.TestCase):
+    def test_a_list_filled_from_the_rom(self):
+        # LDX #0 / LDA 00:8010,X / STA $15F0,X / INX / CPX #24 / BNE: list 6 (0x1560 + 6 * 24)
+        data = bytes(0x10) + bytes([0x3D, 0x4F, 0x50]) + bytes(21) + bytes(0x100)
+        code = bytes.fromhex("a20000 bf108000 9df015 e8 e01800 d0f3".replace(" ", ""))
+        self.assertEqual(EV.list_written(data, code), (6, [0x3D, 0x4F, 0x50]))
+        self.assertIsNone(EV.list_written(data, code.replace(b"\xf0\x15", b"\x00\x10")))      # another place in RAM
+
+
 def rom():
     import ff4snes
     import snes_rip as R
