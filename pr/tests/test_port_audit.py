@@ -109,6 +109,18 @@ class Lint(Tmp):
         keys = [f["key"] for f in lint.run(model.Port(self.port, self.van))]
         self.assertEqual(keys, ["lint/script/Map_1_1/sc_e_0003.json:3:party"])
 
+    def test_a_payment_takes_a_product_group_and_an_item_a_content(self):
+        # the PR's RemoveGil looks its number up as a product group: an amount of gil that is none throws there, and the
+        # player never gets the field back (a mod's 3000-gil stone, 2026-12-27)
+        self.table(self.van, "product", [{"id": 1, "group_id": 201, "coefficient": 500}])
+        self.table(self.port, "product", [{"id": 900, "group_id": 210, "coefficient": 3000}])
+        self.table(self.van, "content", [{"id": 1, "type_id": 1}, {"id": 2, "type_id": 1}])
+        script(self.van, "Map_1_1", "sc_e_0005", [op("GetItem", i=[77, 1])])
+        script(self.port, "Map_1_1", "sc_e_0005", [op("RemoveGil", i=[n]) for n in (201, 210, 3000)] + [op("SetGilTag", i=[500])] +
+               [op("GetItem", i=[n, 1]) for n in (1, 77, 78)] + [op("RemoveItem", i=[79, 1])])
+        keys = [f["key"] for f in lint.run(model.Port(self.port, self.van))]
+        self.assertEqual(keys, [f"lint/script/Map_1_1/sc_e_0005.json:{k}:row" for k in (2, 3, 6, 7)])
+
     def test_a_glide_needs_an_animation_of_the_sprite(self):
         self.table(self.van, "mapobject", [{"id": 9, "asset_name": "mo_spark"}, {"id": 1009, "asset_name": "mo_the_mods"}])
         write(self.van, "mo_spark/Assets/anim_info.json", {"animation": [{"name": "Default", "frames": []}]})
