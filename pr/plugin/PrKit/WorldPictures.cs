@@ -2,25 +2,27 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using HarmonyLib;
 using Last.Management;
 using Last.Map;
+using Last.OutGame.Library;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace PrKit
 {
-    // The world pictures of a mod whose worlds have other land: the corner minimap's (Last.UI.GpsOverlayController) and the map
-    // menu's (Last.UI.KeyInput.GpsMenuMapController). The game keeps them as finished drawings of its maps, cell for cell, so
+    // The world pictures of a mod whose worlds have other land: the corner minimap's (Last.UI.GpsOverlayController), the map
+    // menu's (Last.UI.KeyInput.GpsMenuMapController) and the bestiary's (Last.UI.*.LibraryMenuHabitatController). The game keeps them as finished drawings of its maps, cell for cell, so
     // they are put together anew from its own: each cell of the mod's world shows the cell of the game's picture that has the
     // same land. No picture ships, only the list of cells (world_pictures.json, written with the mod's worlds by the porter).
     //
-    //   WorldPictures.Load(file);      in the plugin's Load
+    //   WorldPictures.Install(harmony, file);      in the plugin's Load
     //   WorldPictures.Tick();          once a frame
     //   file: {"maps": {"<map id>": "<picture>"}, "pictures": {"<picture>": {"was": [w, h], "is": [w, h], "runs": [[y, x, how many,
     //          the source's y, x, how far the source moves a cell (0 or 1)]]}}}
     //
-    // No hooks, as MinimapMarks: the two views are looked at while they are shown, and a picture that isn't the mod's yet is
-    // swapped for the mod's, made once. The high contrast minimap makes its copy of either and this one of its copy.
+    // The first two have no hooks, as MinimapMarks: they are looked at while they are shown, and a picture that isn't the mod's
+    // yet is swapped for the mod's, made once. The bestiary's is swapped as a page puts it up. The high contrast minimap makes its copy of either and this one of its copy.
     public static class WorldPictures
     {
         const string Suffix = " (the mod's world)", HighContrast = "_hc";
@@ -28,6 +30,41 @@ namespace PrKit
         static readonly Dictionary<IntPtr, (Sprite Game, Sprite Made)> made = new Dictionary<IntPtr, (Sprite, Sprite)>();
         static float next;
         public static string Status = "none";
+
+        public static string Install(Harmony h, string file)
+        {
+            Load(file);
+            if (maps.Count == 0) return Status;
+            Hooks.Patch(h, typeof(Last.UI.KeyInput.LibraryMenuHabitatController), "OnContentSelected", typeof(WorldPictures), postfix: nameof(PagePost));
+            Hooks.Patch(h, typeof(Last.UI.Touch.LibraryMenuHabitatController), "OnContentSelected", typeof(WorldPictures), postfix: nameof(TouchPagePost));
+            return Status;
+        }
+
+        static void PagePost(Last.UI.KeyInput.LibraryMenuHabitatController __instance)
+        {
+            try { Page(__instance.view?.BackgroundImage, __instance.mapAssetList); }
+            catch (Exception e) { Hooks.WarnOnce("world-pictures-book", e); }
+        }
+
+        static void TouchPagePost(Last.UI.Touch.LibraryMenuHabitatController __instance)
+        {
+            try { Page(__instance.view?.BackgroundImage, __instance.mapAssetList); }
+            catch (Exception e) { Hooks.WarnOnce("world-pictures-book", e); }
+        }
+
+        // The page's picture is one of the loader's, which knows whose map each is (habitat_asset).
+        static void Page(Image image, Il2CppSystem.Collections.Generic.Dictionary<int, Sprite> pictures)
+        {
+            var of = LibraryResourceLoader.Instance()?.assetList;
+            if (image?.sprite == null || pictures == null || of == null) return;
+            foreach (var pair in pictures)
+                if (pair.Value != null && pair.Value.Pointer == image.sprite.Pointer && of.ContainsKey(pair.Key)
+                    && maps.TryGetValue(of[pair.Key].MapId, out var plan))
+                {
+                    Show(image, plan);
+                    return;
+                }
+        }
 
         public static string Load(string file)
         {

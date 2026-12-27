@@ -47,6 +47,7 @@ FOUND = {(True, False): "S0005_999_a_02", (False, False): "S0005_999_a_01", (Tru
 MONSTERS = "S0005_999_a_05"
 BESIDE = 1              # cells between a trigger and the PR's door for it
 OPEN, SHUT = 0, 1
+MAGIC_OUT = {0: 0, 1: 2, 2: 1, 3: 1}        # spellFlags (1 Warp, 2 Exit): moving_availability (0 none, 2 a room back alone, 1 both)
 
 
 def props(o):
@@ -843,6 +844,34 @@ class MapPort:
         for k, v in {**self.port.map_names(m), **battles(m)}.items():
             table.set(room.pid, k, v)
 
+    def moods(self):
+        """What a map's record says of its music (or the sound of the place) and of the ways out by magic, for the rooms whose
+        record the mod changed and those drawn anew."""
+        import ff4_song_map as SM
+        songs, table, old = SM.load()[0], self.mm.table("map"), self.gd.table("map").rows
+        now, was = (g.img.read("mapProperties") for g in (self.port.mod, self.port.van))
+        own, said = E.alignment(twins=False), {}
+        for m in self.how:
+            rec, before = now[m], was[m]
+            first = own.get(m) and old[own[m][0][0]]
+            song = str(songs.get(rec["song"], SM.SILENCE)), str(SM.AMBIENCE.get(rec["song"], 0))
+            vals = {"bgm_id": song[0], "environmental_se_id": song[1], "moving_availability": MAGIC_OUT[rec["spellFlags"]]}
+            if first and rec["song"] == before["song"]:
+                vals.update(bgm_id=first["bgm_id"], environmental_se_id=first["environmental_se_id"])
+            if first and rec["spellFlags"] == before["spellFlags"]:
+                vals["moving_availability"] = first["moving_availability"]
+            for pid, name, *_ in self.place[m]:
+                if not (name in self.files and self.files[name].new) and rec["song"] == before["song"] and rec["spellFlags"] == before["spellFlags"]:
+                    continue
+                if said.setdefault(pid, vals) != vals:
+                    self.notes.append(f"map {m}: {name} has another map's music or ways out by magic")
+                    continue
+                for k, v in vals.items():
+                    if str(table.rows[pid][k]) != str(v):
+                        table.set(pid, k, v)
+                        self.stats[{"bgm_id": "rooms with other music", "environmental_se_id": "rooms with another sound"}.get(
+                            k, "rooms with other ways out by magic")] += 1
+
     def _like_vanilla(self, m):
         """The monsters of a map for a port that leaves the game's battle groups where they are: a vanilla map's with the same
         group that brings them as often."""
@@ -898,6 +927,7 @@ class MapPort:
             self.decorate(m, None if how == "build" else cells)
             self.put_chests(m)
             self.saves(m)
+        self.moods()
         for room in [f for f in self.files.values() if not f.new]:
             self.renamed(room)
         for m in list(self.how) + [w for w in range(E.WORLD_MAP, E.WORLD_MAP + 3) if self.place[w]]:
@@ -950,6 +980,7 @@ class MapPort:
         its places a room makes known (PrKit/KnownPlaces.cs)."""
         import room_grades as RC
         self.worlds.write(out)
+        self.worlds.write_art(out)
         self.menu.write(out)
         colors = os.path.join(out, "room_colors.json")
         RC.write(colors, [(pid, name, key, pairs, RC.NEAR) for pid, name, key, pairs in self.grades])

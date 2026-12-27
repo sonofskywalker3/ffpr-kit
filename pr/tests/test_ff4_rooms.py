@@ -218,6 +218,46 @@ class WorldsTest(unittest.TestCase):
                                "pictures": {"world1": {"was": [6, 2], "is": [6, 2], "runs": [[0, 1, 3, 1, 2, 1], [1, 3, 3, 0, 0, 0]]}}})
 
 
+class SpiresTest(unittest.TestCase):
+    def test_spires_are_found_and_put_together(self):
+        world = np.zeros((16, 16), int)
+        for (x, y), run in {(3, 2): (0x30, 0x40, 0x41, 0x32), (5, 12): (0x30, 0x40, 0x40, 0x40, 0x41, 0x32), (8, 3): (0x30, 0x40)}.items():
+            for k, t in enumerate(run):
+                world[(y + k) % 16, x] = t
+        found = WD.spires(world)
+        self.assertEqual([s[:2] for s in found], [(3, 2), (5, 12)])      # (the last one has no foot; the second goes round the edge)
+        self.assertEqual(WD.spire_parts(found[0][2]), [(0, 16, 16, 16, 0, 0), (0, 32, 16, 16, 0, 16), (0, 48, 16, 16, 0, 32), (0, 64, 16, 16, 0, 48)])
+        self.assertEqual([p[1] for p in WD.spire_parts(found[1][2])], [0, 16, 32, 16, 48, 64])
+
+    @unittest.skipUnless(os.path.isdir(MP.E.GAME_DIR), "needs the game's files")
+    def test_the_grounds_load_script(self):
+        """Each picture swings by its flag alone; the parts it calls stay where they were."""
+        def read(name):
+            with open(os.path.join(MP.E.room_dir(name), f"sc_map_{name[4:]}.json"), encoding="utf-8-sig") as f:
+                return json.load(f)
+        doc, was = WD.ground_script(read("Map_10010")), read("Map_10010")
+        cmds, end = doc["Mnemonics"], was["Segments"][0]["Count"]
+        self.assertEqual((len(cmds), cmds[end:]), (len(was["Mnemonics"]), was["Mnemonics"][end:]))
+
+        def run(*on):
+            at, out = 0, []
+            while cmds[at]["mnemonic"] != "Exit":
+                o = cmds[at]["operands"]
+                if cmds[at]["mnemonic"] == "Branch" and (o["iValues"][0] in on) == bool(o["iValues"][1]):
+                    at = o["iValues"][2]
+                    continue
+                if cmds[at]["mnemonic"] in ("Call", "ChangeGpsData", "SetEntities"):
+                    out.append(o["sValues"][0] or o["iValues"][0])
+                at += 1
+            return out
+        call = {s["Label"]: s["EntryPoint"] for s in was["Segments"]}
+        self.assertEqual(run(), [1, "ev_e_0015_1"])
+        self.assertEqual(run(7), [1, 4, call["stop"], "ev_e_0015_1"])
+        self.assertEqual(run(7, 14, 44), [1, 4, call["stop"], "ev_e_0015_2", call["damu_wall"], 5, call["Open"]])
+        moon = WD.plain_script(read("Map_10030"))["Mnemonics"]
+        self.assertEqual([c["mnemonic"] for c in moon[:3]], ["Nop", "ChangeGpsData", "Exit"])
+
+
 class MapMenuTest(unittest.TestCase):
     def test_ways_side_by_side_are_one_place(self):
         ways = [((10, 10), 4), ((11, 10), 4), ((10, 14), 4), ((12, 12), 5), ((13, 13), 4)]
