@@ -1633,6 +1633,9 @@ def _main(profile):
     import port_attack_looks   # each attack's effect, for a profile that registers the mod's; else nothing
     for name, ids in port_attack_looks.port(mod, tables, OUT, log).items():
         changed.setdefault(name, set()).update(ids)
+    import port_special_looks   # the hits of monsters' special attacks, for a profile that registers the mod's; else nothing
+    for name, ids in port_special_looks.port(mod, tables, OUT, log).items():
+        changed.setdefault(name, set()).update(ids)
     import port_backdrops   # the battle backgrounds of a profile that registers the mod's table; else nothing
     for name, ids in port_backdrops.port(van, mod, tables, OUT, log).items():
         changed.setdefault(name, set()).update(ids)

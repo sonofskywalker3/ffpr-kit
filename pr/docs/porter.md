@@ -327,6 +327,9 @@ Partial TXT: only edited lines.
   blew up the Bomb's own Conjurers, 2026-11-28). Status effects live in
   `battle_function_group_id` → `function_group` (function 9 = add status, value1 =
   condition id; function 3 = damage).
+- How a monster's special attack looks when it hits is a number a monster (vanilla: CF/37C0) and 8 bytes a number
+  (EC/E6E8). A mod that changed them registers `special_looks=port_special_looks.Specials(rom, monsters, records)` and
+  `special_looks_file`: each special takes the game's effect with its animation, in its palette's colors.
 - A mod that rewrote the special effect routines (record byte 9) names them in its profile's `effect_routines`,
   and every ability row is built from what the record does under them (`tools/snes_spell_effects.py`; what no
   function does goes to the plugin, hooks.md "FF6 spell effects"). Without it the vanilla meanings are taken
@@ -1026,6 +1029,16 @@ unsupported); nothing is compiled any more (`sc_ai_bnw_NNN` are all shims). What
   0f/0e -> 1. In that pass the script's own entries and battle end are the PR scene's (dropped).
   Events with no PR counterpart or played by the PR's script anyway (Tunnel Armor's intro 10,
   Kefka 298's 20, Ziegfried's 13, the Whelk's 05) are skipped and logged once.
+- **A turn the PR plays as the fight begins** (profile `snes_ai_opening_events`, data `opening_events`:
+  {monster: [events]}): `sc_b_0939` shows Wrexsoul's line and has him possess someone before the first turn, so his
+  script's own first turn (event 1F and the same possession) would be a second one. Its variables are
+  kept and the next turn runs instead.
+- **Moves that act on their user** (PR range Self: Barrier Change 330, Flee 331, the possession 355):
+  the user is always the target, whatever the script aimed at before. The possession's status (Fury) ends
+  when the unit it watches dies: the one the script named, else the PR's random pick.
+- **Everyone dies with the boss** (`F5 xx 01/05 FF`): from then on nothing brings a monster back. The other
+  monsters idle, the PR's Soul Saver check (`sc_b_0939`: both back a second after both are down) is skipped, and
+  whoever still stands 12 s later dies too.
 - **Bosses whose PR battle script is harmless alongside BNW's AI** (profile `snes_ai_hybrid_scripts`,
   read in `tools/decomp/bosses2`): Soul Train's MagicTrainAnimStart (party pose), Doom Gaze's HP
   save, Fiend's FiendCounterAttack and Ifrit/Shiva's IfritMoveCheck (both act only on the PR AI's

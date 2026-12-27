@@ -78,6 +78,7 @@ static class Program
         Test("SNES dice: the faces of one number, a pair and three alike", SpellEffectChecks.Dice);
         Test("SNES morph selectors: revealed slots and valid pairs", SnesMorphSelectors);
         Test("SNES AI: target a member just revealed by the same script", SnesRevealTargets);
+        Test("SNES AI: a possession used twice in a turn counts once, with its last victim", SnesOwnCasts);
         Test("SNES AI: a formation change, animation commands, a free cell", SnesFormationChange);
         Test("recorded sounds: once, endless, stopped", RecordedVoices);
         Test("battle phases: first answer, vote, priority order", BattlePhasePolicies);
@@ -197,6 +198,17 @@ static class Program
         byte[] script = { 0xF5, 0x04, 0x00, 0x08, 0xF1, 0x33, 0xD9, 0xFF };
         var spell = SnesAi.RunMain(SnesAiMonster.FromScript(script), 4, battle).Single(a => a.Op == SnesAiOp.Attack);
         Expect(SnesAi.MaskOf(7), spell.Targets, "the spell targets the member that F5 just revealed");
+    }
+
+    static void SnesOwnCasts()
+    {
+        // Wrexsoul's first turn: event 1F, a possession of a monster of its own side, then one of its default target
+        byte[] script = { 0xF7, 0x1F, 0xF1, 0x39, 0xDA, 0xF1, 0x44, 0xDA, 0x0E, 0x0E, 0xFF };
+        var acts = SnesAi.RunMain(SnesAiMonster.FromScript(script), 4, new QuietBattle(3));
+        var kept = SnesAi.LastOwnCasts(acts, attack => attack == 0xDA).Where(a => a.Op == SnesAiOp.Attack).ToList();
+        Eq((3, 0xDA, 0x0E, 0x0E), (kept.Count, kept[0].Attack, kept[1].Attack, kept[2].Attack), "one possession; other attacks keep their repeats");
+        Expect(0, kept[0].Targets & 0xFF00, "the last possession's victim is of the party");
+        Eq((true, false), (SnesAi.HasEvent(acts, new HashSet<int> { 0x1F }), SnesAi.HasEvent(acts, new HashSet<int> { 0x20 })), "the turn's event");
     }
 
     static void SnesFormationChange()
