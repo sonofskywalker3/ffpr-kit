@@ -41,6 +41,9 @@ def sets(rom, m, t):
     return R.look(R.graphics(rom, m, t.props))["sets"]
 
 
+_shown = {}     # (rom, map, tables) -> the rom, how many pixels of the map have each color
+
+
 def change(mod, t, m, vanilla, v, vt=None, alike=4):
     """How far the colors the mod's map m shows are from what vanilla map v's palette has in their place, on average; None
     when fewer than `alike` of their four graphics sets are the same, or not the first (half of the tiles)."""
@@ -53,8 +56,10 @@ def change(mod, t, m, vanilla, v, vt=None, alike=4):
     new = R.map_palette(mod, SM.properties(mod, m, t.props)["palette"], t)
     if (old == new).all():
         return 0.0
-    shown = R.snes_colors(mod, m, t=t)
-    count = np.bincount(shown.ravel(), minlength=128)[:128] if shown is not None else np.zeros(128)
+    if (id(mod), m, t) not in _shown:
+        shown = R.snes_colors(mod, m, t=t)
+        _shown[id(mod), m, t] = mod, np.bincount(shown.ravel(), minlength=128)[:128] if shown is not None else np.zeros(128)
+    count = _shown[id(mod), m, t][1].copy()
     count[0] = 0
     if not count.any():
         return 0.0

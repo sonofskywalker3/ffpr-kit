@@ -90,6 +90,13 @@ class Look:
         return None if self.base is None else str(ROW_BASE + self.entry) if self.pairs else pr_rows().get(self.base)
 
 
+def differing(a, b):
+    """How many bytes of two strings differ, over the shorter one's length."""
+    n = min(len(a), len(b))
+    both = int.from_bytes(a[:n], "little") ^ int.from_bytes(b[:n], "little")
+    return n - both.to_bytes(n, "little").count(0)
+
+
 def look(tables, b):
     """The Look of a mod's entry b, None for an empty one. The base is the vanilla entry with the same drawing (SAME)
     whose colors move least (or the profile's choice among them: paintings)."""
@@ -103,7 +110,7 @@ def look(tables, b):
     for v in range(van.count):
         if v not in pr_rows() or van.blank(v) or tables.paintings.get(b, v) != v:
             continue
-        off = 0 if van.picture(v) == picture else sum(x != y for x, y in zip(van.picture(v), picture)) / len(picture)
+        off = 0 if van.picture(v) == picture else differing(van.picture(v), picture) / len(picture)
         if off > SAME:
             continue
         old = van.palette(v)

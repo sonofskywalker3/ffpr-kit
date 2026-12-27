@@ -38,6 +38,7 @@ one cycle, [frame index, SNES frames held] in order.
 Only maps whose vanilla room had no BG3 are drawn: where vanilla had one, the PR's tiles already show vanilla's,
 and a picture on top would double it (such maps are listed in the log, not drawn).
 """
+import hashlib
 import json
 import os
 import sys
@@ -210,7 +211,27 @@ def map_px(sy, sx, scroll, game, W, H):
     return (sy + scroll[1] + oy) % H, (sx + scroll[0] + ox) % W
 
 
+def _kept(what, rom, fn, log):
+    """fn(log)'s answer about a ROM shown by the SNES, with the lines it logged: from an earlier test run when this ROM was
+    seen by the same code (keep.py; the emulator starts dozens of times for one mod)."""
+    import keep
+    if not keep.on():
+        return fn(log)
+
+    def compute():
+        lines = []
+        return fn(lines.append), lines
+    value, lines = keep.get(what[0], (hashlib.sha256(bytes(rom)).hexdigest(), *what[1:]), compute)
+    for line in lines:
+        log(line)
+    return value
+
+
 def capture(rom, m, size, game=Ff6, log=print):
+    return _kept(("bg3_capture", m, tuple(size), game.__qualname__), rom, lambda log: _capture(rom, m, size, game, log), log)
+
+
+def _capture(rom, m, size, game=Ff6, log=print):
     """(RGBA pictures of map m's BG3 as the SNES shows it, h*16 x w*16, uint8, one per picture of its cycle;
     the cycle's timeline [(picture, SNES frames held)] or None when BG3 holds still; blend; notes; pixels shown)."""
     import numpy as np
@@ -318,6 +339,11 @@ def sprite_order(screen, no_bg3, no_sprites_no_bg3, bg3, blank, blend="half"):
 
 
 def covers_sprites(rom, m, cell, blend, game=Ff6):
+    return _kept(("bg3_covers", m, tuple(map(int, cell)), blend, game.__qualname__), rom,
+                 lambda _log: _covers_sprites(rom, m, cell, blend, game), print)
+
+
+def _covers_sprites(rom, m, cell, blend, game=Ff6):
     """sprite_order on map m with the party on `cell` (x, y)"""
     from snes_harness import Snes
     fd, path = tempfile.mkstemp(suffix=".sfc")

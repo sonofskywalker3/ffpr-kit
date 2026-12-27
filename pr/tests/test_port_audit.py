@@ -308,6 +308,10 @@ class Gate(Tmp):
         self.mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.mod)
         self.profile = self.mod.PROFILE
+        # one after the other, in this process: these tests change the profile as it stands here
+        patch = mock.patch.dict(os.environ, PRKIT_AUDIT_JOBS="1")
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def findings(self, rows):
         with open(self.state, "w") as f:
@@ -358,6 +362,80 @@ class Gate(Tmp):
         os.utime(mark, (first - 100, first - 100))
         self.run_gate()
         self.assertGreater(os.path.getmtime(mark), first - 50)
+
+
+TOGETHER_TOOL = '''
+import os, sys
+sys.path.insert(0, {tools!r})
+from audit import checks, gate, model
+
+def make(spec, dest):
+    open(os.path.join(dest, "x_seed.json"), "w").write("{{}}")
+
+def first(port):
+    port.shared["seen"] = port.name
+    return [model.finding("first", "r", "base", "medium", "the same in every port"),
+            model.finding("first", "r", port.name, "low", port.name)]
+
+def second(port):          # (it reads what the first found: the two share a process)
+    return [model.finding("second", "r", port.shared["seen"], "high", "after the first")]
+
+def broken(port):
+    raise ValueError("no such table")
+
+def dies(port):
+    os._exit(7)
+
+def parse(out, port):
+    return [model.finding("cmd", "r", out.strip(), "medium", "a command's")]
+
+ECHO = checks.PY + ["-c", "import sys; print(sys.argv[1])"]
+AUDITS = {{"first": first, "each": checks.command("each", ECHO + ["{{name}}"], cwd={root!r}, parse=parse),
+          "second": second, "base": checks.command("base", ECHO + ["base-{{name}}"], cwd={root!r}, parse=parse, once=True),
+          "fails": checks.command("fails", checks.PY + ["-c", "raise SystemExit(3)"], cwd={root!r}), "broken": broken}}
+if {dies!r}:
+    AUDITS["dies"] = dies
+PROFILE = gate.Profile("fake", __file__, {root!r}, [{{"name": "one"}}, {{"name": "two"}}, {{"name": "three"}}], make,
+                       lambda folder: model.Port(folder, {root!r}), AUDITS)
+
+if __name__ == "__main__":
+    sys.exit(gate.main(PROFILE))
+'''
+
+
+class Together(Tmp):
+    """Audits at the same time: the report of one after the other, and nothing that failed to run reads as clean."""
+
+    def report(self, jobs, dies=False):
+        import subprocess
+        tool = write(self.tmp, "together_audit.py", TOGETHER_TOOL.format(tools=TOOLS, root=self.tmp, dies=dies))
+        p = subprocess.run([sys.executable, "-B", "-X", "utf8", tool, "run"], capture_output=True, text=True,
+                           encoding="utf-8", env=dict(os.environ, PRKIT_AUDIT_JOBS=str(jobs)))
+        with open(os.path.join(self.tmp, "build", "audit", "report.json"), encoding="utf-8") as f:
+            doc = json.load(f)
+        doc.pop("seconds")
+        for x in doc["findings"]:
+            x["detail"].pop("trace", None)
+        return p.returncode, doc
+
+    def test_the_report_is_the_same(self):
+        self.maxDiff = None
+        one, many = self.report(1), self.report(4)
+        self.assertEqual(one, many)
+        self.assertEqual(one[0], 1)
+        keys = {x["key"]: x["ports"] for x in many[1]["findings"]}
+        self.assertEqual(keys["first/r/base"], ["one", "two", "three"])
+        self.assertEqual(keys["second/r/two"], ["two"])
+        self.assertEqual(keys["cmd/r/base-one"], ["one"])            # the base's check: the first port only
+        self.assertNotIn("cmd/r/base-two", keys)
+        self.assertIn("checks/fails/exit", many[1]["new"])
+        self.assertIn("broken/crashed/ValueError", many[1]["new"])
+
+    def test_a_process_that_dies_is_a_finding(self):
+        code, doc = self.report(4, dies=True)
+        self.assertEqual(code, 1)
+        self.assertIn("dies/crashed/process", doc["new"])
+        self.assertIn("first/crashed/process", doc["new"])           # (what it had found went with it: not a clean pass)
 
 
 class Walker(Gate):

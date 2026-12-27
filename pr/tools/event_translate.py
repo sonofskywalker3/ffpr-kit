@@ -304,11 +304,18 @@ def index_dialog_hook(path):
 
 def dialog_keys():
     """{SNES dialogue: [PR story keys]} (dialog_map's pairs, in key order)."""
-    m = _json(DIALOG_MAP)
-    out = collections.defaultdict(list)
-    for k, v in sorted(m.items()):
-        out[v[0]].append(k)
-    return out
+    st = os.stat(DIALOG_MAP)
+    key = DIALOG_MAP, st.st_mtime_ns, st.st_size
+    if key not in _dialog_keys:
+        out = collections.defaultdict(list)
+        for k, v in sorted(_json(DIALOG_MAP).items()):
+            out[v[0]].append(k)
+        _dialog_keys.clear()
+        _dialog_keys[key] = out
+    return collections.defaultdict(list, _dialog_keys[key])
+
+
+_dialog_keys = {}     # the file as it was last read
 
 
 def group(name):

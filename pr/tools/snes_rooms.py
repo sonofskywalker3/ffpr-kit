@@ -32,6 +32,7 @@ New map ids and script ids must not be the game's (map.csv, map_script.csv): the
 import collections
 import copy
 import functools
+import hashlib
 import json
 import os
 import sys
@@ -132,7 +133,9 @@ def variants():
         import pr_images
         import vcache
         game = os.path.isdir(P.VANILLA) and os.path.isdir(os.path.join(GAME, pr_images.BUNDLES))
-        doc = vcache.cached("atlas_variants_v2", _find_variants) if game else {}
+        import keep
+        doc = {} if not game else keep.apart("atlas_variants", vcache.stamp(), "snes_rooms", "_find_variants") \
+            if keep.on() and not keep.recording() else vcache.cached("atlas_variants_v2", _find_variants)
         _variants = {name: {g: frozenset(ns) for g, ns in groups.items()} for name, groups in doc.items()}
     return _variants
 
@@ -262,7 +265,7 @@ class Look:
             c = raw[2 * i] | raw[2 * i + 1] << 8
             self.pal.append(None if i % 16 == 0 else bytes(((c & 31) << 3, (c >> 5 & 31) << 3, (c >> 10 & 31) << 3)))
         self.forms = (SM.tileset(rom, lk["ts1"]), SM.tileset(rom, lk["ts2"]))
-        self._chars, self._cells, self._keys = {}, {}, {}
+        self._chars, self._cells, self._keys, self._signatures = {}, {}, {}, {}
 
     def _char(self, n):
         if n not in self._chars:
@@ -305,6 +308,8 @@ class Look:
 
     def signature(self, a, b):
         """A coarse picture: the mean colour of each 4x4 block (48 numbers), for the nearest look."""
+        if (a, b) in self._signatures:
+            return self._signatures[a, b]
         c = self.cell(a, b)
         out = []
         for by in range(4):
@@ -317,7 +322,8 @@ class Look:
                         tot[1] += c[i + 1]
                         tot[2] += c[i + 2]
                 out += [v // 16 for v in tot]
-        return tuple(out)
+        self._signatures[a, b] = tuple(out)
+        return self._signatures[a, b]
 
 
 _looks = {}
@@ -362,7 +368,9 @@ def pr_cells(pr_map):
         if not vals:
             return 1
         return 0 if 0 in vals else vals[0]
-    rows = [[(tuple(_ref(lay.get(n, z)[y][x], ts) for n in LAYERS), coll_at(x, y)) for x in range(W)] for y in range(H)]
+    drawn = [lay.get(n, z) for n in LAYERS]
+    refs = {gid: _ref(gid, ts) for gid in {gid for rows in drawn for row in rows for gid in row}}
+    rows = [[(tuple([refs[rows[y][x]] for rows in drawn]), coll_at(x, y)) for x in range(W)] for y in range(H)]
     return rows, tm
 
 
@@ -408,7 +416,13 @@ def _best_for(tiles, key, counter, group, ok):
 
 
 def _most(counter, ok=None):
-    for v, _ in counter.most_common():
+    """The value counted most (the first of those counted as often) that is `ok`."""
+    if not counter:
+        return None
+    first = max(counter, key=counter.__getitem__)       # (nearly always the answer: no need to sort them all)
+    if ok is None or ok(first):
+        return first
+    for v, _ in counter.most_common()[1:]:
         if ok is None or ok(v):
             return v
     return None
@@ -676,6 +690,20 @@ class Vanilla:
             for ts in tss:
                 _tileset_entries.setdefault(atlas_of(ts), ts)
 
+    def _learned(self, what, learn_it):
+        """_recorded(learn_it), or in a test run an earlier one's, learned by the same code (keep.py). Only for the
+        vanilla game's own bytes: another ROM's rooms are learned here."""
+        import ff6snes as S
+        import keep
+        import vcache
+        if not keep.on() or bytes(self.us) != bytes(S.rom_bytes(P.VANILLA_ROM)):
+            return self._recorded(learn_it)
+        import pickle
+        b, reg = keep.apart("room_tiles", (what, hashlib.sha1(bytes(self.us)).hexdigest(), vcache.stamp()),
+                            "snes_rooms", "_learn_apart", what)
+        self._replay(reg)
+        return pickle.loads(b), reg
+
     def tiles(self, key):
         if key not in self._tiles:
             import pickle
@@ -691,7 +719,7 @@ class Vanilla:
                     for m in self.by_key.get(key, []):
                         learn(self.us, self.pairs[m], into=t)
                     return t
-                t, regs[key] = self._recorded(learn_it)
+                t, regs[key] = self._learned(("tier", key), learn_it)
                 self._disk["tiles"][key] = pickle.dumps(t, protocol=pickle.HIGHEST_PROTOCOL)
                 self._changed()
             self._tiles[key] = t
@@ -719,11 +747,26 @@ class Vanilla:
                     for m in self.pairs:
                         learn(self.us, self.pairs[m], into=t)
                     return t
-                t, self._disk["every_reg"] = self._recorded(learn_it)
+                t, self._disk["every_reg"] = self._learned(("every",), learn_it)
                 self._disk["every"] = pickle.dumps(t, protocol=pickle.HIGHEST_PROTOCOL)
                 self._changed()
             self._all = t
         return self._all
+
+
+def _learn_apart(what):
+    """The Tiles of one tier or of every room, pickled, and the tileset entries learning them registered (_recorded)."""
+    import pickle
+    v = Vanilla()
+    maps = v.by_key.get(what[1], []) if what[0] == "tier" else list(v.pairs)
+
+    def learn_it():
+        t = Tiles()
+        for m in maps:
+            learn(v.us, v.pairs[m], into=t)
+        return t
+    t, reg = v._recorded(learn_it)
+    return pickle.dumps(t, protocol=pickle.HIGHEST_PROTOCOL), reg
 
 
 _vanilla = None
@@ -2073,20 +2116,27 @@ def snes_colors(rom, m, bg1=None, bg2=None, t=None, box=None):
     else:
         x0, y0, x1, y1 = 0, 0, len(rows0[0]), len(rows0)
     img = np.zeros(((y1 - y0) * 16, (x1 - x0) * 16), dtype=np.uint8)
+
+    def tile(f, front):
+        """A tile's 16x16 colors with that priority, and where it has any (None: nowhere)."""
+        out, on = np.zeros((16, 16), dtype=np.uint8), np.zeros((16, 16), dtype=bool)
+        for q in range(4):
+            w = f[q] | f[q + 4] << 8
+            if w >> 13 & 1 != front:
+                continue
+            px = char(w & 0x3FF)
+            if w & 0x4000:
+                px = px[:, ::-1]
+            if w & 0x8000:
+                px = px[::-1]
+            at = np.s_[8 * (q // 2):8 * (q // 2) + 8, 8 * (q % 2):8 * (q % 2) + 8]
+            out[at], on[at] = (w >> 10 & 7) * 16 + px, px > 0
+        return (out, on) if on.any() else None
     for front, (rows, form) in ((front, layer) for front in (0, 1) for layer in layers):
+        drawn = functools.lru_cache(None)(lambda n: tile(form[n], front))
         for y in range(y0, min(y1, len(rows))):
             for x in range(x0, min(x1, len(rows[0]))):
-                f = form[rows[y][x]]
-                for q in range(4):
-                    w = f[q] | f[q + 4] << 8
-                    if w >> 13 & 1 != front:
-                        continue
-                    px = char(w & 0x3FF)
-                    if w & 0x4000:
-                        px = px[:, ::-1]
-                    if w & 0x8000:
-                        px = px[::-1]
-                    oy, ox = (y - y0) * 16 + 8 * (q // 2), (x - x0) * 16 + 8 * (q % 2)
-                    dst = img[oy:oy + 8, ox:ox + 8]
-                    dst[px > 0] = (w >> 10 & 7) * 16 + px[px > 0]
+                if drawn(rows[y][x]):
+                    px, on = drawn(rows[y][x])
+                    np.copyto(img[(y - y0) * 16:(y - y0) * 16 + 16, (x - x0) * 16:(x - x0) * 16 + 16], px, where=on)
     return img

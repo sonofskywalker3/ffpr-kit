@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 
+import keep
 import prdata as P
 
 _stamp = None
@@ -40,6 +41,8 @@ def folder():
 
 def cached(name, compute):
     """compute() (JSON-able), from the cache when it was made from this vanilla folder."""
+    if keep.recording():
+        return keep.get("vanilla_" + name, stamp(), compute)
     path = os.path.join(folder(), name + ".json")
     try:
         with open(path, encoding="utf-8") as f:
@@ -51,7 +54,7 @@ def cached(name, compute):
     value = compute()
     try:
         os.makedirs(folder(), exist_ok=True)
-        tmp = path + ".tmp"
+        tmp = f"{path}.{os.getpid()}.tmp"       # (a port and an audit of one checkout run side by side)
         with open(tmp, "w", encoding="utf-8") as f:
             f.write(json.dumps({"stamp": stamp(), "value": value}, ensure_ascii=False, separators=(",", ":")))
         os.replace(tmp, path)

@@ -16,6 +16,11 @@ mod's base, so one entry covers that place in every seed.
 
 A port is made in a fresh process (`<tool> _make SPEC DEST`: the profile's `make`), several at a time, and kept under
 a digest of the tools and data it depends on (the profile's `depends`).
+
+The audits run at the same time too: a port's own (in order, in one process: a later one may read what an earlier one
+found) beside the other ports' and beside the checks that are commands (checks.command, checks.unittests). The report is
+the same as one at a time. PRKIT_AUDIT_JOBS: how many at once, ports made or audits run (1 = one after the other, in this
+process; default a third of the machine's processors, 2 to 4 of them).
 """
 import argparse
 import hashlib
@@ -24,6 +29,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import traceback
 from collections import Counter, defaultdict
@@ -61,6 +67,14 @@ class Profile:
         self.work = os.path.join(self.root, "build", "audit")
         self.seed_dir = os.path.join(self.work, "seeds")
         self.baseline = os.path.join(self.root, "data", "audit", "baseline.json")
+
+
+def at_once(ports=None):
+    """How many ports are made, or audits run, at a time. ports: the profile's own number, for making them."""
+    n = os.environ.get("PRKIT_AUDIT_JOBS")
+    if n:
+        return max(1, int(n))
+    return ports or min(4, max(2, (os.cpu_count() or 4) // 3))
 
 
 # --- the ports -------------------------------------------------------------------------------------------------------
@@ -116,7 +130,7 @@ def seeds(profile, only=None, force=False):
     if only and len(specs) != len(set(only)):
         raise SystemExit(f"{profile.name} audit: no such port in {sorted(set(only) - {s['name'] for s in profile.seeds})}")
     tools = digest(profile.depends)
-    with ThreadPoolExecutor(max_workers=profile.jobs) as ex:
+    with ThreadPoolExecutor(max_workers=at_once(profile.jobs)) as ex:
         got = list(ex.map(lambda s: _make_one(profile, s, tools, force), specs))
     made = [(s["name"], t) for s, (_d, t) in zip(specs, got) if t is not None]
     if made:
@@ -133,25 +147,82 @@ def baseline(profile):
         return json.load(f).get("accepted", {})
 
 
+def _stopped(audit, folder, kind, text, trace=""):
+    """An audit that breaks is a finding, not the end of the run."""
+    return [{"audit": audit, "rule": "crashed", "key": f"{audit}/crashed/{kind}", "severity": "high",
+             "text": f"the {audit} audit stopped on {os.path.basename(folder)}: {text}", "detail": {"trace": trace[-1500:]}}]
+
+
+def _audit(profile, name, port, folder):
+    """-> ([finding], seconds)"""
+    t = time.time()
+    try:
+        found = list(profile.audits[name](port))
+    except Exception as x:  # noqa: BLE001
+        found = _stopped(name, folder, type(x).__name__, f"{type(x).__name__}: {x}", traceback.format_exc())
+    return found, time.time() - t
+
+
+def _audits_apart(profile, folder, names):
+    """A port's own audits in a process of theirs -> {audit: ([finding], seconds)}"""
+    fd, out = tempfile.mkstemp(prefix="audit_", suffix=".json")
+    os.close(fd)
+    t = time.time()
+    try:
+        p = subprocess.run([sys.executable, "-B", "-X", "utf8", profile.tool, "_audit", folder, out] + names,
+                           cwd=profile.root, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                           env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+        try:
+            with open(out, encoding="utf-8") as f:
+                got = json.load(f)
+        except ValueError:
+            got = {}
+        said = (p.stdout + p.stderr).strip()
+        # (what the process never reported on is a finding: an audit that didn't run must not read as a clean one)
+        return {a: tuple(got[a]) if a in got and not p.returncode else
+                (_stopped(a, folder, "process", f"exit {p.returncode}: {said[-300:]}", said), time.time() - t) for a in names}
+    finally:
+        os.remove(out)
+
+
+def _all_audits(profile, folders, names, jobs):
+    """Every audit on every port -> [(port, {audit: ([finding], seconds)})], in the ports' order."""
+    ports = [profile.open(f) for f in folders]
+    if jobs == 1:
+        return [(p, {a: _audit(profile, a, p, f) for a in names}) for p, f in zip(ports, folders)]
+    own = [a for a in names if not getattr(profile.audits[a], "apart", False)]
+    got = [{} for _ in folders]
+    with ThreadPoolExecutor(max_workers=jobs) as ex:
+        todo = []
+        # the checks of the mod's base first: they are the long ones
+        for once in (True, False):
+            for i, (port, folder) in enumerate(zip(ports, folders)):
+                for a in names:
+                    if a in own or getattr(profile.audits[a], "once", False) != once:
+                        continue
+                    if once and i:
+                        got[i][a] = ([], 0.0)
+                    else:
+                        todo.append((i, a, ex.submit(_audit, profile, a, port, folder)))
+        if own:
+            todo += [(i, None, ex.submit(_audits_apart, profile, f, own)) for i, f in enumerate(folders)]
+        for i, a, job in todo:
+            got[i].update(job.result() if a is None else {a: job.result()})
+    return list(zip(ports, got))
+
+
 def run(profile, only=None, audits=None, show_all=False, limit=40):
     """Every audit on every port; the report; -> 1 when a gating finding is new."""
     t0 = time.time()
     names = list(audits or profile.audits)
     folders = seeds(profile, only)
     by_key, where, took = {}, defaultdict(list), Counter()
-    for folder in folders:
-        port = profile.open(folder)
+    for folder, (port, got) in zip(folders, _all_audits(profile, folders, names, at_once())):
         mine = []
         for a in names:
-            t = time.time()
-            try:
-                found = list(profile.audits[a](port))
-            except Exception as x:  # noqa: BLE001  (an audit that breaks is a finding, not the end of the run)
-                found = [{"audit": a, "rule": "crashed", "key": f"{a}/crashed/{type(x).__name__}", "severity": "high",
-                          "text": f"the {a} audit stopped on {os.path.basename(folder)}: {type(x).__name__}: {x}",
-                          "detail": {"trace": traceback.format_exc()[-1500:]}}]
+            found, seconds = got[a]
             mine += found
-            took[a] += time.time() - t
+            took[a] += seconds
         if profile.after:
             mine = list(profile.after(port, mine))
         for f in mine:
@@ -223,6 +294,13 @@ def main(profile, argv=None):
         spec, dest = json.loads(argv[1]), argv[2]
         os.makedirs(dest, exist_ok=True)
         profile.make(spec, dest)
+        return 0
+    if argv[:1] == ["_audit"]:
+        folder, out, names = argv[1], argv[2], argv[3:]
+        port = profile.open(folder)
+        got = {a: _audit(profile, a, port, folder) for a in names}
+        with open(out, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(got, f, ensure_ascii=False)
         return 0
     ap = argparse.ArgumentParser(description=f"The {profile.name} offline audit (the kit's tools/audit/gate.py).")
     ap.add_argument("cmd", choices=("seeds", "run", "accept", "list"))
