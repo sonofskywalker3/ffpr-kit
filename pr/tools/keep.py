@@ -30,10 +30,7 @@ import glob
 import hashlib
 import os
 import pickle
-import subprocess
 import sys
-import sysconfig
-import tempfile
 import time
 
 KEPT = 16           # values kept per name and key (each mod's, and older tools'): the least recently used go
@@ -129,8 +126,9 @@ def _norm(path):
 @functools.lru_cache(None)
 def _outside():
     """Folders whose files are no input: Python's own, and the game's data (the key names it)."""
-    import prdata as P
     import site
+    import sysconfig
+    import prdata as P
     out = {sysconfig.get_paths()[k] for k in ("stdlib", "platstdlib", "purelib", "platlib")} | {sys.base_prefix, sys.prefix}
     out |= {P.VANILLA, os.environ["PRKIT_KEEP"], site.getusersitepackages()}
     return tuple(_norm(p) + os.sep for p in out if p)
@@ -252,6 +250,7 @@ class Inputs:
 
 def _inputs(rec):
     """What this process has run and read so far, as it is now."""
+    import tempfile
     import keep_code
     outside = _outside()
     ours = lambda p: not _norm(p).startswith(outside)  # noqa: E731
@@ -407,6 +406,8 @@ def get(name, key, compute):
 
 def apart(name, key, module, function, *args):
     """module.function(*args), or the value kept under `name` for this key and unchanged inputs."""
+    import subprocess
+    import tempfile
     with _Quietly():
         stem = _stem(name, key)
         found, value = _kept(stem)
