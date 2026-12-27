@@ -90,7 +90,7 @@ class Item:
     equip: dict = field(default_factory=dict)       # weaponArmorProperties fields
     use: dict = field(default_factory=dict)         # itemConsumable fields
     spell_power: int = 0
-    equip_mask: int = 0                             # characters (bit = character graphic) who can equip
+    equip_mask: int = 0                             # the classes (bit = class number) who can equip
     element_status: dict = field(default_factory=dict)
     description: str = ""
 
@@ -186,7 +186,8 @@ class Game:
         equip = self.img.read("weaponArmorProperties")
         use = self.img.read("itemConsumable")
         power = self.img.read("weaponSpellPower")
-        masks = self.img.read("itemEquipability")
+        # a bit for each of the 16 class numbers (menu/equip.asm CheckClassEquip); the asset list stops at vanilla's 14
+        masks = [int.from_bytes(r, "little") for r in self.img.records("itemEquipability")]
         es = self.img.read("attackElementStatus")
         desc = self.descriptions()
         out = []
@@ -434,6 +435,17 @@ class Game:
                 msgs.pop()
             for n, t in enumerate(msgs):
                 out[("map", m, n)] = t
+        return out
+
+    def map_titles(self):
+        """[text]: every title a map names. The field code counts zeros from the first title (window.asm 00B630), so the list
+        is as long as the maps ask for, whatever the asset list says."""
+        codec = self.img.codec(self.rip.spec("mapTitle")["assembly"].get("encoding", "nullTerminated"))
+        at, out, stop = self.rip.span("mapTitle")[0], [], self.rip.span("mapProperties")[0]
+        for _ in range(1 + max(p["title"] for p in self.img.read("mapProperties"))):
+            end = self.data.index(b"\0", at)
+            out.append(codec.decode(self.data[at:end]) if end < stop else "")       # (an unused map may ask for one too many)
+            at = end + 1
         return out
 
 

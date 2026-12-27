@@ -819,7 +819,7 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     dialog_key: fn(dialogue key tuple) -> the PR message key holding the line (a port's), else None (the text rides along);
     texts: fn(SNES text) -> PR text; parties: the PR monster_party ids that exist (formation f -> party f + 1);
     items: {SNES item id: PR content id}; songs / sounds: {SNES song / sound: PR bgm / SE} (tools/ff4_song_map.py),
-    ambience: {SNES song: the PR SE its place's ambient channel plays}; spells: {SNES spell: PR ability}, spell_lists:
+    ambience: {SNES song: the PR SE its place's ambient channel plays}; spells: fn(spell list, SNES spell) -> PR ability, spell_lists:
     {spell list: the PR characters it is}, shops: {SNES shop: PR product group}."""
     rom = Rom(data, vanilla)
     dl, tally = rom.dl, Counter()
@@ -872,7 +872,7 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
 
     def teach(k, spells_, comment):
         who = ",".join(map(str, (spell_lists or {}).get(k, ())))
-        tied = [a for s in spells_ if (a := (spells or {}).get(s))]
+        tied = [a for s in spells_ if spells and (a := spells(k, s))]
         tally["spells_untied"] += len(spells_) - (len(tied) if who else 0)
         return [_op("SysCall", s=[f"KIT:teach {who} {a}"], comment=comment) for a in tied if who]
     for pos, op, n in FE.each_command(rom.code, rom.events, dl):
