@@ -42,6 +42,12 @@
    "names": ["(?i:career[ _-]?day)", "\\bcd_[a-z]\\w+", "\\bCd(?:Screen|Seeds|Harness)\\b", "[\"'|]cd[\"'|]"],
    "modules": ["cd_*", "career_day_data", "ff5_careerday_base", "test_cd*"]
   },
+  "ultima": {
+   "hints": ["ultima"],
+   "repo": "ff4pr-ultima",
+   "names": ["(?i:ff ?(?:4|iv)[ _-]?ultima)", "(?i:final fantasy iv - ultima)", "\\bultima_[a-z]\\w+", "\\bUltima(?:Plugin|Runner|Harness)\\b", "[\"'|]ultima[\"'|]"],
+   "modules": ["ultima_*", "profile_ultima", "test_ultima*"]
+  },
   "eo": {
    "hints": ["options", "bo_"],
    "repo": "ffpr-battle-options",

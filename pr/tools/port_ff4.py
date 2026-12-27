@@ -708,6 +708,9 @@ class Port(SnesPort):
         import shutil
         import tempfile
         import engine_package as EP
+        if not os.path.exists(EP.dialect_path("ff4")):
+            self.log("engine: no FF IV engine dialect in this kit: the battle rules are the plugin's")
+            return
         fd, path = tempfile.mkstemp(suffix=".sfc")
         try:
             with os.fdopen(fd, "wb") as f:
