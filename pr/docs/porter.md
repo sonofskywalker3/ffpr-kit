@@ -1154,7 +1154,7 @@ SNES tileset has PR counterparts); (4) FF IV / FF VI porters call own_map the sa
 - **Ids of new rows** are fixed: 1000 + the SNES id (attacks, items, shops, map battle sets, places), 1300 + slot for a monster in its
   egg (when the PR has no row of it), 2000 + weapon for its cast, 1200/1400/1600/1800/2200 + attack for a list's own copy of an attack.
 - **For whoever builds rooms and events** (a `Port` after `run`): `content_of_item(item)`, `spell_row(attack)`, `monster_row(slot)`,
-  party = formation + 1 (a chest's monsters: 1C0 + n, + 256 on the second bank's maps), `map_battles(m)` (map.csv's random battle
+  party = formation + 1 (a chest's formation: `mod.chests()`, 1C0 + n, on maps from 256 up 1E0 + n), `map_battles(m)` (map.csv's random battle
   columns), `map_names(m)` (map.csv's title and area). The port's folder has the same as `snes_ids.json`, and `snes_battles.json` for
   what no PR column says (who hides, fights that play themselves, a map's background).
 - **Text** (`tools/ff4_text.py`, `ff4_places.py`): lines in the PR's pages and name tags, words joined that the SNES window cut,

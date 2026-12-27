@@ -29,6 +29,7 @@ class Places:
                                for p in g.img.read("mapProperties")]      # (a free number's title is a letter)
                               for g, names in ((van, self.vtitles), (mod, self.titles)))
         self.vexits, self.exits = (self._exits(EV.Rom(g.img.data, van.img.data)) for g in (van, mod))
+        self.scenes = self._scenes(EV.Rom(mod.img.data, van.img.data))
         self.key_of = {}
         for r in self.maps.values():
             t = self.text.get(r["map_title"])
@@ -49,6 +50,19 @@ class Places:
         self.new = {t for t in range(len(self.titles)) if self._is_new(t)}
         self.kinds = {t for t in self.new if self.titles[t] in rooms}
         self.found = {}
+
+    @staticmethod
+    def _scenes(rom):
+        """{map: the rooms its events take the party to and those whose events come here} (the worlds left out)."""
+        out, runs = defaultdict(set), EV.map_events(rom)
+        for m, events in runs.items():
+            for e in events:
+                for pos, op, n in EV.walk(rom.code, rom.events[e], rom.dl) if 0 < e < len(rom.events) else ():
+                    at = EV.warp_at(rom.code, pos, op, n)
+                    if at and not EV.is_world(m) and not EV.is_world(at[0]) and at[0] != m:
+                        out[m].add(at[0])
+                        out[at[0]].add(m)
+        return out
 
     # --- what the tables say --------------------------------------------------------------------
     @staticmethod
@@ -103,13 +117,18 @@ class Places:
         return self.area_id(same) if same else None
 
     def area(self, m):
-        """The place a room belongs to: its own, else the nearest one through the exits (most of the ways there)."""
+        """The place a room belongs to: its own, else the nearest one through the exits (most of the ways there), else (a room only
+        scenes show) where the scenes are."""
         if m not in self.found:
-            seen, ring, votes = {m}, [m], Counter()
-            while ring and not votes:
-                votes.update(s for s in map(self.seed, ring) if s is not None)
-                ring = [y for x in ring for y in sorted(self.exits[x]) if y < len(self.mod) and y not in seen and not seen.add(y)]
-            self.found[m] = votes.most_common(1)[0][0] if votes else None
+            self.found[m] = None
+            for ways in (lambda x: self.exits[x], lambda x: self.exits[x] | self.scenes[x]):
+                seen, ring, votes = {m}, [m], Counter()
+                while ring and not votes:
+                    votes.update(s for s in map(self.seed, ring) if s is not None)
+                    ring = [y for x in ring for y in sorted(ways(x)) if y < len(self.mod) and y not in seen and not seen.add(y)]
+                if votes:
+                    self.found[m] = votes.most_common(1)[0][0]
+                    break
         return self.found[m]
 
     def of(self, m):
