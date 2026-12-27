@@ -3,7 +3,9 @@ missing only when neither has it.
 
   script    a script (sc_*.json) the port wrote: a jump, call or branch past the script's end; a script it hands
             over to (ChangeScript, the script after a map change, a fight or a timer) that no file holds; a line
-            (Msg) whose key has no text in any message file; a fight whose party has no row in monster_party.csv
+            (Msg) whose key has no text in any message file; a fight whose party has no row in monster_party.csv; a
+            payment (RemoveGil, SetGilTag) whose product group no row of product.csv is in (it takes a group, not an
+            amount of gil: the game throws and never gives the player the field back); an item no content row has
   object    an object of a room file the port wrote: a script id with no row in script.csv, a line key with no text
   glide     a script that glides one of its room's people (Lerp) in an animation their sprite lacks and the script
             doesn't bring: the engine throws, that walk never ends, and what the scene asks of them next is lost
@@ -30,6 +32,7 @@ JUMPS = {"Jump": 0, "Call": 0, "Branch": 2}
 AFTER = ("ChangeScript", "ChangeScriptAtOnTrigger", "ChangeMap", "Encount", "EncountBoss", "SetTimer")
 LINES = ("Msg", "MsgFunfare")
 FIGHTS = ("Encount", "EncountBoss")
+PAYMENTS, ITEMS = ("RemoveGil", "SetGilTag"), ("GetItem", "RemoveItem")      # their first number: a product group, a content
 
 
 def _files(root, want):
@@ -58,7 +61,7 @@ def _script_names(port):
 
 
 def _vanilla_names(port, path):
-    """{(command, first text operand)}, and {(command, party)} of its fights, of the game's own copy of a script the port
+    """{(command, first text operand)}, and {(command, row)} of its fights, payments and items, of the game's own copy of a script the port
     wrote, if it has one."""
     van = os.path.join(port.van, *port.rel(path).split("/"))
     if not os.path.exists(van):
@@ -69,7 +72,20 @@ def _vanilla_names(port, path):
     except (OSError, ValueError):
         return set()
     return {(m.get("mnemonic"), next((s for s in (m.get("operands") or {}).get("sValues") or [] if s), None)) for m in ms} | \
-        {(m["mnemonic"], v) for m in ms if m.get("mnemonic") in FIGHTS for v in (m["operands"].get("iValues") or [])[:1]}
+        {(m["mnemonic"], v) for m in ms if m.get("mnemonic") in FIGHTS + PAYMENTS + ITEMS for v in (m["operands"].get("iValues") or [])[:1]}
+
+
+def _rows_named(port):
+    """{command: (the numbers its first operand may be, what the number is)}, the tables the port and the game have."""
+    groups, contents = {_int(r.get("group_id")) for r in port.table("product").values()}, set(port.table("content"))
+    return {**{op: (groups, "a product group") for op in PAYMENTS if groups}, **{op: (contents, "a content") for op in ITEMS if contents}}
+
+
+def _int(text):
+    try:
+        return int(text)
+    except (TypeError, ValueError):
+        return None
 
 
 def _vanilla_objects(port, path):
@@ -93,6 +109,7 @@ def run(port):
     texts = _texts(port)
     names = _script_names(port)
     parties = port.table("monster_party")
+    rows = _rows_named(port)
     rel = port.rel
     short = lambda p: "/".join(rel(p).split("/")[-2:])                    # noqa: E731
     for path in port.walk(lambda f: f.startswith("sc_") and f.endswith(".json")):
@@ -110,6 +127,9 @@ def run(port):
             if op in FIGHTS and ints and parties and ints[0] not in parties and (op, ints[0]) not in theirs:
                 out.append(finding(AUDIT, "script", f"{short(path)}:{i}:party", "high",
                                    f"{rel(path)} command {i} ({op}): no party {ints[0]} in monster_party.csv"))
+            if op in rows and ints and ints[0] not in rows[op][0] and (op, ints[0]) not in theirs:
+                out.append(finding(AUDIT, "script", f"{short(path)}:{i}:row", "high",
+                                   f"{rel(path)} command {i} ({op}): {ints[0]} is not {rows[op][1]}"))
             if strs and (op, strs[0]) in theirs:
                 continue                    # the game's own script names it too: the game's business
             if op in JUMPS and len(ints) > JUMPS[op] and not 0 <= ints[JUMPS[op]] < len(ms):

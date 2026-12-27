@@ -41,8 +41,10 @@ namespace PrKit.Events
         public static string LastRoute = "", LastChoice = "";
         public static int Routed;
         // the walker's switch (SnesEventWalker): its case has started what it is about, and whatever else the party it put
-        // there and its key presses touch is no part of the case: dropped
+        // there and its key presses touch is no part of the case: dropped, and so is what the cell would run after it
         internal static bool HoldActions;
+        internal static int[] HoldTarget;           // (the case's own objects until its turn: a key pressed on the way in can be one's answer)
+        internal static bool HoldNext = true;       // (false: what the cell runs after the case's event is part of the case too)
         // talk events an event changed in this room visit: (SNES map, SNES object) -> event address (actor_event)
         static readonly Dictionary<(int, int), int> events = new Dictionary<(int, int), int>();
 
@@ -77,31 +79,48 @@ namespace PrKit.Events
         // The events run so far since the player last had the party, each the trigger under the last one's landing
         static readonly HashSet<int> landed = new HashSet<int>();
 
-        // An event ended whose warp put the party on a step trigger, and it still stands there: the SNES checks the cell
-        // it arrives on as any other, so the trigger's event goes on with the scene (the Fork Tower's: each half of the
-        // party is set up on arrival, and the screen fades in there). Not one that goes by the way the party faces: those
-        // answer walking into something, and the SNES warp names the facing it leaves the party with. No event twice in
-        // one such chain.
-        public static void EventDone((int SnesMap, int X, int Y, (int X, int Y) Cell)? at)
+        // An event ended and the party stands on a step trigger whose case list names an event now: that one goes on
+        // with the scene, without a step. A warp put it there (landing; every game: the Fork Tower's, where each half of
+        // the party is set up on arrival and the screen fades in there), or, in a game that looks at the party's cell
+        // whenever it rests on one (the dialect's cell_after_event), it stood there all along: a talk or a fight set the
+        // bit its cell waits for (Ramuh's fight, the ward that opens behind a beaten boss, a scene in several parts).
+        // Not a trigger that goes by the way the party faces or by the button: those answer the player. ran: the event
+        // that ended (0: not known). No event twice in one such chain.
+        public static void EventDone((int SnesMap, int X, int Y, (int X, int Y) Cell)? landing, int ran)
         {
-            if (!On || at == null) { landed.Clear(); return; }
             try
             {
-                var here = Here();
-                int entry = here == null || here.Value.SnesMap != at.Value.SnesMap || SnesEventRunner.PlayerCell() != at.Value.Cell ? 0
-                    : here.Value.Pr.Steps.TryGetValue((at.Value.X, at.Value.Y), out int step) ? step
-                    : here.Value.Pr.Triggers.Find(t => t.Kind == "tile" && t.X == at.Value.X && t.Y == at.Value.Y)?.Event ?? 0;
-                if (entry <= 0 || !SnesEventRunner.Package.Entries.TryGetValue(entry, out var en) ||
-                    en.Compares.Any(c => c.Any(q => q.Quantity == "facing"))) { landed.Clear(); return; }
-                int ev = EventOf(entry, here.Value.SnesMap);
-                if (ev <= 0 || !landed.Add(ev)) { landed.Clear(); return; }
+                if (ran > 0) landed.Add(ran);
+                if (!On || CellTrigger(landing) is not { } under || !landed.Add(under.Event)) { landed.Clear(); return; }
                 Routed++;
-                LastRoute = $"map {MapScripts.MapId}: landed on ({at.Value.X},{at.Value.Y}) -> SNES map {here.Value.SnesMap} event {entry:X6}";
+                LastRoute = $"map {MapScripts.MapId}: {(under.Landed ? "landed" : "still")} on ({under.X},{under.Y}) -> SNES map {under.Here.SnesMap} event {under.Entry:X6}";
                 Kit.Info("[snesev] route " + LastRoute);
-                SnesEventRunner.Run(entry, here.Value.SnesMap, here.Value.Pr);
+                SnesEventRunner.Run(under.Entry, under.Here.SnesMap, under.Here.Pr);
             }
             catch (Exception e) { Hooks.WarnOnce("snesev-landing", e); }
         }
+
+        // the step trigger under the party once an event is over, and the event it runs then; null: none
+        static ((int SnesMap, SnesEventPackage.Room Room, SnesEventPackage.PrRoom Pr) Here, int X, int Y, int Entry, int Event, bool Landed)? CellTrigger(
+            (int SnesMap, int X, int Y, (int X, int Y) Cell)? landing)
+        {
+            var cell = SnesEventRunner.PlayerCell();
+            if (Here() is not { } here || cell == null) return null;
+            bool landed = landing is { } l && l.SnesMap == here.SnesMap && l.Cell == cell;
+            if (!landed && (!SnesEventRunner.Dialect.CellAfterEvent || HoldActions && HoldNext || MapScripts.Busy)) return null;
+            var (x, y) = landed ? (landing.Value.X, landing.Value.Y) : here.Pr.SnesCell(cell.Value.X, cell.Value.Y);
+            int entry = here.Pr.Steps.TryGetValue((x, y), out int step) ? step
+                : here.Pr.Triggers.Find(t => t.Kind == "tile" && t.X == x && t.Y == y)?.Event ?? 0;
+            if (entry <= 0 || !SnesEventRunner.Package.Entries.TryGetValue(entry, out var en) || en.Button ||
+                en.Compares.Any(c => c.Any(q => q.Quantity == "facing")) || !landed && !Rides(here.SnesMap, x, y)) return null;
+            int ev = EventOf(entry, here.SnesMap);
+            return ev > 0 ? (here, x, y, entry, ev, landed) : null;
+        }
+
+        // whether the SNES map answers a step on the cell with what the party rides (Package.Answers; true without a rule)
+        static bool Rides(int snesMap, int x, int y) =>
+            !SnesEventRunner.Package.HasRidingRule(snesMap) || SnesEventRunner.Host.Quantity(null, "riding") is not { } riding ||
+            SnesEventRunner.Package.Answers(snesMap, x, y, riding);
 
         // The party stands on a cell it just stepped onto, and the game's own checks of the cell are done: the SNES
         // map's step trigger there that no PR object stands for, if its case list runs an event. Not while anything
@@ -122,10 +141,9 @@ namespace PrKit.Events
                 if (cell == null) return false;
                 var (x, y) = here.Value.Pr.SnesCell(cell.Value.X, cell.Value.Y);
                 if (!here.Value.Pr.Steps.TryGetValue((x, y), out int entry)) return false;
-                if (SnesEventRunner.Package.HasRidingRule(here.Value.SnesMap) &&
-                    SnesEventRunner.Host.Quantity(null, "riding") is { } riding && !SnesEventRunner.Package.Answers(here.Value.SnesMap, x, y, riding))
+                if (!Rides(here.Value.SnesMap, x, y))
                 {
-                    LastRoute = $"map {MapScripts.MapId}: {how} on ({x},{y}): SNES map {here.Value.SnesMap} answers no step on transportation {riding}";
+                    LastRoute = $"map {MapScripts.MapId}: {how} on ({x},{y}): SNES map {here.Value.SnesMap} answers no step on transportation {SnesEventRunner.Host.Quantity(null, "riding")}";
                     return false;
                 }
                 var own = here.Value.Pr.Triggers.FindAll(t => t.Role == SnesEventPackage.TriggerRole.Plain && t.Kind == "tile" && (t.X, t.Y) == (x, y) && t.Event == entry);
@@ -359,11 +377,30 @@ namespace PrKit.Events
                         (mine.Count == 0 || mine.Exists(t => t.Kind != "npc" || t.Role != SnesEventPackage.TriggerRole.Plain || Shown(here.Room, t)))) continue;
                     if (e.gameObject == null || !e.gameObject.activeInHierarchy) continue;
                     e.Hide(0f);
+                    if (here.Pr.Gone.Contains(prop.EntityId))
+                        foreach (var r in e.gameObject.GetComponentsInChildren<UnityEngine.Renderer>(true)) r.enabled = false;
                     gone.Add(prop.EntityId);
                 }
                 if (gone.Count > 0) Kit.Info($"[snesev] SNES map {here.SnesMap}: not here (switch off, or no NPC of the mod's): entities {string.Join(", ", gone)}");
             }
             catch (Exception e) { Hooks.WarnOnce("snesev-settle", e); }
+        }
+
+        // The room's Gone stay away. A scene of the remaster's which the port still plays for what it shows of the room (the
+        // spikes of the Pyramid of Moore, whose wall lets two snakes out) puts them on the field again. It plays to its end
+        // with them there, unseen (Settle), since a move of someone who isn't on the field can hold it for good.
+        static int awayFrame;
+        static void KeepAway(int revision)
+        {
+            if (settled != revision || UnityEngine.Time.frameCount - awayFrame < 5 || MapScripts.Busy || SnesEventRunner.Busy) return;
+            awayFrame = UnityEngine.Time.frameCount;
+            if (Current() is not { } here || here.Pr.Gone.Count == 0 || FieldMaps.Controller?.entityList is not { } list) return;
+            foreach (var e in list)
+                if (e?.Property != null && here.Pr.Gone.Contains(e.Property.EntityId) && e.gameObject != null && e.gameObject.activeSelf)
+                {
+                    e.Hide(0f);
+                    Kit.Info($"[snesev] SNES map {here.SnesMap}: entity {e.Property.EntityId} came back on in a scene of the remaster's: taken off");
+                }
         }
 
         // the PR entity ids of the objects on the field now (shown: without the hidden ones), or null off the field
@@ -397,6 +434,11 @@ namespace PrKit.Events
                 var prop = __0.Property;
                 if (prop == null) return true;
                 int oid = prop.ObjectId, eid = prop.EntityId;
+                if (HoldTarget != null && Array.IndexOf(HoldTarget, eid) >= 0)
+                {
+                    LastRoute = $"map {MapScripts.MapId}: object {oid} entity {eid} before its turn: dropped (the walker's case)";
+                    return false;
+                }
                 if (HoldActions)
                 {
                     LastRoute = $"map {MapScripts.MapId}: object {oid} entity {eid} after the case's own: dropped (the walker's case)";
@@ -581,6 +623,7 @@ namespace PrKit.Events
             }
             ShowAdded(f.Value.MapId);
             ShowRoomChange(f.Value.Revision);
+            KeepAway(f.Value.Revision);
             Walked();
             if (stepPoll) PollStep(f.Value.Revision);
             SnesRoomSong.Update();

@@ -315,6 +315,7 @@ def port_items(van, mod, tables, jobs):
 # adds them); byte 20 is the power
 ITEM_BATTLE, ITEM_MENU = 0x20, 0x40
 ITEM_HP, ITEM_MP, ITEM_LIFT, ITEM_FRACTION = 0x08, 0x10, 0x20, 0x80
+STAND_IN_MAX = 1000   # the max a fractional heal's stand-in amount is taken from (port_item_cures)
 ITEM_KEEP = ("id", "sort_id", "buy", "sell", "sales_not_possible")   # what a rebuilt consumable row keeps of its own
 
 
@@ -343,7 +344,10 @@ def item_function_group(sp, funcs):
 
 
 def port_item_cures(rom, tables, sp, slots):
-    """Port selected SNES status-only consumables with the remaster's native multi-condition cure."""
+    """Port selected SNES consumables that lift statuses with the remaster's native multi-condition cure. One that also
+    heals (byte 19: HP, MP, maybe a fraction of the max) heals first, as the remaster never heals after a cure in
+    battle. A row can only hold a fixed amount: a fraction gets that fraction of STAND_IN_MAX as a stand-in, and the
+    mod's plugin sets the real one (as for the plain fractional heals)."""
     changed = set()
     if not slots:
         return changed
@@ -354,9 +358,11 @@ def port_item_cures(rom, tables, sp, slots):
         item = items[slot]
         mapping = M.item(slot)
         bits = item_status_bits(item)
-        if (not mapping or mapping[0] != "item" or not bits or
-                item.raw[19] != ITEM_LIFT or item.raw[27]):
-            raise ValueError(f"{item.name} (${slot:02X}) is not a mapped status-only item")
+        does = item.raw[19]
+        heals = [2] * bool(does & ITEM_HP) + [3] * bool(does & ITEM_MP)
+        if (not mapping or mapping[0] != "item" or not bits or item.raw[27] or not does & ITEM_LIFT or
+                does & ~(ITEM_LIFT | ITEM_HP | ITEM_MP | ITEM_FRACTION) or (does & ITEM_FRACTION and not heals)):
+            raise ValueError(f"{item.name} (${slot:02X}) is not a mapped item that lifts statuses")
         conditions = []
         for bit in bits:
             condition = special.get(bit, PS.STATUS_TO_COND.get(bit))
@@ -365,11 +371,16 @@ def port_item_cures(rom, tables, sp, slots):
             conditions.append(condition)
             if condition in PS.COND_TWIN:
                 conditions.append(PS.COND_TWIN[condition])
-        group = item_function_group(sp, [(12, sp.new_condition_group(conditions), 0, 0)])
+        group = item_function_group(sp, [(1, 1, what, 0) for what in heals] +
+                                    [(12, sp.new_condition_group(conditions), 0, 0)])
         row = tables["item"][mapping[1]]
+        if heals:
+            setv(row, "standard_value", max(1, STAND_IN_MAX * item.power // 16) if does & ITEM_FRACTION else item.power, changed)
         for kind, flag in (("battle", ITEM_BATTLE), ("menu", ITEM_MENU)):
             setv(row, f"{kind}_function_group_id", group if item.raw[0] & flag else 0, changed)
-        log(f"item {mapping[1]} ({item.name}): cures conditions {conditions}")
+        healed = " and ".join({2: "HP", 3: "MP"}[what] for what in heals)
+        amount = f"{item.power}/16 of max {healed}" if does & ITEM_FRACTION else f"{item.power} {healed}"
+        log(f"item {mapping[1]} ({item.name}): {f'heals {amount}, ' if heals else ''}cures conditions {conditions}")
     return changed
 
 
