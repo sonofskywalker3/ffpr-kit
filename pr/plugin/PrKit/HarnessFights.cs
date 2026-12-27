@@ -32,9 +32,12 @@ namespace PrKit
     //   forms                one per change in who is on the field: at (seconds), party (monster_party id), monsters
     //                        [{id, u, hp, max, x, y, w, h, drawn}]: x and y 0-1 across and up the picture, w and h its size
     //   unseen               {"unit:monster id": the longest time a living one stood undrawn while the battle ran}
-    //   outside              {"unit:monster id": the longest time a living one was drawn outside the picture}
+    //   outside              {"unit:monster id": the longest time a living one was drawn outside the picture} (not the
+    //                        way in of one that slides into it: the last battle's second form takes 7 s)
     //   still                the longest time nobody acted
-    //   all                  attacks on every monster at once the party made because its own blows hurt nobody (auto only)
+    //   all                  attacks on every monster at once the party made because its own blows hurt nobody, or because
+    //                        the battle before ended "Restart" for them (a monster that begins the battle again at a blow
+    //                        of a weapon: that case's next battle is fought with nothing else) (auto only)
     //   acts                 actions ended; down: party members seen down at the end
     //   exp, ap, gil, drops  what the victory window counts up
     //   secs, game           real seconds and the game's own clock's
@@ -47,12 +50,13 @@ namespace PrKit
             public int N, Party, Acts, Down, All, Hp = -1;
             public string End = "None", Phase = "", Case = "";
             public float Began, Game, StillNow, Still, Said, HurtAt;
-            public bool Over, Held;
+            public bool Over, Held, NoBlows;
             public readonly List<string> Phases = new List<string>(), Scripts = new List<string>();
             public readonly List<object> Forms = new List<object>();
             public string Who = "";
             public float ChangedAt = -1f;
             public readonly Dictionary<string, Watch> Unseen = new Dictionary<string, Watch>(), Outside = new Dictionary<string, Watch>();
+            public readonly HashSet<string> Arrived = new HashSet<string>();
             public int Exp = -1, Ap = -1, Gil = -1;
             public readonly List<int[]> Drops = new List<int[]>();
             public float Secs;
@@ -60,6 +64,8 @@ namespace PrKit
 
         const float FormSettle = 1f;        // game seconds a new line-up has to appear before it is written down
         const float Unhurt = 20f;           // game seconds of blows that hurt nobody before the party hits everybody
+        const float SlideIn = 12f;          // ... a monster may take to slide into the picture the first time
+        const float Between = 4f;           // ... between two of those attacks in a battle fought without blows
         static bool on, auto, flee, registered;
         static int count;
         static string caseName = "";
@@ -72,7 +78,8 @@ namespace PrKit
             Harness.Register("fights", Run, "fights [on [auto] | off | clear | case NAME | flee on|off | second on|off|draw | step]: every battle from now on written down (who came, " +
                 "whether each was drawn, forms, scripts, the end, what it gave) as a [fight] line in the log; auto: the party fights by auto " +
                 "battle; case: whose battles the next ones are; flee: the party runs from each battle; second: which formation of a battle group is fought; step: the party walks one cell; no argument: the last battle");
-            BattleLifecycle.Entered += _ => { if (on) now = new Fight { N = ++count, Case = caseName, Began = Time.realtimeSinceStartup, Said = Time.realtimeSinceStartup }; };
+            BattleLifecycle.Entered += _ => { if (on) now = new Fight { N = ++count, Case = caseName, Began = Time.realtimeSinceStartup, Said = Time.realtimeSinceStartup,
+                                                                       NoBlows = last?.End == "Restart" && last.Case == caseName }; };
             BattleLifecycle.Exited += r => Close(r.ToString());
         }
 
@@ -172,7 +179,7 @@ namespace PrKit
             string script = MapScripts.MainCoreAlive(integ) ? integ.scriptName ?? "" : "";
             if (script.Length > 0 && !f.Scripts.Contains(script)) f.Scripts.Add(script);
             if (flee) { if (Time.frameCount % 20 == 0) Harness.HoldKey("pageup+pagedown", 24); }
-            else if (auto && Time.frameCount % 20 == 0) FightOn();
+            else if (auto && Time.frameCount % 20 == 0) FightOn(!f.NoBlows);
             f.StillNow += Time.deltaTime;
             f.Still = Math.Max(f.Still, f.StillNow);
             f.Down = (battle.GetPlayerUnits() ?? new BattlePlayerData[0]).Count(u => (u?.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 1) <= 0);
@@ -188,6 +195,7 @@ namespace PrKit
                 bool alive = (u.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 0) > 0;
                 Count(f.Unseen, $"{u.UniqueId}:{id}", alive && !look.Drawn);
                 Count(f.Outside, $"{u.UniqueId}:{id}", alive && look.Drawn && !look.Inside);
+                if (look.Inside && f.Arrived.Add($"{u.UniqueId}:{id}") && f.Outside[$"{u.UniqueId}:{id}"] is { Worst: <= SlideIn } way) way.Worst = 0f;
             }
             if (f.ChangedAt >= 0f && f.Game - f.ChangedAt >= FormSettle && units.Length > 0)
             {
@@ -225,24 +233,24 @@ namespace PrKit
         {
             var foes = units.Where(u => (u?.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 0) > 0).ToArray();
             int hp = foes.Sum(u => u.BattleUnitDataInfo.Parameter.CurrentHP);
-            if (hp != f.Hp) { f.Hp = hp; f.HurtAt = f.Game; }
-            if (f.Game - f.HurtAt < Unhurt || foes.Length == 0) return;
+            if (hp != f.Hp && !f.NoBlows) { f.Hp = hp; f.HurtAt = f.Game; }
+            if (f.Game - f.HurtAt < (f.NoBlows ? Between : Unhurt) || foes.Length == 0) return;
             f.HurtAt = f.Game;
             var who = (battle.GetPlayerUnits() ?? new BattlePlayerData[0]).FirstOrDefault(u => (u?.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 0) > 0);
             bool done = false;
             if (who != null) HitAll(battle, who, foes, ref done);
             if (!done) return;
             f.All++;
-            Harness.Note($"fight {f.N}: nobody hurt for {Unhurt:0} s, an attack on all");
+            Harness.Note($"fight {f.N}: {(f.NoBlows ? "no blows" : $"nobody hurt for {Unhurt:0} s")}, an attack on all");
         }
 
-        static void FightOn()
+        static void FightOn(bool byBlows)
         {
             var ui = Last.UI.BattleUIManager.Instance;
-            if (ui == null || ui.IsAuto()) return;
+            if (ui == null || ui.IsAuto() == byBlows) return;
             var cfg = UserDataManager.Instance()?.Config;
             if (cfg != null) cfg.BattleModeIndex = 0;
-            ui.SetIsAuto(true);
+            ui.SetIsAuto(byBlows);
         }
 
         // what the victory window is about to count up
@@ -305,26 +313,58 @@ namespace PrKit
 
         static readonly string[] Ways = { "down", "up", "left", "right" };
         static readonly (int X, int Y)[] Beside = { (0, 1), (0, -1), (-1, 0), (1, 0) };
+        const float LandSettle = 1f, LandWait = 30f;      // s: the field free this long after the step; given up after
         static int way, wayFrame, side;
+        static float landedAt, freeSince;                  // when the step was made (0 = not yet), and since when the field is free
+        static string landed;
         static Vector3 from, stood;
 
         // the game's own gate: may the party step there
         static bool Free(Vector3 at) => FieldMaps.Controller.IsCanMoveToDestPosition(FieldMaps.Controller.player, ref at);
 
+        // the cells around the party, as the game would let it walk them ("" in a build without the ports' field code)
+        static string Around()
+        {
+#if PRKIT_PORTS && (FF4_BUILD || FF5_BUILD)
+            if (Events.SnesEventRunner.PlayerCell() is { } at) return "; " + Events.SnesEventRunner.WalkGrid(at.X, at.Y, 4);
+#endif
+            return "";
+        }
+
+        // What the step set off (a way out of the room, the map's own script) comes to its end before the next case: a warp
+        // sent into a map change leaves the field without a player, and every case after it fails.
+        static string Landed()
+        {
+            float now = Time.realtimeSinceStartup;
+            string busy = Harness.InBattle ? "a battle" : Harness.FieldBusy() ?? (FieldMaps.Controller?.player == null ? "no player" : null);
+            if (busy != null) freeSince = 0f;
+            else if (freeSince == 0f) freeSince = now;
+            else if (now - freeSince > LandSettle) return Said($"{landed}, field state {Harness.FieldState()}");
+            return now - landedAt > LandWait ? Said($"{landed}, and the field didn't come back in {LandWait:0} s ({busy})") : null;
+        }
+
         static string StepAway(int tick)
         {
+            if (tick == 0) landedAt = 0f;
+            if (landedAt > 0f) return Landed();
             var player = FieldMaps.Controller?.player;
             if (player == null || Harness.InBattle) return "error: fights step: not on the field";
             var at = player.transform.position;
             if (tick == 0) { way = side = -1; from = at; wayFrame = 0; }
-            if (Vector3.Distance(at, from) > 0.5f) return Said($"stepped {Ways[Math.Max(way, 0)]} from {from.x:0},{from.y:0}, field state {Harness.FieldState()}");
+            if (Vector3.Distance(at, from) > 0.5f)
+            {
+                landed = $"stepped {Ways[Math.Max(way, 0)]} from {from.x:0},{from.y:0}";
+                landedAt = Time.realtimeSinceStartup;
+                freeSince = 0f;
+                return null;
+            }
             if (way >= 0 && Time.frameCount - wayFrame < 40) return null;
             if (++way >= Ways.Length)
             {
                 if (side < 0) stood = from;
                 do side++; while (side < Beside.Length && !Free(stood + new Vector3(16 * Beside[side].X, 16 * Beside[side].Y)));
                 if (side >= Beside.Length)
-                    return Said($"no step from {stood.x:0},{stood.y:0} nor from the cells beside it ({Harness.FieldBusy() ?? "the field is free"}, field state {Harness.FieldState()}, player {FieldMaps.Current?.playerStateMachine?.Current})");
+                    return Said($"no step from {stood.x:0},{stood.y:0} nor from the cells beside it ({Harness.FieldBusy() ?? "the field is free"}, field state {Harness.FieldState()}, player {FieldMaps.Current?.playerStateMachine?.Current}){Around()}");
                 from = player.transform.position = stood + new Vector3(16 * Beside[side].X, 16 * Beside[side].Y);
                 way = 0;
             }

@@ -66,10 +66,12 @@ def names(seed, ids):
 
 
 def signature(seed, party):
-    """What makes two ports' parties the same fight: the party, its monsters and their pictures, its script."""
-    looks = seed.table("monster")
-    return (int(party), tuple((m, (looks.get(m) or {}).get("monster_asset_id")) for m in line_up(seed, party)),
-            script_of(seed, party))
+    """What makes two ports' parties the same fight: its monsters, their pictures and places, and its script. Not the
+    party's number (a battle can have a copy of a row, before another background)."""
+    looks, row = seed.table("monster"), seed.table("monster_party").get(int(party)) or {}
+    return (tuple((int(row[f"monster{k}"]), (looks.get(int(row[f"monster{k}"])) or {}).get("monster_asset_id"),
+                   row.get(f"monster{k}_x_position"), row.get(f"monster{k}_y_position"))
+                  for k in SLOTS if int(row.get(f"monster{k}") or 0)), script_of(seed, party))
 
 
 def boxes(seed):
@@ -104,6 +106,50 @@ def battle_events(seed, ev):
     return out
 
 
+def on_a_clock(ev, event):
+    """Whether the event's fight comes later, in the event a timer it started runs when the time is up."""
+    seen, todo = set(), [event]
+    while todo:
+        e = todo.pop()
+        if e in seen:
+            continue
+        seen.add(e)
+        for c in ev.cmds(e):
+            if ev.prim(c) == "battle":
+                return False
+            if ev.prim(c) == "call":
+                todo.append(ev.arg(c, "event") or 0)
+    return True
+
+
+def says_no(ev, event):
+    """Whether the event's question must be answered no for the fight: a yes goes on with the command after it, up to
+    the event's end, and there is none in there."""
+    cmds = ev.cmds(event)
+    asked = next((k for k, c in enumerate(cmds) if ev.prim(c) == "ask"), None)
+    if asked is None:
+        return False
+    for c in cmds[asked + 1:]:
+        if ev.prim(c) == "battle" or ev.prim(c) == "call" and ev.effects(ev.arg(c, "event")).battles:
+            return False
+        if (ev.ops.get(c.op) or {}).get("flow") == "end":
+            return True
+    return False
+
+
+def by_cell(seed, c):
+    """The case's target; a step trigger whose object is an NPC's too (the floor before one who asks first): its cell, or
+    the walker talks to the NPC instead."""
+    if not c["target"].startswith("e") or not c.get("at"):
+        return c["target"]
+    who = [int(e) for e in c["target"][1:].split("/")]
+    for r in seed.pkg["maps"].get(str(c["snes_map"]), {}).get("rooms", ()):
+        mine = [t for t in r.get("triggers") or () if r["id"] == c["map"] and t[6] in who]
+        if {t[0] for t in mine} == {"tile", "npc"} and any(t[0] == "tile" and list(t[1:3]) == list(c["at"]) for t in mine):
+            return f"c{c['at'][0] + r['dx']},{c['at'][1] + r['dy']}"
+    return c["target"]
+
+
 def cases(seed, jobs=None, every=False, known=()):
     """([case], [event no trigger starts]). every: each event, also those that do what another one does. known: the
     line-ups (signature) other ports' runs fought already: only what isn't among them."""
@@ -123,8 +169,12 @@ def cases(seed, jobs=None, every=False, known=()):
         if shape in first and not every:
             first[shape]["same"].append(e)
             continue
-        c = dict(c, key=f"event:{e}", kind="event", packs=fights[e], same=[], second=False,
+        c = dict(c, key=f"event:{e}", kind="event", target=by_cell(seed, c), packs=fights[e], same=[], second=False,
                  parties=[r["party"] for r in rows if r])
+        if on_a_clock(ev, e):
+            c["clock"] = True
+        if says_no(ev, e):
+            c["no"] = True
         first[shape] = c
         out.append(c)
         if any(r and r.get("rare") and r["rare"]["party"] != r["party"] for r in rows):
@@ -188,7 +238,8 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
         film = f"film 12 40 {sheet} 480 each fight \\d+ form"
         # (`case` also ends what a case that never came to its end left running, its battle written down as "Held")
         head = [f"fights case {c['id']}", f"fights second {'on' if c['second'] else 'off'}", film]
-        over = rf'until "case":"{c["id"]}".*"over":true {seconds} check fights every 1'
+        # (the game's last battle is the longest of all)
+        over = rf'until "case":"{c["id"]}".*"over":true {(3 if c["id"] in last else 1) * seconds} check fights every 1'
         # (longer than the walker's own limit for each of its phases: a walk still under way is in the next case's way)
         done = f"until walk (done|error) {c['id']} {3 * seconds + 60} check snesev walk status every 0.5"
         if c["kind"] == "party":
@@ -198,8 +249,10 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
         elif c["id"] in last:
             steps = [*head, asks[c["id"]]["steps"][0] + " fight=own", over, "film end"]
         else:
-            steps = [*head, asks[c["id"]]["steps"][0] + " fight=own",
-                     done, *AFTER]
+            if c.get("no"):
+                head.append("snesev answer 1")
+            # (a fight on a clock starts after the event is done, when the time is up)
+            steps = [*head, asks[c["id"]]["steps"][0] + " fight=own", done, *([over] if c.get("clock") else []), *AFTER]
         return {"id": c["id"], "from": f"{c['kind']}: {c['key']}", "steps": steps, "fail": walker.FAIL, "turbo": turbo,
                 "pass": [r"\[fight\] \{.*\"case\":\"%s\".*\"over\":true" % c["id"]]}
     part, parts = [], []
@@ -220,7 +273,7 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
             parts.append([c])
     runs = []
     for k, part in enumerate(parts):
-        runs.append({**doc["runs"][0], "name": f"{name}-{k + 1}", "minutes": int(10 + len(part) * 2.5),
+        runs.append({**doc["runs"][0], "name": f"{name}-{k + 1}", "minutes": int(10 + sum(3 * seconds / 60 if c["id"] in last else 2.5 for c in part)),
                      "requests": [start, *(request(c) for c in part)]})
     return {**doc, "about": "generated by the fight runner (kit tools/audit/fights.py): edit the generator, not this file", "runs": runs}
 
@@ -268,11 +321,18 @@ def held_up(played):
 
 # --- the verdict -----------------------------------------------------------------------------------------------------
 
+def fought(seen):
+    """A played case's battles; one a monster began again and what came of it are one, its last take."""
+    return [f for f, after in zip(seen["fights"], [*seen["fights"][1:], None]) if f["end"] != "Restart" or after is None]
+
+
 def judge(seed, case, seen, records, reads, way="win"):
     """([fault], [note]) of a played case. A fault is what a player would trip over; a note says what else there was."""
     bad, notes = [], []
     allowed = [int(p) for p in case["parties"]]
-    fights = seen["fights"]
+    fights = fought(seen)
+    if len(fights) < len(seen["fights"]):
+        notes.append(f"begun again {len(seen['fights']) - len(fights)} time(s) by the monster")
     if not fights:
         bad.append("no battle was fought to its end" + (f" (under way: {seen['under']['phase']}, {names(seed, [m for m, _ in seen['under']['now']])}, "
                                                         f"HP {[h for _, h in seen['under']['now']]})" if seen["under"] else ""))
@@ -298,6 +358,7 @@ def judge(seed, case, seen, records, reads, way="win"):
     if way == "lose":           # (the game over takes the event with it)
         return bad, notes
     g = walker.game_shape(seen["walk"] or [])
+    g["fights"] = max(0, g["fights"] - (len(seen["fights"]) - len(fights)))      # (the walker counts each take)
     if case["kind"] != "party" and seen["walk"] is None:
         bad.append("the event never came to its end" if fights else "nothing recorded")
     elif case["kind"] != "party":
@@ -318,6 +379,8 @@ def judge(seed, case, seen, records, reads, way="win"):
             bad.append(f"the trigger didn't start the event ({g['how'] or 'nothing said'})")
     if seen["step"].startswith("no step"):
         bad.append("the party can't walk afterwards: " + seen["step"])
+    elif "didn't come back" in seen["step"]:
+        bad.append("the step after it left the field hanging: " + seen["step"])
     elif not seen["step"]:
         notes.append("no step tried")
     if seen["errors"]:
@@ -353,7 +416,7 @@ def against(seed, case, g, fights, records, reads):
 
 def row_of(seed, case, seen, bad, notes):
     """One played case as its result is kept."""
-    fights = seen["fights"]
+    fights = fought(seen)
     return {"key": case["key"], "port": seed.name, "room": case.get("room", ""), "place": seed.area(case["room"]).strip(", ") if case.get("room") else "",
             "same": case["same"], "packs": case.get("packs", []), "parties": case["parties"],
             "monsters": names(seed, line_up(seed, case["parties"][0])), "script": script_of(seed, case["parties"][0]),
@@ -487,5 +550,6 @@ def run(profile, workshop, machine, image_of, cache, party, only=None, wanted=No
             (f"\n{tail}" if n["not played"] else ""))
         stats.append({"port": port.name, **n})
     with open(os.path.join(work, "fights.md"), "w", encoding="utf-8", newline="\n") as f:
-        f.write(table(kept.values()))
+        for port in sorted({r["port"] for r in kept.values()}, key=[r["port"] for r in kept.values()].index):
+            f.write(f"## {port}\n\n{table(r for r in kept.values() if r['port'] == port)}\n")
     return stats

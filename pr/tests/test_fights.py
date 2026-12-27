@@ -65,6 +65,7 @@ class Seed(SimpleNamespace):
 class Ev:
     """Three events: 100 and 101 fight group 1 and do the same, 200 fights group 2 (with a rarer formation)."""
     BATTLES = {100: [1], 101: [1], 200: [2], 300: []}
+    CMDS = {100: [("call", 101)], 101: [("battle", 1)], 200: [("wait", 0), ("battle", 2)]}
 
     def __init__(self, _seed):
         pass
@@ -74,6 +75,17 @@ class Ev:
 
     def entry_events(self, entry):
         return [entry]
+
+    ops = {"end": {"flow": "end"}}
+
+    def cmds(self, e):
+        return [SimpleNamespace(op=op, value=v) for op, v in self.CMDS.get(e, [])]
+
+    def prim(self, c):
+        return c.op
+
+    def arg(self, c, _name):
+        return c.value
 
     def effects(self, e):
         return SimpleNamespace(battles=self.BATTLES[e], rewards=[], warps=[], party=[], vehicles=[], bits=[], pr_ops=[], lines=[])
@@ -127,6 +139,31 @@ class Fights(unittest.TestCase):
         self.assertLess(first.index("fixture level party 99"), first.index("fights on auto"))
         self.assertEqual({doc["runs"][-1]["requests"][-1]["id"]}, last)
 
+    def test_a_fight_a_countdown_starts_is_waited_for(self):
+        self.assertFalse([c for c in self.cases().values() if c.get("clock")])
+        with mock.patch.dict(Ev.CMDS, {200: [("unsupported", 300)], 300: [("battle", 2)]}):    # a timer's event
+            c = self.cases()["event:200"]
+        self.assertTrue(c["clock"])
+        steps = fights.batch("f", "port", "dll", [c], {}, [], "C:/shots")["runs"][0]["requests"][1]["steps"]
+        walk = next(i for i, s in enumerate(steps) if s.startswith("until walk"))
+        self.assertIn('"over":true', steps[walk + 1])
+
+    def test_a_fight_behind_a_no(self):
+        with mock.patch.dict(Ev.CMDS, {200: [("ask", 0), ("call", 300), ("end", 0), ("battle", 2)], 100: [("ask", 0), ("call", 101), ("end", 0)]}):
+            c = self.cases()
+        self.assertEqual([k for k, x in c.items() if x.get("no")], ["event:200", "event:200:second"])
+        steps = fights.batch("f", "port", "dll", [c["event:200"]], {}, [], "C:/shots")["runs"][0]["requests"][1]["steps"]
+        self.assertEqual(steps[steps.index("snesev answer 1") + 1].split()[:3], ["snesev", "walk", "start"])
+
+    def test_the_floor_before_an_npc_is_stepped_on_not_talked_to(self):
+        tile, npc = ["tile", 8, 7, 1, -1, -1, 5], ["npc", 8, 6, 2, -1, -1, 5]
+        c = {"target": "e5", "at": [8, 7], "map": 1, "snes_map": 9}
+        def seed(*triggers):
+            return SimpleNamespace(pkg={"maps": {"9": {"rooms": [{"id": 1, "dx": -2, "dy": -1, "triggers": list(triggers)}]}}})
+        self.assertEqual(fights.by_cell(seed(tile, npc), c), "c6,6")
+        self.assertEqual(fights.by_cell(seed(tile), c), "e5")                      # an object of its own
+        self.assertEqual(fights.by_cell(seed(tile, npc), dict(c, at=[8, 6])), "e5")     # the NPC's own event
+
     def test_a_loss_is_a_launch_of_its_own_and_goes_on_to_a_new_game(self):
         todo = list(self.cases().values())[:2]
         doc = fights.batch("f", "port", "dll", todo, {}, [], "C:/shots", way="lose")
@@ -173,10 +210,16 @@ class Fights(unittest.TestCase):
     def test_what_is_a_fault(self):
         for want, kw in (("undrawn for 9 s", {"unseen": {"0:2": 9.0}}), ("outside the picture", {"outside": {"0:2": 9.0}}), ("ended Lose", {"end": "Lose"}),
                          ("party 13 came", {"party": 13}), ("it began with nobody", {"forms": []}), ("can't walk", {"step": "no step from 1,2"}),
+                         ("left the field hanging", {"step": "stepped down from 1,2, and the field didn't come back in 30 s (the field's state is ChangeMap)"}),
                          ("didn't start the event", {"walk": ["own no action"]})):
             with self.subTest(want):
                 self.assertIn(want, "; ".join(self.judge(**kw)))
         self.assertEqual(self.judge(unseen={"0:2": 1.0}), [])
+
+    def test_a_battle_begun_again_is_one(self):
+        seen = {"walk": ["routed a", "battle"], "fights": [fight(end="Restart"), fight(end="Restart"), fight()], "step": "stepped down", "errors": [], "under": None}
+        self.assertEqual([f["end"] for f in fights.fought(seen)], ["Win"])
+        self.assertIn("ended Restart", self.judge(end="Restart")[0])        # never won
 
     def test_a_chests_content_comes_once(self):
         kw = dict(key="box:Map_1_1:e4", party=12, forms=[{"at": 1, "party": 12, "monsters": [{"id": 3}]}])

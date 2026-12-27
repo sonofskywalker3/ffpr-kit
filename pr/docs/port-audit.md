@@ -188,7 +188,14 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
   under `keepalive fit`, the frame clock at `turbo 4`. The monsters keep their own HP and nothing ends the battle but
   the game. An event the game doesn't come back from (the last fight, its ending) is the last of its launch, played to
   the end of the battle. When the party's blows have hurt nobody for 20 s of the game (three images of a monster, where
-  only a hit on all three counts), it makes one attack on everybody; the record's `all` counts them.
+  only a hit on all three counts), it makes one attack on everybody; the record's `all` counts them. A battle a
+  monster begins again (`Restart`: Omniscient, at any blow of a weapon) is fought from then on with that attack alone.
+- **Where a case starts**: from its trigger as the walker does, except that a step trigger whose object is an NPC's too
+  (the floor before one who asks first: Ramuh) is stepped on (`fights.by_cell`), a question with the fight behind "no"
+  is answered so (`says_no`), and a fight a countdown starts is waited for after its event (`on_a_clock`).
+- **Running away** (`--flee`) holds the two escape keys: the game's own `SetIsAEscape` does nothing. Only fights the
+  port lets a party run from are played, and a chest whose guard was run from has to stay shut. **A loss** (`--lose`)
+  is a launch of its own, since the game goes to its title; a New Game then has to begin.
 - **A fight that hangs** is ended by force when the next case starts, its end written down as "Held", so the launch
   goes on. A case behind it that still got no battle is played again in a new launch (`fights.held_up`, at most
   `TURNS` batches). The walker's limit per case is `SECONDS`; its wait in the batch must
@@ -196,7 +203,8 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
 - **What it writes down**: the harness's `fights` (`PrKit/HarnessFights.cs`) puts a `[fight] {json}` line in the log
   per battle: the line-ups in order, how long a living monster went undrawn or stood off the picture, the battle
   scripts and phases, the end, what the victory window counts up, the game's seconds. `film ... each fight \d+ form`
-  takes one picture per line-up, on one sheet per fight. `fights step` then walks the party a cell.
+  takes one picture per line-up, on one sheet per fight. `fights step` then walks the party a cell
+  and waits until what that sets off (a way out of the room) is over.
 - **What is a fault** (`fights.judge`): another party or other monsters than the port's; a living monster undrawn or
   off the picture for 3 s; an end other than a win; the event's end against the SNES's record of it
   (`walker.against_snes`); a reward that came more than once; a party that can't walk afterwards.
@@ -233,7 +241,11 @@ mod gives nothing but its ROM:
    remaster's story flags (`NativeScripts.flag_driven`: a port sets those only where the mod's bits say so), and one an event of an
    owned map warps the party onto a step trigger of (`NativeScripts.landed_on`: FF V's Fork Tower sets each half of the party up
    there). On the SNES the trigger under an arriving party runs; `SnesEventRouter.EventDone` runs it when the event
-   that warped is over and the party still stands on the cell.
+   that warped is over and the party still stands on the cell. FF V's field looks at the cell the party rests on every
+   turn, not only at a step onto it (C0/0147 -> C0/061A; the dialect's `cell_after_event`), so there the same goes
+   for any event: Ramuh's answer sets the bit the floor under the party waits for, and his fight begins. A trigger
+   that asks for the button (F6, the entry's `button`) or the way the party faces waits for the player, and no event
+   comes twice in one such chain. While the walker plays a case (`HoldActions`) nothing follows its event.
 6. **Walls and switches.** An event that changes the map's tiles can't show it in a PR room, whose walls are objects
    with scripts of their own. Where the tied object's script only shows such a change, its fight apart (`"shows"` in
    the weights file), the room row's `shows` names it (`NativeScripts.room_changes`) for those events and the router starts it once the event is
