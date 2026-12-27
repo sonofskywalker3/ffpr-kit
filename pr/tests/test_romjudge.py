@@ -23,7 +23,7 @@ from romjudge.ff6 import Attack, Game, Unit  # noqa: E402
 
 READY = os.path.exists(P.VANILLA_ROM) and os.path.exists(os.path.join(P.MASTER, "ability.csv")) and shutil.which("dotnet")
 FIRE, DEMI, CURE, METEOR = 0x00, 0x10, 0x2D, 0x13
-LAUNCHER = 0xCD
+LAUNCHER, MANTRA = 0xCD, 0x61
 
 
 def ledger(**hit):
@@ -44,6 +44,27 @@ class Ledger(unittest.TestCase):
     def test_what_is_no_attack_of_the_roms(self):
         for other in ({"kind": "act"}, {"ability": ""}, {"value_kind": "mp"}, {"atk_stats": ""}, {"value": ""}):
             self.assertIsNone(L.ledger_row(ledger(**other)))
+
+
+class SeedRom(unittest.TestCase):
+    """A randomizer's seeds: only one that kept its SNES ROM is judged, and against that ROM."""
+    def test_a_seed_that_kept_its_rom(self):
+        from unittest import mock
+        from audit import ff6
+        with tempfile.TemporaryDirectory() as tmp:
+            dest, env = os.path.join(tmp, "cup"), {}
+            put = ff6.keep_rom(dest, env)
+            os.makedirs(dest)
+            port, asked = SimpleNamespace(dir=dest), []
+            with mock.patch.object(A, "compare", lambda rom, *_a, **_k: asked.append(rom) or []):
+                self.assertEqual(ff6.seed_damage()(port), [])
+                self.assertEqual(asked, [])
+                with open(env["FFPR_KEEP_ROM"], "wb") as f:     # as the seed tool does
+                    f.write(b"rom")
+                put()
+                ff6.seed_damage()(port)
+            self.assertEqual(asked, [os.path.join(dest, "seed.sfc")])
+            self.assertEqual(os.listdir(tmp), ["cup"])
 
 
 @unittest.skipUnless(READY, "needs the US ROM, the PR's tables and .NET")
@@ -77,6 +98,15 @@ class Vanilla(unittest.TestCase):
             rows[k].update(columns)
         table = lambda name: SimpleNamespace(rows=rows) if name == "ability" else P.Table(name)  # noqa: E731
         return {v.spell: v for v in A.compare(P.VANILLA_ROM, table, rules, spells=set(spells))}
+
+    def test_a_heal_for_the_whole_party(self):
+        """It is cast by one of them on all four, as its targets are picked, and not on whom it would be moved from."""
+        game = Game(P.VANILLA_ROM)
+        at = game.spells + A.RECORD * MANTRA
+        picked = A.points(game, bytes(game.data[at:at + A.RECORD]), SimpleNamespace(only=None, hits=(1,), by=None))
+        self.assertEqual({(a[1].actor, a[2].actor, a[3]) for a in picked}, {(0, 1, 4)})
+        got = game.attacks([Attack(MANTRA, Unit(hp=3000, actor=0), Unit(hp=100, actor=1), 4)])[0]
+        self.assertEqual(got.heal, (1000, 1000))         # his HP over the three others
 
     def test_the_plain_game_passes(self):
         got = self.judge()

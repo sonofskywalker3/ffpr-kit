@@ -31,6 +31,9 @@ As a gate it is the audit `damage`:
 
     "damage": ff6.damage(rom, data=lambda port: <the plugin's data file, loaded>)
 
+A randomizer has a ROM for every seed. Its audit marks a few seeds to be made from the ROM with
+`put = ff6.keep_rom(dest, env)`, and `"damage": ff6.seed_damage()` judges each of those against its own.
+
 An attack the mod's plugin computes itself is always a finding, because the port's data can't show it. Put it in the
 baseline with where it is computed and what the ROM and a game gave for it.
 
@@ -38,8 +41,9 @@ baseline with where it is computed and what the ROM and a game gave for it.
 
     python -m romjudge.log <ledger.csv> --rom <the mod's ROM>
 
-Every mod on the kit keeps a battle ledger (`MODDING.md`): each hit with both units' stats. It is in every bug report, and
-in `BepInEx/battle_ledger.csv` with `BattleLedgerCsv` on. The judge has the ROM deal each hit again. What the ledger doesn't say (an
+A plugin on the kit's `FeatureHost`, or one that calls `BattleLedger.Start` and `Update`, keeps a battle ledger
+(`MODDING.md`): each hit with both units' stats. It is in every bug report, and in `BepInEx/battle_ledger.csv` with
+`BattleLedgerCsv` on. The judge has the ROM deal each hit again. What the ledger doesn't say (an
 Earring, an element at half) is tried, and what nothing explains is listed by attack. An attack whose numbers are all off by
 one factor is a rule the port has wrong. This covers what plugins compute, which the offline check can't.
 

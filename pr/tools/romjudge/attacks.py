@@ -29,10 +29,11 @@ import idmap as M  # noqa: E402
 import port_spells as PS  # noqa: E402
 import prdata as P  # noqa: E402
 import snes_spell_effects as E  # noqa: E402
-from romjudge.ff6 import Attack, Game, Unit  # noqa: E402
+from romjudge.ff6 import PARTY_SIZE, Attack, Game, Unit  # noqa: E402
 
 RECORD = S.SPELLS[1]
 IGNORES_DEFENSE, NO_SPLIT, FOES_ONLY = 0x20, 0x40, 0x80   # flags1; FOES_ONLY: never lands on a character
+AT_FOES, AT_ALL = 0x40, 0x0C      # the first byte of a record: who is picked, starting with a foe; a whole side at once
 PR_IGNORES_DEFENSE, PR_NO_SPLIT = "5", "2"                # content flags (port_flags)
 SLACK = 0.02
 STEPS = 96000                                             # walked by the party when the attack counts steps
@@ -134,7 +135,12 @@ def flag_groups(table):
 
 def points(game, raw, facts):
     """[(what, Attack, whether the target is human)] an attack is tried at. One that never lands on a character is a
-    character's, on monsters."""
+    character's, on monsters; a heal that is picked for one's own side is a character's, on another."""
+    if raw[4] & E.HEAL and not raw[0] & AT_FOES:
+        like = {"states": () if facts.only is None else (facts.only,)}
+        alike = {"level": TARGET["level"]} if facts.by and facts.by[0] == "level" else {}     # (the level of one of them, who may be the caster)
+        return [(what, Unit(**{**c, **alike}, actor=0), Unit(**{**t, **like}, actor=1), PARTY_SIZE if raw[0] & AT_ALL else n, True)
+                for what, c, t, n in POINTS]
     ours = bool(raw[2] & FOES_ONLY) or facts.hits[0] > 1      # (one monster, for every strike to land on)
     by, on = ({"actor": 0}, {}) if ours else ({}, {"actor": 1})
     more = dict(STURDY if facts.hits[0] > 1 and facts.by and facts.by[0] != "share" else {}, states=() if facts.only is None else (facts.only,))
@@ -202,6 +208,11 @@ def _with_records(folder, name, data):
     return Game(path)
 
 
+def _deals(raw):
+    """What of a spell record its numbers come from: flags, power, hit rate and effect, not the MP it costs."""
+    return raw[2:5] + raw[6:10]
+
+
 def _as_remaster(verdicts, todo, rows, van_rows):
     """The remaster's own differences: an attack whose record and row are the plain game's, and that differs the same way
     there."""
@@ -210,7 +221,7 @@ def _as_remaster(verdicts, todo, rows, van_rows):
     d = d[0x200:] if len(d) % 0x8000 == 0x200 else d
     keep = ("standard_value", "battle_function_group_id", "content_flag_group_id", "process_prog", "data_a", "data_b", "data_c")
     asked = [v.spell for v in verdicts if v.what in ("differs", "unknown") and M.spell(v.spell) in van_rows
-             and d[S.SPELLS[0] + RECORD * v.spell:S.SPELLS[0] + RECORD * (v.spell + 1)][2:10] == todo[v.spell][3][2:10]
+             and _deals(d[S.SPELLS[0] + RECORD * v.spell:]) == _deals(todo[v.spell][3])
              and all(rows[v.ability].get(c) == van_rows[M.spell(v.spell)].get(c) for c in keep)]
     if not asked:
         return verdicts

@@ -1,6 +1,7 @@
 """FF VI for the column audit: a ROM's data records by the PR row each stands for, and the template each ported
 spell was built on (read off the porter as it runs)."""
 import contextlib
+import os
 
 
 def records(rom_path, vanilla=False):
@@ -186,6 +187,26 @@ def damage(rom, data=None):
                         ability=v.ability, spell=v.spell)
                 for v in got if v.what in ("differs", "unknown")]
     return run
+
+
+SEED_ROM = "seed.sfc"       # in an audited seed's folder: the SNES ROM it was made from (keep_rom)
+
+
+def keep_rom(dest, env):
+    """For a randomizer's audit: `env` as its seed tool needs it to copy the seed's finished SNES ROM out (it does when
+    FFPR_KEEP_ROM names a file) -> a function to call once the seed is made, which puts the ROM in its folder. A seed made
+    without a ROM has none of the game's code to run, so the caller also has it made from the ROM."""
+    kept = env["FFPR_KEEP_ROM"] = dest + ".sfc"
+
+    def put():
+        os.replace(kept, os.path.join(dest, SEED_ROM))
+    return put
+
+
+def seed_damage(data=None):
+    """damage() for a randomizer: each seed against its own SNES ROM, on the seeds that kept it (keep_rom)."""
+    judge = damage(lambda port: os.path.join(port.dir, SEED_ROM), data)
+    return lambda port: judge(port) if os.path.exists(os.path.join(port.dir, SEED_ROM)) else []
 
 
 REPORT_BAD = (r"Traceback \(most recent call last\)", r"^\s*warning:", r"^\s*error:", r"\bskipped\b", r"\bfailed\b",

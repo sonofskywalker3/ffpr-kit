@@ -105,7 +105,7 @@ def free_gb():
 # --- the ports -------------------------------------------------------------------------------------------------------
 
 def digest(depends):
-    """A digest of the files a port is made from."""
+    """A digest of the files a port is made from (romjudge/ only reads ports: a change there makes none again)."""
     h = hashlib.sha256()
     for root, want in depends:
         if os.path.isfile(root):
@@ -113,7 +113,7 @@ def digest(depends):
                 h.update(hashlib.sha256(fh.read()).digest())
             continue
         for d, dirs, files in os.walk(root):
-            dirs[:] = sorted(x for x in dirs if x not in ("__pycache__", "build", ".git", "bin", "obj"))
+            dirs[:] = sorted(x for x in dirs if x not in ("__pycache__", "build", ".git", "bin", "obj", "romjudge"))
             for f in sorted(files):
                 if want(f):
                     p = os.path.join(d, f)

@@ -31,6 +31,7 @@ PLACES = {                                   # {what: vanilla's place in the ROM
     "animate": 0x026411,                     # the wait for the battle's pictures (bank C1): nothing to wait for
     "random": 0x024B5A,                      # a random byte
     "spells": 0x025730, "formations": 0x023155, "monsters": 0x022D25,   # LDA table,X: the tables' addresses are its operand
+    "party": 0x022F96,                       # CMP $1A6D: the number of the party that fights, at its operand
 }
 WINDOW, REACH = 32, 0x600                    # how much code a place is known by, and how far off it is looked for
 PICTURES = 0xC10000                          # the battle's pictures (JSL), which a hack also calls past "animate"
@@ -41,6 +42,7 @@ DICE = (8, 32, 143, 255)                     # both ends of the two ways a die i
 
 FORMATION_COUNT, FORMATION_SIZE = 576, 15
 CHARACTER_SIZE, CHARACTERS, PARTY = 37, 0x1600, 0x1850
+PARTY_SIZE = 4
 HP, MP, MAX_HP, MAX_MP = 0x3BF4, 0x3C08, 0x3C1C, 0x3C30
 FIGHT, MAGIC = 0x00, 0x02
 STEPS_WALKED = 0x1866                        # three bytes, of the save data
@@ -109,7 +111,8 @@ def locate(data, name="the ROM"):
                 raise ValueError(f"{name}: no code like vanilla's C{at >> 16:X}/{at & 0xFFFF:04X} ({what}): this hack rewrote a place "
                                  "the judge starts from")
             at = first[2]
-        if what == "hit" and data[at] != 0x20 or what in ("spells", "formations", "monsters") and data[at] != 0xBF:
+        if what == "hit" and data[at] != 0x20 or what in ("spells", "formations", "monsters") and data[at] != 0xBF \
+                or what == "party" and data[at] != 0xCD:
             raise ValueError(f"{name}: C{at >> 16:X}/{at & 0xFFFF:04X} ({what}) isn't the instruction the judge reads")
         out[what] = at
     return out
@@ -148,6 +151,9 @@ class Game:
         code = self.data[at:at + WINDOW]
         return [0xC00000 | at] + [b if b >= 0x400000 else 0xC00000 | b for b in range(at & 0xFFFF, len(self.data), 0x10000)
                                   if b != at and self.data[b:b + WINDOW] == code]
+
+    def _word(self, at):
+        return self.data[at] | self.data[at + 1] << 8
 
     def _table(self, at):
         """The place in the file of the table the LDA long,X at `at` reads."""
@@ -193,10 +199,9 @@ class Game:
                 return m
         raise ValueError(f"no ordinary {'human' if human else 'monster'} in a formation")
 
-    @staticmethod
-    def _save(leader, weapon):
+    def _save(self, leader, weapon):
         """The save data the battle is loaded from: the leader and three others, nothing worn but the weapon."""
-        ram = {0x1A6D: b"\1", 0x1D4D: b"\0\0", 0x1EDE: b"\xff\xff"}
+        ram = {self._word(self.at["party"] + 1): b"\1", 0x1D4D: b"\0\0", 0x1EDE: b"\xff\xff"}
         for i in range(16):
             c = bytearray(CHARACTER_SIZE)
             c[0] = c[1] = i
@@ -260,7 +265,8 @@ class Game:
             side = [i for i in side if ram[0x1FF9 + i] | ram[0x1FFA + i] << 8 == a.on.monster] or side
         # the whole side is like the target: an attack that picks for itself may hit any of them
         over = {}
-        bits = sum(1 << at // 2 if at < 8 else 0x100 << (at - 8) // 2 for at in side[:a.targets])
+        whole = side + [by] if by < 8 and side[0] < 8 else side       # (a whole party is the caster too)
+        bits = sum(1 << at // 2 if at < 8 else 0x100 << (at - 8) // 2 for at in whole[:a.targets])
         for at in side:
             over.update(self._unit(at, a.on))
         over.update(self._unit(by, a.by))
