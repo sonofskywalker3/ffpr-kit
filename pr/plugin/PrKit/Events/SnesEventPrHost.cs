@@ -406,14 +406,25 @@ namespace PrKit.Events
                 bool on = !ins.Name.EndsWith("clear", StringComparison.Ordinal);
                 foreach (var npc in m.Npcs)
                 {
-                    if (npc.ShowBit != bit || !Room.Entities.TryGetValue(vm.Dialect.NpcFirst + npc.Index, out var e) || !OnField(e)) continue;
-                    if (!SnesEventRouter.Stage(e, on)) continue;        // (not there: nothing to hide)
-                    SnesEventRouter.SentOff(e, !on);
-                    script.Puppet(e, new List<PrScriptBuilder.Op> { PrScriptBuilder.Make(on ? "Show" : "Hide") }, true, $"SNES NPC {npc.Index} show bit {bit:X3}");
-                    done = true;
+                    if (npc.ShowBit != bit || !Room.Entities.TryGetValue(vm.Dialect.NpcFirst + npc.Index, out var e)) continue;
+                    done |= Appear(e, on, $"SNES NPC {npc.Index} show bit {bit:X3}");
                 }
+                // the objects that stand in such an NPC's place go with the last of the NPCs they stand for
+                foreach (var row in Room.Stands)
+                    if (m.Npcs.Exists(n => n.ShowBit == bit && Array.IndexOf(row.Value, n.Index) >= 0) &&
+                        (on || !SnesEventRouter.StandsFor(m, row.Value, bit)))
+                        done |= Appear(row.Key, on, $"stands for an SNES NPC, show bit {bit:X3}");
             }
             return done;
+        }
+
+        // an NPC's object comes on the field or leaves it, in step with the scene -> whether it did
+        bool Appear(int e, bool on, string why)
+        {
+            if (!OnField(e) || !SnesEventRouter.Stage(e, on)) return false;        // (not there: nothing to hide)
+            SnesEventRouter.SentOff(e, !on);
+            script.Puppet(e, new List<PrScriptBuilder.Op> { PrScriptBuilder.Make(on ? "Show" : "Hide") }, true, why);
+            return true;
         }
 
         void PlaceParty(int x, int y) =>

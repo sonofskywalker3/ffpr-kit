@@ -1115,6 +1115,25 @@ class OwnedMapsTest(unittest.TestCase):
         self.assertEqual((room["gone"], room["cut"]), ([1, 5, 7, 11], [4, 7, 11]))
         self.assertNotIn("gone", maps["31"]["rooms"][0])
 
+    def test_objects_that_stand_in_a_persons_place_go_with_them(self):
+        objs = lambda *rows: lambda name: [(f, t, x, y, {"entity_id": e, "collision": t == 5}) for f, t, e, x, y in rows]      # noqa: E731
+        # the boss of three NPCs: his figure (1, which answers for the tile) and the walls beside it (2, 3); 4 is a person;
+        # 5 a step trigger; 6 stands aside and answers for NPC 3; 7 is beside a door that gives way; 8 is on a spot without a
+        # picture, off when a game starts (the room's crystal); 9 on nobody's cell; 10 on the unused slot's; 11 (in the way)
+        # and 12 (a picture) are on somebody's who starts away
+        EV = self.patched(room_objects=objs(("ev", 10, 1, 14, 11), ("ev", 5, 2, 13, 11), ("ev", 5, 3, 15, 11), ("d", 6, 4, 13, 11), ("d", 2, 5, 14, 11),
+                                            ("ev", 10, 6, 3, 2), ("d", 5, 7, 6, 5), ("ev", 11, 8, 9, 9), ("d", 5, 9, 1, 1), ("d", 5, 10, -36, -4),
+                                            ("ev", 5, 11, 20, 20), ("ev", 11, 12, 20, 20)))
+        npcs = [[0, 49, 15, 1, 0x24A], [1, 50, 15, 1, 0x24A], [2, 51, 15, 1, 0x24A], [3, 40, 7, 2, 0x250], [4, 41, 9, 3, 0x251],
+                [5, 45, 13, 4, 0x280], [6, 0, 0, 5, 0x24A], [7, 50, 15, 6, 0x281],
+                [8, 56, 24, 7, 0x280]]
+        room = {"name": "R", "dx": -36, "dy": -4, "triggers": [["tile", 50, 16, 9, -1, -1, 1], ["npc", 40, 7, 2, -1, -1, 6, EV.C.STAND_IN],
+                                                               ["npc", 41, 9, 3, -1, -1, 7, EV.C.PASS]]}
+        maps = {"29": {"npcs": npcs, "rooms": [room]}, "31": {"npcs": npcs, "rooms": [{"name": "R", "dx": 90, "dy": 90, "triggers": []}]}}
+        self.assertEqual(EV.NS.stands(maps, {29, 31}, lambda bit: bit < 0x280, lambda m, slot: slot != 5), 5)
+        self.assertEqual(room["stands"], {"1": [1, 7], "2": [0], "3": [2], "6": [3], "11": [8]})
+        self.assertNotIn("stands", maps["31"]["rooms"][0])
+
 
 class OwnClearsTest(unittest.TestCase):
     """The flags the game clears itself, with no event command (the dialect's step_clears and load_clears)."""

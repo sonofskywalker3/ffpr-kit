@@ -1519,6 +1519,10 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
         tally.update(_answer_untied(rom, vrom, maps, owned, entries, code, events, add_npc, flags, landed, must_hear))
         tally["people_gone"] = NS.left_behind(rom, vrom, maps, owned)
     tally["room_changes"] = NS.room_changes(rom, maps, owned, entries)
+    at, size = INIT_NPC_SWITCH
+    switches = bytes(rom.data[hirom(at):hirom(at) + size])
+    tally["stands"] = NS.stands(maps, owned, lambda bit: bool(switches[(bit - NPC_BIT) >> 3] >> ((bit - NPC_BIT) & 7) & 1),
+                                lambda m, slot: sprites.get(m, {}).get(slot) not in (*UNSEEN, None))
     # warps and PR ops, per command
     warps, ops = {}, {}
     added_points = {}   # FrontEnd.landing's: the arrival points the rooms lack
@@ -1591,8 +1595,7 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
         extra["npc_overrides"] = [{"snes_map": m, "npc": s, "entry": NPC_BASE + k} for (m, s), k in sorted(talks.items())]
     # the NPC switches a new game starts with (the game copies the table into its NPC flags): the VM starts from them, so
     # NPCs the mod shows from the start (its warp area's stars) aren't hidden
-    a, n = INIT_NPC_SWITCH
-    extra["init_bits"] = {"first": NPC_BIT, "hex": bytes(rom.data[hirom(a):hirom(a) + n]).hex()}
+    extra["init_bits"] = {"first": NPC_BIT, "hex": switches.hex()}
     left = actors_left(rom, maps, owned)
     if left:
         extra["actors_left"] = left

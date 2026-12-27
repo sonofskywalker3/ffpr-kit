@@ -48,6 +48,9 @@ namespace PrKit.Events
             public readonly HashSet<int> Cut = new HashSet<int>();
             // the PR's people (entity ids) who stand for an NPC the mod took off the SNES map: not here (SnesEventRouter.Settle)
             public readonly HashSet<int> Gone = new HashSet<int>();
+            // the PR objects that are none of its people and stand in an SNES NPC's place (a boss's figure, a wall beside it,
+            // a fire): entity id -> the NPCs' slots. There as long as one of them is (SnesEventRouter.Settle, SnesEventPrHost.Mirror)
+            public readonly Dictionary<int, int[]> Stands = new Dictionary<int, int[]>();
             // the PR objects whose SNES event changes the map's tiles (a wall opens, a switch turns), which the PR's room
             // shows with a script of its own: entity id -> the script, and the events that make the change
             public readonly Dictionary<int, (string Script, HashSet<int> Events)> Shows = new Dictionary<int, (string, HashSet<int>)>();
@@ -414,6 +417,8 @@ namespace PrKit.Events
                                 foreach (var v in cu.EnumerateArray()) pr2.Cut.Add(v.GetInt32());
                             if (r.TryGetProperty("gone", out var gn))
                                 foreach (var v in gn.EnumerateArray()) pr2.Gone.Add(v.GetInt32());
+                            if (r.TryGetProperty("stands", out var sd))
+                                foreach (var v in sd.EnumerateObject()) pr2.Stands[int.Parse(v.Name)] = v.Value.EnumerateArray().Select(n => n.GetInt32()).ToArray();
                             if (r.TryGetProperty("shows", out var sh))
                                 foreach (var v in sh.EnumerateObject())
                                     pr2.Shows[int.Parse(v.Name)] = (v.Value[0].GetString(), v.Value[1].EnumerateArray().Select(n => n.GetInt32()).ToHashSet());

@@ -170,6 +170,16 @@ namespace PrKit.Events
             catch (Exception e) { Hooks.WarnOnce("snesev-step", e); return false; }
         }
 
+        // the object on the field that answers for the SNES step trigger on a cell of this room (it can stand a cell or
+        // two aside); -1: none does, the cell itself answers
+        internal static int ObjectOf(int x, int y)
+        {
+            if (Here() is not { } here) return -1;
+            var at = here.Pr.SnesCell(x, y);
+            var there = OnField(true, true);
+            return here.Pr.Triggers.Find(t => t.Role == SnesEventPackage.TriggerRole.Plain && t.Kind == "tile" && (t.X, t.Y) == at && there != null && there.Contains(t.EntityId))?.EntityId ?? -1;
+        }
+
         // Where the party stood when the router last looked (the room visit and the cell)
         static (int Revision, int X, int Y)? stood;
 
@@ -350,7 +360,8 @@ namespace PrKit.Events
 
         // The party is in a room and its own load script is done: the remaster's NPCs whose SNES NPCs all have their
         // switch off are taken off, as the SNES leaves them out when it loads a map (a boss beaten, a guard who left), and
-        // so are those whose SNES NPC the mod took off the map (the room's Gone).
+        // so are those whose SNES NPC the mod took off the map (the room's Gone), and the objects that stand in an NPC's
+        // place (the room's Stands: a boss's figure and the walls beside it).
         // From here on the events show and hide them (SnesEventPrHost.Mirror). Only where the package says which
         // switches a new game starts with (init_bits): without, the VM's state doesn't know an NPC that is there.
         public static void Settle()
@@ -371,7 +382,15 @@ namespace PrKit.Events
                 foreach (var e in fc.entityList)
                 {
                     var prop = e?.Property;
-                    if (prop == null || prop.EntityId <= 0 || (int)prop.ObjectType != NpcObject || p.IsAdded(MapScripts.MapId, prop.EntityId)) continue;
+                    if (prop == null || prop.EntityId <= 0) continue;
+                    if (here.Pr.Stands.TryGetValue(prop.EntityId, out var slots))
+                    {
+                        if (StandsFor(here.Room, slots) || e.gameObject == null || !e.gameObject.activeInHierarchy) continue;
+                        e.Hide(0f);
+                        gone.Add(prop.EntityId);
+                        continue;
+                    }
+                    if ((int)prop.ObjectType != NpcObject || p.IsAdded(MapScripts.MapId, prop.EntityId)) continue;
                     var mine = here.Pr.Triggers.FindAll(t => t.EntityId == prop.EntityId);
                     if (!here.Pr.Gone.Contains(prop.EntityId) &&
                         (mine.Count == 0 || mine.Exists(t => t.Kind != "npc" || t.Role != SnesEventPackage.TriggerRole.Plain || Shown(here.Room, t)))) continue;
@@ -385,6 +404,10 @@ namespace PrKit.Events
             }
             catch (Exception e) { Hooks.WarnOnce("snesev-settle", e); }
         }
+
+        // whether one of these NPCs of the SNES map has its switch on (but: a switch a running event turns off)
+        public static bool StandsFor(SnesEventPackage.Room room, int[] slots, int but = -1) =>
+            room.Npcs.Exists(n => Array.IndexOf(slots, n.Index) >= 0 && n.ShowBit != but && SwitchOn(n));
 
         // The room's Gone stay away. A scene of the remaster's which the port still plays for what it shows of the room (the
         // spikes of the Pyramid of Moore, whose wall lets two snakes out) puts them on the field again. It plays to its end
@@ -586,15 +609,20 @@ namespace PrKit.Events
 
         static bool Shown(SnesEventPackage.Room room, SnesEventPackage.Trigger t)
         {
-            var s = SnesEventRunner.State;
             var npc = room.Npcs.FirstOrDefault(n => n.X == t.X && n.Y == t.Y && n.Event == t.Event);
+            return npc == null || SwitchOn(npc);
+        }
+
+        static bool SwitchOn(SnesEventPackage.Npc npc)
+        {
+            var s = SnesEventRunner.State;
             // a show bit below the game's first NPC switch is no switch: always shown. FF VI's start at 0x300; a package
             // that carries the new game's NPC switches (init_bits: FF V's, from 0x200) says where its own start. (With
             // 0x300 for FF V, an NPC under switch 0x100 counted as shown whatever its switch said, and took the talk
             // from the story variant on its cell that was, whose event never started.)
             var pkg = SnesEventRunner.Package;
             int first = pkg != null && pkg.InitFirst >= 0 ? pkg.InitFirst : 0x300;
-            return npc == null || s == null || npc.ShowBit < first || s.Bit(npc.ShowBit);
+            return s == null || npc.ShowBit < first || s.Bit(npc.ShowBit);
         }
 
         // each frame: a new room on the field -> its SNES entrance event, once the room's own load script is done

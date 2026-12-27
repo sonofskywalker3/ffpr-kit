@@ -11,6 +11,8 @@ remaster's scripts; no list of objects is kept by hand:
   gone       (left_behind) a person of the original game's whom the mod took off the map: the kit hides them in the room (the
              room row's "gone"). One who waits off the room's cells for a scene, and stands for nobody of the mod's, is
              gone and cut.
+  stands     (stands) an object of the remaster's, not one of its people, in an NPC's place: a boss's figure, the walls
+             beside it, a fire, a sealed weapon. It is there as long as the NPC is (the room row's "stands").
   owned too  (flag_driven, landed_on) maps the mod left alone that the port must answer for all the same.
 
 A game's event front end (snes_event_common.FrontEnd) is the seam. On top of FrontEnd's, the game's module gives:
@@ -29,6 +31,7 @@ from functools import lru_cache
 import snes_event_common as C
 
 TILE_PRIMS = ("tiles",)     # the dialect primitives that change a map's tiles
+FIGURES = {5, 10, 11}       # PR map object types that can stand in a person's place: a wall, a figure, a picture
 
 
 class NativeScripts:
@@ -122,6 +125,44 @@ class NativeScripts:
                 if gone:
                     r["gone"] = gone
                     count += len(gone)
+        return count
+
+    def stands(self, maps, owned, first, seen):
+        """Writes each room row's "stands", {entity id: [NPC slots]}: the objects of the remaster's that are none of its
+        people (FIGURES) and stand on an SNES NPC's cell, or answer for one. The remaster takes them off with story flags
+        of its own, which a port never sets, so without this they stay for good: the boss beaten, his figure and two
+        walls still in the doorway behind him (FF V's Wind Shrine, 2026-12-27). The kit hides one while every NPC it
+        stands for has its switch off, and the events show and hide it with them (SnesEventRouter.Settle,
+        SnesEventPrHost.Mirror).
+        first(bit) -> whether an NPC's switch is on when a game starts; seen(m, slot) -> whether the NPC has a picture.
+        One that starts away counts only with a picture, and only for an object that is in the way: any other is a spot
+        for a scene to use, and what the remaster draws on its cell is the room's (the Wind Crystal). -> how many
+        objects."""
+        count = 0
+        for m in owned:
+            d = maps.get(str(m)) or {}
+            if self.g.is_world(m):
+                continue
+            people = [n for n in d.get("npcs", []) if (n[1], n[2]) != (0, 0) and (first(n[4]) or seen(m, n[0]))]
+            for r in d.get("rooms", []) if people else ():
+                figures, solid, rows, there = {}, set(), {}, set()
+                for _fn, t, x, y, p in self.fe.room_objects(r["name"]):
+                    if t in FIGURES and p.get("entity_id", 0) > 0:
+                        figures.setdefault(p["entity_id"], set()).add((x, y))
+                        if p.get("collision"):
+                            solid.add(p["entity_id"])
+                for slot, x, y, entry, bit in people:
+                    at = C.row_cell(r, x, y)
+                    here = {e for e, cells in figures.items() if at in cells}
+                    here |= {t[6] for t in r["triggers"] if t[:4] == ["npc", x, y, entry] and t[6] in figures
+                             and t[7:] in ([], [C.STAND_IN])}
+                    for e in here:
+                        rows.setdefault(e, []).append(slot)
+                        if first(bit):
+                            there.add(e)
+                if rows := {str(e): sorted(slots) for e, slots in sorted(rows.items()) if e in there | solid}:
+                    r["stands"] = rows
+                    count += len(rows)
         return count
 
     def flag_driven(self, maps, owned):
