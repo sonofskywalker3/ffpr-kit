@@ -136,7 +136,8 @@ class BossPolicy:
         """A monster no party of the game fields (its unused ones, those only another fight's event brings in) that the mod
         puts in formations of its own: the parties made for them are the fights it is in. Left out, it counted as having no
         fight and kept whatever AI the game's row names: a monster of another number's, or none. -> their SNES ids."""
-        own = {pid: r for pid, r in mpt.rows.items() if pid not in P.Table("monster_party").rows}
+        game = P.Table("monster_party").rows
+        own = {pid: r for pid, r in mpt.rows.items() if pid not in game}
         new = {m for r in own.values() for m in (int(r.get(f"monster{k}", "0") or 0) for k in range(1, 10))
                if 0 < m <= 384 and not self.parties.get(m)}
         self._add(own.items(), new)

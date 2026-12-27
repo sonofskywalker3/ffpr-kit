@@ -8,7 +8,8 @@ baseline and the same gate as the kit's audits (and the train runs them: many we
 
 In a command's arguments and environment, "{dir}" is the port's folder, "{port}" its files' folder and "{seed}",
 "{flags}"... a field of the seed's record (*_seed.json). once=True runs a check on the first port only: a check
-of the mod's base, the same for every seed.
+of the mod's base, the same for every seed. Commands and unit tests run beside each other (gate.run): one that writes
+must write in its port's folder or a temporary one.
 """
 import os
 import re
@@ -49,6 +50,9 @@ def _once(fn, once):
             return []
         done.append(1)
         return fn(port)
+    # for the gate, which runs audits at the same time: a check that is a process of its own can run beside the others,
+    # and one of the mod's base runs on the first port only (`done` can't tell: it is this process's)
+    audit.apart, audit.once = True, bool(once)
     return audit
 
 

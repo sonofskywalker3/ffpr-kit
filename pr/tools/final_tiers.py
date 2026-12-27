@@ -33,9 +33,11 @@ import hashlib
 import json
 import os
 import sys
+import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import keep  # noqa: E402
 import prdata as P  # noqa: E402
 
 W, H = 240, 456
@@ -80,14 +82,42 @@ def _apply_pieces(s, pieces):
         raise RuntimeError("the SNES core couldn't save/reload its state")
 
 
+def _pieces_key(pieces):
+    """The mod's tile pieces by what is in them and where they go (not by where this checkout has them)."""
+    return [(t, _sha(path), *place) for t, ps in sorted((pieces or {}).items()) for path, *place in ps]
+
+
 def captures(rom, settle=300, frames=6, every=7, pieces=None):
+    """_captures, or an earlier test run's of the same ROM and pieces by the same code (keep.py)."""
+    if not keep.on():
+        return _captures(rom, settle, frames, every, pieces)
+    from PIL import Image
+    got = keep.apart("tier_captures", (_sha(rom), settle, frames, every, _pieces_key(pieces)), "final_tiers",
+                     "_captured", rom, settle, frames, every, pieces)
+    return {t: ([Image.frombytes(*b) for b in bgs], Image.frombytes(*spr)) for t, (bgs, spr) in got.items()}
+
+
+def _captured(*args):
+    """_captures, as bytes; worked out afresh: into a folder of its own."""
+    global CACHE
+    pack = lambda im: (im.mode, im.size, im.tobytes())  # noqa: E731
+    with tempfile.TemporaryDirectory(prefix="tiers_") as CACHE:
+        return {t: ([pack(im) for im in bgs], pack(spr)) for t, (bgs, spr) in _captures(*args).items()}
+
+
+def _layers_quietly(van_rom, mod_rom, composite_rgba, diff_tol, pieces):
+    return _layers(van_rom, mod_rom, composite_rgba, lambda *_: None, diff_tol, pieces)
+
+
+def _captures(rom, settle, frames, every, pieces):
     """{tier: ([background-only RGB images, `frames` of them `every` frames apart], sprites-only RGB
     image)} of a ROM's tiers (cached). Several background frames: the tiers' clouds move. pieces:
     {tier: [(file, VRAM word address, words per row, rows)]}, the mod's tiles written over the tier's
     background (e.g. profile final_tier_pieces)."""
     from PIL import Image
     import snes_final_tiers as F
-    d = os.path.join(CACHE, _sha(rom) + ("_pieces" if pieces else ""))
+    d = os.path.join(CACHE, _sha(rom) + ("_pieces_" + hashlib.sha1(repr(_pieces_key(pieces)).encode()).hexdigest()[:12]
+                                         if pieces else ""))
     os.makedirs(d, exist_ok=True)
     out = {}
     for t, (f, bg) in TIER_FB.items():
@@ -187,12 +217,19 @@ def layers(van_rom, mod_rom, composite_rgba, log=print, diff_tol=24, pieces=None
     finding the sprites took ~30 s of every mod port (architecture roadmap item 6, 2026-11-20); a hit logs the
     same notes. FINAL_TIERS_NOCACHE=1 skips the cache."""
     import pickle
-    h = hashlib.sha1(b"final_tiers layers 1;")
+    if keep.on():
+        key = [_sha(van_rom), _sha(mod_rom), hashlib.sha1(bytes(composite_rgba)).hexdigest(), diff_tol, _pieces_key(pieces)]
+        bg, parts, notes = keep.apart("tier_layers", key, "final_tiers", "_layers_quietly", van_rom, mod_rom,
+                                      bytes(composite_rgba), diff_tol, pieces)
+        for n in notes:
+            log("final tiers: " + n)
+        return bg, parts, notes
+    h = hashlib.sha1(b"final_tiers layers 2;")
     for rom in (van_rom, mod_rom):
         with open(rom, "rb") as f:
             h.update(hashlib.sha1(f.read()).digest())
     h.update(hashlib.sha1(bytes(composite_rgba)).digest())
-    h.update(json.dumps([diff_tol, pieces], sort_keys=True, default=str).encode())
+    h.update(json.dumps([diff_tol, _pieces_key(pieces)]).encode())
     for src in ("final_tiers.py", "snes_sprites.py", "ff6snes.py", "snes_harness.py"):
         try:
             with open(os.path.join(HERE, src), "rb") as f:

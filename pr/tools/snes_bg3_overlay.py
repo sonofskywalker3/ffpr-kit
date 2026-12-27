@@ -38,6 +38,7 @@ one cycle, [frame index, SNES frames held] in order.
 Only maps whose vanilla room had no BG3 are drawn: where vanilla had one, the PR's tiles already show vanilla's,
 and a picture on top would double it (such maps are listed in the log, not drawn).
 """
+import hashlib
 import json
 import os
 import sys
@@ -210,7 +211,30 @@ def map_px(sy, sx, scroll, game, W, H):
     return (sy + scroll[1] + oy) % H, (sx + scroll[0] + ox) % W
 
 
+def _kept(name, log, fn, rom, *args, game):
+    """fn(rom, *args, game, log=log), what the SNES shows of a ROM: from an earlier test run when this ROM was seen by the same
+    code, with the lines it logged (keep.py; the emulator starts dozens of times for one mod)."""
+    import keep
+    if not keep.on():
+        return fn(rom, *args, game, log=log)
+    value, lines = keep.apart(name, (hashlib.sha256(bytes(rom)).hexdigest(), args, game.__module__, game.__qualname__),
+                              "snes_bg3_overlay", "_logged", fn.__name__, bytes(rom), args, game)
+    for line in lines:
+        log(line)
+    return value
+
+
+def _logged(name, rom, args, game):
+    lines = []
+    fn = {"_capture": _capture, "_covers_sprites": _covers_sprites}[name]
+    return fn(rom, *args, game, log=lines.append), lines
+
+
 def capture(rom, m, size, game=Ff6, log=print):
+    return _kept("bg3_capture", log, _capture, rom, m, tuple(size), game=game)
+
+
+def _capture(rom, m, size, game=Ff6, log=print):
     """(RGBA pictures of map m's BG3 as the SNES shows it, h*16 x w*16, uint8, one per picture of its cycle;
     the cycle's timeline [(picture, SNES frames held)] or None when BG3 holds still; blend; notes; pixels shown)."""
     import numpy as np
@@ -318,6 +342,10 @@ def sprite_order(screen, no_bg3, no_sprites_no_bg3, bg3, blank, blend="half"):
 
 
 def covers_sprites(rom, m, cell, blend, game=Ff6):
+    return _kept("bg3_covers", print, _covers_sprites, rom, m, tuple(map(int, cell)), blend, game=game)
+
+
+def _covers_sprites(rom, m, cell, blend, game=Ff6, log=print):
     """sprite_order on map m with the party on `cell` (x, y)"""
     from snes_harness import Snes
     fd, path = tempfile.mkstemp(suffix=".sfc")
