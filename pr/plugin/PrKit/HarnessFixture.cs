@@ -44,7 +44,7 @@ namespace PrKit
             Harness.Register("pace", Pace, "pace [KEY1 KEY2 [frames [seconds]]]: walk back and forth (up/down, 24 frames each way) " +
                 "until the place's own random encounter starts or the time is up (90 s)");
             Harness.Register("fixture", Run,"fixture [join|leave ID.. | level ID|party LV | give CONTENT COUNT.. | gil N | name ID NAME | optimize ID|party | " +
-                "job ID JOB | spells | learn ID ABILITY.. | abilities ID|party | flags CAT:I=V.. | heal | cure ID|party [CONDITION..] | items CONTENT.. | vehicles | mount NAME | dismount | saves LIST]: put the game at a story point through its own calls " +
+                "job ID JOB | spells | learn ID ABILITY.. | abilities ID|party | flags CAT:I=V.. | heal | hurt ID|party HP MP [CONDITION..] | cure ID|party [CONDITION..] | items CONTENT.. | vehicles | mount NAME | dismount | saves LIST]: put the game at a story point through its own calls " +
                 "(party, levels by experience, items, Optimize, jobs, flags); items: how many of each content the party holds, " +
                 "and its gil (read only; gil N sets it); vehicles: the save's vehicles as the game stores them (read only); no argument: the party");
         }
@@ -428,6 +428,22 @@ namespace PrKit
                     }
                     return Describe();
                 }
+                case "hurt":
+                {
+                    // a field member's HP and MP set, and conditions added by their row in the condition table (KO: 5), for
+                    // the field menu's heals and revives; the list printed holds condition types, as cure's does
+                    var who = a.Length > 1 ? Pick(a[1]) : null;
+                    if (who == null || who.Count == 0 || a.Length < 4 || !int.TryParse(a[2], out int hp) || !int.TryParse(a[3], out int mp))
+                        return "error: fixture hurt ID|party HP MP [CONDITION ...]";
+                    var asked = a.Skip(4).Where(x => int.TryParse(x, out _)).Select(int.Parse).ToList();
+                    return "fixture hurt: " + string.Join("; ", who.Select(c =>
+                    {
+                        foreach (int t in asked) chars.AddCondition(c.Id, t);
+                        c.Parameter.CurrentHP = hp;
+                        c.Parameter.CurrentMP = mp;
+                        return $"{c.characterStatusId} HP {c.Parameter.CurrentHP}/{c.Parameter.ConfirmedMaxHp()} MP {c.Parameter.CurrentMP}/{c.Parameter.ConfirmedMaxMp()} [{string.Join(",", Conditions(c))}]";
+                    }));
+                }
                 case "cure":
                 {
                     var who = a.Length > 1 ? Pick(a[1]) : null;
@@ -444,7 +460,7 @@ namespace PrKit
                     }));
                 }
             }
-            return "error: fixture [join|leave|level|give|gil|name|optimize|job|spells|learn|flags|heal|cure]";
+            return "error: fixture [join|leave|level|give|gil|name|optimize|job|spells|learn|flags|heal|hurt|cure]";
         }
     }
 }
