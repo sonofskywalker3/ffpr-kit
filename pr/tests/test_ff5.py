@@ -150,6 +150,31 @@ class MonsterPictures(unittest.TestCase):
         self.assertEqual((port.report["monster pictures"], len(skipped)), ({"2": 1}, 1))
 
 
+class OutOfTheWall(unittest.TestCase):
+    def test_a_boss_in_a_wall_monsters_slot_stands_there_whole(self):
+        from types import SimpleNamespace as NS
+        import ff5_idmap
+        import port_ff5
+        rows = {p: {"in_type_id": "9", "initial_condition": g} for p, g in ((1, "1"), (2, "2"), (3, "1"))}
+        rows[4] = {"in_type_id": "2", "initial_condition": "0"}
+        groups = MonsterNames.Table({i: {"id": str(i), "group_id": g, "condition_id": c, "type_id": "1", "invocation_rate": "0"}
+                                     for i, (g, c) in enumerate((("1", "117"), ("2", "116"), ("2", "23")), 1)})
+        groups.columns, groups.add = list(groups[1]), lambda r: groups.__setitem__(max(groups) + 1, {k: str(v) for k, v in r.items()})
+        tables = {"monster": MonsterNames.Table(rows), "condition_group": groups}
+        port = port_ff5.Port.__new__(port_ff5.Port)
+        port.mm, port.report = NS(table=tables.get), {}
+        port.idm = ff5_idmap.IdMap({"items": {}, "spells": {}, "content": {}, "monsters": {"0": 1, "1": 2, "2": 3, "3": 4}})
+        battle = lambda intro, *monsters: NS(props={"intro": intro}, monsters=[*monsters, None])  # noqa: E731
+        port.van = NS(formations=lambda: [battle(0x15, 0), battle(0x15, 1), battle(0x15, 2), battle(0, 3)])
+        port.mod = NS(formations=lambda: [battle(0, 0, 1), battle(0x15, 1), battle(0x15, 2), battle(0, 3)])
+        port.free_from_walls()
+        t = tables["monster"]
+        self.assertEqual([t[p]["in_type_id"] for p in (1, 2, 3, 4)], ["6", "6", "9", "2"])
+        haste = str(t[2]["initial_condition"])
+        self.assertEqual([str(t[p]["initial_condition"]) for p in (1, 3)], ["0", "1"])
+        self.assertEqual([r["condition_id"] for r in groups.values() if r["group_id"] == haste], ["23"])
+
+
 class KnownBits(unittest.TestCase):
     """A monster's flags as the PR's groups, by members the game's own facts give."""
 

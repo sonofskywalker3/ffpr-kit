@@ -32,6 +32,7 @@ import ff5_idmap as M5  # noqa: E402
 import ff5snes as F5  # noqa: E402
 import pr_chests as PC  # noqa: E402
 import pr_script  # noqa: E402
+import snes_pr_map as SM  # noqa: E402
 from prkit import gdcache  # noqa: E402
 from snes_basedata import fact  # noqa: E402
 from snes_port import PR_ROOT, SnesPort, a_an, clean, pr_plain, readable, with_icon  # noqa: E402
@@ -58,6 +59,10 @@ IMMUNE_BITS = {b: {(str(c), "1", "0") for c in cs} for b, cs in enumerate(
      (22,), (), (27,), (), (28, 104, 105), (), (26, 106), (26, 106)))}
 # statuses it starts with, of the SNES's third byte: Regen, Haste, Shell, Protect, Reflect (Slow, Stop: no monster has)
 START_BITS = {b: {(str(c), "1", "0")} for b, c in ((0, 22), (3, 23), (5, 24), (6, 25), (7, 68))}
+# a monster stuck in a wall (the Phoenix Tower's four): on the SNES its battle's way in, in the PR its own row: how it
+# comes in, and a status that draws the half of it that sticks out
+WALL_INTRO, WALL_IN, BOSS_IN = 0x15, "9", "6"      # battle_prop's first byte; monster.in_type_id
+WALL_STATUS = {(str(c), "1", "0") for c in (115, 116, 117, 118)}
 KIND_BITS = {b: {(str(k),)} if k else set() for b, k in enumerate((6, 0, 2, 3, 5, 0, 4, 1))}   # creature_type (0x20: heavy)
 # what a monster is, in the PR's columns: a row alike in all of them is the PR's copy of it, for a later stage of its
 # fight (not evasion: Necrophobe's later forms never dodge)
@@ -382,6 +387,7 @@ class Port(SnesPort):
             ("starts with", lambda m: m.props["status3"], "initial_condition", "condition_group", START_BITS),
             ("kind", lambda m: m.props["creature_type"], "species", "species_group", KIND_BITS)])
         self.port_pictures(van, mod, pid)
+        self.free_from_walls()
         t = self.mm.table("monster")
         # steals and drops: rare steal, common steal, common drop, rare drop -> steal 2, steal 1, drop 1, drop 2
         slots = (("steal_content_id2", None), ("steal_content_id1", None),
@@ -420,6 +426,19 @@ class Port(SnesPort):
                 continue
             t.set(pid(v), "monster_asset_id", base[like]["monster_asset_id"])
             done[str(pid(v))] = like
+
+    def free_from_walls(self):
+        """A monster of a wall that the mod puts in a battle without one (a boss in an old one's slot) comes in as a
+        boss does and stands there whole."""
+        t = self.mm.table("monster")
+        walls = {x for f in self.van.formations() if f.props["intro"] == WALL_INTRO for x in f.monsters if x is not None}
+        free = {x for f in self.mod.formations() if f.props["intro"] != WALL_INTRO for x in f.monsters if x is not None}
+        statuses = SM.GroupTable(self.mm.table("condition_group")).know({0: WALL_STATUS})
+        out = [p for p in map(self.idm.monster, sorted(walls & free)) if p in t.rows and t[p]["in_type_id"] == WALL_IN]
+        for p in out:
+            t.set(p, "in_type_id", BOSS_IN)
+            t.set(p, "initial_condition", statuses.change(1, 0, int(t[p]["initial_condition"])))
+        self.report["monsters out of their walls"] = out
 
     def own_name_keys(self, t, rows):
         """[(vanilla monster, the mod's, its PR name's text key)]. PR monsters share a name line (the four Gilgameshes,
