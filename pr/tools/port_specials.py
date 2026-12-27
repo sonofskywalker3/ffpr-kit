@@ -27,6 +27,7 @@ from collections import Counter
 
 import ff6snes as S
 import port_resist as R
+import port_special_looks
 import prdata as P
 
 SPECIAL_NAMES = 0x0FD0D0, 10, 384  # CF/D0D0
@@ -121,6 +122,13 @@ def moved_bosses(van, mod):
     return {j for j in range(384) if rows.rows.get(j + 1, {}).get("boss") == "1" and snes_ai.script(van, j) in theirs}
 
 
+def plain_special(sharers=None):
+    """The PR's commonest special (the plain hit most bosses share): what a special with no template is built on."""
+    count = sharers or Counter(pr_specials().values())
+    size = {a: n if isinstance(n, int) else len(n) for a, n in count.items()}
+    return max(size, key=lambda a: (size[a], -a), default=None)
+
+
 def plan(van, mod):
     """{SNES monster e: PR ability carrying its mod special}, plus what to write:
     (owner, {ability: (template ability, the mod byte, [monsters])}). An ability shared by monsters
@@ -136,6 +144,11 @@ def plan(van, mod):
         return owner, writes
     specials = pr_specials()
     ve, be = S.enemies(van), S.enemies(mod)
+
+    def look(e):
+        """The effect its hit shows (port_special_looks), -1: its ability's own"""
+        effect = port_special_looks.effect_of(mod, e)
+        return -1 if effect is None else effect
     sharers = {}
     for e, a in specials.items():
         sharers.setdefault(a, []).append(e)
@@ -149,15 +162,15 @@ def plan(van, mod):
                 continue                   # The mod kept it (or emptied the slot: the PR's monster stays)
             if build(be[e].raw[31]) is None:
                 continue                   # a byte the rebuild doesn't cover: the PR's stays
-            # grouped by vanilla's multiplier too: the plugin's correction is per ability
-            changed.setdefault((be[e].raw[31], multiplier(ve[e].raw[31])), []).append(e)
+            # grouped by vanilla's multiplier too: the plugin's correction is per ability; and by how the hit looks
+            changed.setdefault((be[e].raw[31], multiplier(ve[e].raw[31]), look(e)), []).append(e)
         if not changed:
             continue
         if a not in kept and len(changed) == 1 and sum(map(len, changed.values())) == len(es):
-            ((byte, _), who), = changed.items()
+            ((byte, *_), who), = changed.items()
             writes[a] = (a, byte, who)     # every monster sharing it: rebuilt in place
             continue
-        for (byte, _), who in sorted(changed.items()):
+        for (byte, *_), who in sorted(changed.items()):
             cid = COPY_BASE + n
             n += 1
             writes[cid] = (a, byte, who)
@@ -170,15 +183,15 @@ def plan(van, mod):
     # Gold/Red Dragon x1.5 (audit 2026-12-18). Not for a mod that kept the byte (the PR made those its own way).
     lacking_ids = set()
     if sharers and "specials" in ROM_BITS:
-        base = max(sharers, key=lambda a: (len(sharers[a]), -a))
+        base = plain_special(sharers)
         lacking = {}
         for e in range(min(len(ve), len(be), 384)):
             if e in specials or S.blank_enemy(mod, e) or ve[e].raw[31] == be[e].raw[31] and not SNES_AI:
                 continue
             if build(be[e].raw[31]) is None:
                 continue
-            lacking.setdefault(be[e].raw[31], []).append(e)
-        for i, (byte, who) in enumerate(sorted(lacking.items())):
+            lacking.setdefault((be[e].raw[31], look(e)), []).append(e)
+        for i, ((byte, _), who) in enumerate(sorted(lacking.items())):
             cid = LACKING_BASE + i
             if cid >= LACKING_END:
                 raise ValueError(f"more than {LACKING_END - LACKING_BASE} specials the PR lacks")
@@ -320,6 +333,9 @@ def port(van, mod, tables, messages, log, profile=None):
         row["id"] = str(aid)
         row["battle_function_group_id"] = str(groups.get(funcs))
         row["system_id"] = system
+        effect = port_special_looks.effect_of(mod, who[0])
+        if effect is not None:
+            row["battle_effect_asset_id"] = str(effect)
         if unblockable:
             row["content_flag_group_id"] = UNBLOCKABLE_FLAG
         elif row["content_flag_group_id"] == UNBLOCKABLE_FLAG and "specials" in ROM_BITS:

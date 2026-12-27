@@ -294,8 +294,9 @@ def _align(a, b):
 class Comparison:
     """One event of a mod against vanilla's event for the same trigger."""
 
-    def __init__(self, prog, base, entry, base_entry, snes_map=None, mode="field", known=None, whole=()):
-        """known: settled() of the PR room the scene is in; whole: routines whose difference isn't looked at."""
+    def __init__(self, prog, base, entry, base_entry, snes_map=None, mode="field", known=None, whole=(), calls=((), ())):
+        """known: settled() of the PR room the scene is in; whole: routines whose difference isn't looked at; calls: the
+        return addresses of the calls the two events start in."""
         self.known, self.whole = known or {}, whole
         self.prog, self.base, self.entry, self.base_entry, self.snes_map = prog, base, entry, base_entry, snes_map
         self.joins = {}             # the mod's (address, stack) -> vanilla's (Run, place), of the commands both have
@@ -304,7 +305,7 @@ class Comparison:
         self.hunks = []
         self.places = {}            # vanilla's address -> (its Run, place): the first run it was met in
         done, met = set(), set()
-        todo = collections.deque([((entry, ()), (base_entry, ()), None, snes_map)])
+        todo = collections.deque([((entry, calls[0]), (base_entry, calls[1]), None, snes_map)])
         while todo:
             mod_at, base_at, came, here = todo.popleft()
             if (mod_at, base_at) in done:
@@ -909,6 +910,23 @@ class Plan:
                         not self.probe.battle_scene(self.probe.pack_formation(q.args["pack"])):
                     self.swaps.append(self._swap(q, q))
 
+    def after_fight(self, off, stack, snes_map):
+        """The PR's script after a fight of this scene where the mod goes on from `off` (in the calls `stack`), after a fight
+        of its own, as vanilla does after that one: the PR's knows the room's people in the state it has by then. None: the
+        mod goes on otherwise."""
+        c = self.comparison
+        changed = {script for places, _, _ in self.swaps for script, _ in places} | {script for script, _, _ in self.gone} | \
+            {spot.script for _, spot in self.adds}
+        for run, k in c.places.values():
+            q = run.steps[k]
+            place = q.ins.name in ("battle", "battle_nogameover") and self.finder.one(q.ins)
+            after = place and self.scene.ops(place[0][0])[place[0][1]]["operands"]["sValues"][0]
+            if after in self.scene.scripts and after not in changed:
+                both = Comparison(c.prog, c.base, off, q.ins.off + q.ins.size, snes_map, known=c.known, whole=c.whole, calls=(stack, q.stack))
+                if Plan(both, after, self.translator, room_of(self.script), self.same).how == "keep":
+                    return after
+        return None
+
     def _regrouped(self):
         """Characters both events send to the same party in the end, by another order of commands."""
         last = [{}, {}]
@@ -1166,12 +1184,16 @@ def lost(plan, scripts, owned=()):
 
 
 def joining(translator):
-    """The translator class with two more hooks. `rejoin(ins, stack)` -> a jump back into the PR's own scene, or None (`inside`:
-    the return addresses of the calls its first command is in); `twins`: the PR's own flags to set with an NPC's show bit
-    (twins())."""
+    """The translator class with three more hooks. `rejoin(ins, stack)` -> a jump back into the PR's own scene, or None (`inside`:
+    the return addresses of the calls its first command is in); `after_fight(address, stack, SNES map)` -> the PR's own script
+    to go on in after a battle, or None; `twins`: the PR's own flags to set with an NPC's show bit (twins())."""
     class Joining(translator):
         rejoin, inside = None, ()       # rejoin(the state: a command, the return addresses of the calls it is in)
-        twins = {}
+        after_fight, twins = None, {}
+
+        def continuation(self, letter, entry, snes_map, pr_map, start=None):
+            theirs = self.after_fight(entry, returns_to(self.prog, self.battle_returns), snes_map) if letter == "b" and self.after_fight else None
+            return theirs or super().continuation(letter, entry, snes_map, pr_map, start)
 
         def _targets(self, entry, mode):
             return super()._targets(entry, mode) | {(off, mode) for off in self.inside}
@@ -1309,7 +1331,7 @@ class Natives:
                     return None             # the mod's code goes on until the PR's scene has a place for it
             return None
         t = plan.translator(f"{spot.script}_{name}", h.map, room_of(spot.script))
-        t.rejoin, t.inside = rejoin, first.stack
+        t.rejoin, t.inside, t.after_fight = rejoin, first.stack, plan.after_fight
         if layer:
             t.layers = layer
         main = t.body(first.ins.off, first.ins.mode, False, returns=first.stack)
