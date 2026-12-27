@@ -1679,6 +1679,12 @@ by its graphics pointer, not its pixels) for an input with no graphics.
   the like). A mod whose seed gives other commands the same Suplex names them in `Copies`; one whose seed clears the
   bit on every monster answers `Everyone` (Beyond Chaos: `suplexwrecks`). `skillhits <ability> [n]` in the harness
   counts the game's own hit check on each monster of a battle, with the hooks on.
+- **Long Blitz inputs** (2026-12-27): the PR's row of input icons (`SpecialAbilityCommandImageController`) holds ten, its own
+  longest input with the confirm press. A longer one threw while the battle windows were set up, and both stayed empty with
+  no order to give. `SnesBlitzInputs` gives the row the icons it lacks, so an input may have any length.
+- **An ability list in a fixed order** (2026-12-27): `AbilitySort.KeepOrder(harmony, command, on)`. The game puts a newly learned
+  ability at the end of the character's list; while `on()` says so, a list the player hasn't rearranged stays in the abilities' sort order
+  (`ability.sort_id`), as the SNES's fixed lists do. A mod whose seed sorts a list writes the sort ids and calls this.
 - **A mod's own ATB: Speed Balance, Quickfill, time held for actions, locked battle settings** (2026-11-21, for
   Brave New World; all off unless a mod turns them on; vanilla's numbers stay the defaults):
   `SnesAtbRules` takes a mod's multipliers and biases (`NormalK/HasteK/SlowK`, `CharBias`, `MonsterBias`,
