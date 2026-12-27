@@ -67,18 +67,32 @@ namespace PrKit.Ff6
             allFloatAct = IntPtr.Zero;
             try
             {
-                if (!enabled()) return;
-                var targets = act?.TargetUnitDatas;
-                if (targets == null || targets.Length == 0) return;
-                foreach (var u in targets)
-                    if (u == null || !BattleUtility.CheckHaveConditions(u, Last.Defaine.ConditionType.Leviteto)) return;
-                allFloatAct = act.Pointer;
+                if (enabled() && AllFloat(act)) allFloatAct = act.Pointer;
             }
             catch (Exception e) { Hooks.WarnOnce("FloatMiss.act", e); }
         }
 
-        // acts run one at a time and each starts through InitActionState, which resets this
-        static bool AllTargetsFloat() => allFloatAct != IntPtr.Zero;
+        static bool AllFloat(BattleActData act)
+        {
+            var targets = act?.TargetUnitDatas;
+            if (targets == null || targets.Length == 0) return false;
+            foreach (var u in targets)
+                if (u == null || !BattleUtility.CheckHaveConditions(u, Last.Defaine.ConditionType.Leviteto)) return false;
+            return true;
+        }
+
+        // acts run one at a time and each starts through InitActionState, which resets this; the check can come
+        // before that start (a harness run, 2026-12-27: no act start seen), so the executor's act is read too
+        static bool AllTargetsFloat()
+        {
+            if (allFloatAct != IntPtr.Zero) return true;
+            try
+            {
+                var executor = BattlePlugManager.Instance()?.BattleActExection;
+                return executor != null && AllFloat(executor.GetActFunction()?.BattleActData ?? executor.InStagingBattleActData);
+            }
+            catch (Exception e) { Hooks.WarnOnce("FloatMiss.current", e); return false; }
+        }
 
         // the patch: C2/432B's exception first (the game's check is skipped: no miss), else the mod's list
         public static bool Check_Hook(Ability ability, ref bool __result, out Il2CppStructArray<int> __state)
