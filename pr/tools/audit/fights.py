@@ -38,6 +38,7 @@ TURNS = 6           # batches a port's fights get: one the game doesn't come bac
 SLOTS = range(1, 10)
 LINE = re.compile(r"\[fight\] (case \S+|step .*|\{.*\})\s*$")
 ERROR = re.compile(r"\[Error|Exception")
+BIT = re.compile(r"\[snesev\] bit ([+-])([0-9A-Fa-f]+)\s*$")
 CHEST = 6           # an object's action_id: a chest
 
 
@@ -336,8 +337,8 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
 
 
 def read_log(path):
-    """{case id: {"walk", "fights", "step", "errors"}} from a run's log."""
-    out = collections.defaultdict(lambda: {"walk": None, "fights": [], "step": "", "errors": [], "under": None, "at": 0})
+    """{case id: {"walk", "fights", "step", "errors", "bits" (every (flag, 1|-1) its events set or cleared)}} from a run's log."""
+    out = collections.defaultdict(lambda: {"walk": None, "fights": [], "step": "", "errors": [], "under": None, "at": 0, "bits": set()})
     now, at = None, 0
     for k, v in walker.read_log(path).items():
         out[k]["walk"] = v
@@ -360,6 +361,8 @@ def read_log(path):
                     out[r["case"]]["under"] = None
                 else:
                     out[r["case"]]["under"] = r
+            elif now and (b := BIT.search(line)):
+                out[now]["bits"].add((int(b.group(2), 16), 1 if b.group(1) == "+" else -1))
             elif now and ERROR.search(line) and len(out[now]["errors"]) < 5:
                 out[now]["errors"].append(line.strip()[:240])
     return dict(out)
@@ -425,7 +428,7 @@ def judge(seed, case, seen, records, reads, way="win", last=False):
         if seen["walk"][:1] and seen["walk"][0].startswith("error"):
             bad.append(seen["walk"][0])
         if case["kind"] == "event":
-            bad += against(seed, case, g, fights, records, reads)
+            bad += against(seed, case, g, fights, records, reads, seen.get("bits") or ())
         else:
             if g["stuck"]:
                 bad.append(g["stuck"])
@@ -450,16 +453,16 @@ def judge(seed, case, seen, records, reads, way="win", last=False):
     return bad, notes
 
 
-def against(seed, case, g, fights, records, reads):
+def against(seed, case, g, fights, records, reads, put=()):
     """The event's own end set against the SNES's record of it, and each reward counted."""
     e = case["events"][0]
     ev, rec = Events(seed), records.get(play_of(case))
     rewards = walker.rewards_of(seed, e)
     items = seed.pkg.get("items") or {}
     out = []
-    if case.get("after"):       # (what the event before it and the one after it do is theirs)
-        mine = {b for b, _ in ev.effects(e).bits}
-        g = dict(g, bits={b: v for b, v in g["bits"].items() if b in mine}, items={}, got=[])
+    if case.get("after"):       # (what the event before it and the one after it do is theirs: a flag it set may be cleared by then)
+        mine = {b: 1 if v else -1 for b, v in ev.effects(e).bits}
+        g = dict(g, bits={**{b: v for b, v in g["bits"].items() if b in mine}, **{b: v for b, v in put if mine.get(b) == v}}, items={}, got=[])
     want = collections.Counter(int(items[str(v)]) for k, v in rewards if k == "item" and str(v) in items)
     drops = collections.Counter()
     for f in fights:

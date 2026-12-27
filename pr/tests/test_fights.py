@@ -121,6 +121,19 @@ class Fights(unittest.TestCase):
         self.assertEqual((c["event:200"]["parties"], c["event:200:second"]["parties"], c["event:200:second"]["second"]), ([11], [10], True))
         self.assertEqual((c["box:Map_1_1:e4"]["parties"], c["box:Map_1_1:e4"]["content"]), ([12, 13], 50))
 
+    def test_a_flag_the_next_event_clears_again_was_set(self):
+        import types
+        given = []
+        ev = types.SimpleNamespace(effects=lambda _e: SimpleNamespace(bits=[(0x101, 1)], party=[]), by_chance=lambda _e: False, trades=lambda _e: False)
+        g = {"bits": {0x22F: -1}, "items": {}, "got": [], "stuck": None}
+        case = {"events": [681], "snes_map": 5, "after": 166}
+        with mock.patch.object(fights, "Events", lambda _s: ev), mock.patch.object(fights, "play_of", lambda _c: 681), \
+                mock.patch.object(fights.walker, "rewards_of", lambda *_a: []), \
+                mock.patch.object(fights.walker, "against_snes", lambda _s, g, *_a: given.append(g["bits"])):
+            fights.against(self.seed, case, g, [], {681: {"bits": {}}}, set(), {(0x101, 1), (0x101, -1), (0x22F, -1)})
+            fights.against(self.seed, case, g, [], {681: {"bits": {}}}, set())
+        self.assertEqual(given, [{0x101: 1}, {}])
+
     def test_every_event_and_only_what_no_other_port_had(self):
         self.assertIn("event:101", self.cases(every=True))
         known = {fights.signature(self.seed, p) for p in (10, 12, 13)}

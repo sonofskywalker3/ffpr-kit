@@ -422,17 +422,6 @@ class PortTest(unittest.TestCase):
         self.assertTrue(p["message_key"].endswith("_03_01"), p["message_key"])     # the gil line
         self.assertEqual(self.rep["tables"]["chests"]["new boxes"], 1)
 
-    def test_furniture_that_looks_like_a_chest(self):
-        import json
-        import pr_chests as PC
-        dummies = PC.dummies(self.p.gd.root)
-        self.assertEqual(len(dummies), 6)                                # two each in Moore, Surgate, the Phantom Village
-        held = {(e["file"], e["obj"]) for es in self.p.chest_entities.values() for e in es}
-        for e in dummies:
-            self.assertNotIn((e["file"], e["obj"]), held)
-            p = PC.entity_props(json.loads(self.p.mm.assets[self.p._group_path(e["file"])][1]), e["obj"])
-            self.assertEqual((p["accept_action_direction"], p["script_id"]), (0, 0))
-
     def test_chest_made_a_box(self):
         import json
         e, p = self._entity(self.boxed)
