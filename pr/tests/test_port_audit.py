@@ -600,7 +600,7 @@ class RoomRows(unittest.TestCase):
     def obj(eid, x, y, script=0, t=2, **more):
         return (f"ev_{eid}.json", t, x, y, dict(entity_id=eid, script_id=script, **more))
 
-    def maps(self, objs, triggers, rooms, cut=None, area=None, npcs=None):
+    def maps(self, objs, triggers, rooms, cut=None, area=None, npcs=None, empty=()):
         import snes_event_common as C
 
         class Game:
@@ -611,6 +611,7 @@ class RoomRows(unittest.TestCase):
         class Rom:
             map_triggers = staticmethod(lambda: {9: triggers})
             npcs = staticmethod(lambda: {9: npcs or []})
+            empty_npcs = staticmethod(lambda: {9: set(empty)})
         fe = C.FrontEnd.__new__(C.FrontEnd)
         fe.g = Game
         fe.room_objects = lambda name: objs
@@ -628,6 +629,11 @@ class RoomRows(unittest.TestCase):
         objs = [self.obj(1, 5, 5, 11), self.obj(2, 6, 5, 11), self.obj(3, 7, 5, 11), self.obj(4, 8, 5, 11), self.obj(5, 6, 6, 99)]
         row, = self.maps(objs, [(5, 5, "event", 0, 0, 0)], [(7, "R", 0, 0, True)])
         self.assertEqual(self.ties(row), [(1000, 1), (1000, 2), (1000, 3)])     # within two cells, the same script
+
+    def test_an_emptied_npc_has_no_actor(self):
+        objs, npcs = [self.obj(1, -1, 0, 11, t=6)], [(0, 0, 0, 0), (1, 0, 0, 0)]
+        row, = self.maps(objs, [], [(7, "R", 0, 0, True)], npcs=npcs, empty=[1])
+        self.assertEqual((row["entities"], self.ties(row)), ({"00": 1}, [(2000, 1)]))
 
     def test_two_parts_of_a_map_in_one_room(self):
         objs = [self.obj(1, 14, 94, 11), self.obj(2, 15, 46, 12)]
@@ -675,6 +681,15 @@ class RoomRows(unittest.TestCase):
         self.assertIsNone(C.row_cell(apart, 15, 46))
         self.assertEqual(C.row_cell(apart, 15, 46, anyway=True), (-17, 98))
         self.assertEqual(native.Rooms.ours(None, row), {4, 6})
+
+    def test_who_waits_off_the_room(self):
+        from audit import native
+        obj = lambda t, x, **props: {"type": t, "x": x, "y": 4, "props": props}        # noqa: E731
+        # a snake that comes at the party once it is in; one who would only talk; a step trigger a scene uses
+        self.assertEqual(native.acts(obj(native.NPC, -1, script_id=7)), ("script", 7))
+        self.assertIsNone(native.acts(obj(native.NPC, -1, message_key="hello")))
+        self.assertIsNone(native.acts(obj(5, -1, script_id=7)))
+        self.assertEqual(native.acts(obj(5, 3, script_id=7)), ("script", 7))
 
 
 class Weight(Tmp):
@@ -857,6 +872,16 @@ class Unanswered(unittest.TestCase):
                           ("npc", 10, 10, 200), ("npc", 11, 11, 201), ("npc", 50, 50, 202)])
         # the second room has no object for the trigger the first one ties
         self.assertIn(("tile", 9, 9, 100, -1), got[5][1])
+
+    def test_a_monster_its_own_fight_takes_off_the_map(self):
+        import snes_event_common as C
+        maps, same = self.maps(), {5: {("npc", 10, 10, 200), ("npc", 11, 11, 201), ("npc", 50, 50, 202)}}
+        maps["5"]["rooms"][0]["entities"] = {"00": 16, "01": 17, "02": 18}
+        npcs = lambda met: [r[1:] for r in C.FrontEnd.unanswered(maps, {5}, self.ENTRIES, same, lambda entry: {    # noqa: E731
+            200: {0x280}, 201: {0x281}}.get(entry, set()), met)[5][0] if r[0] == "npc"]
+        # 16 waits for a scene of the remaster's no port plays, 17 is there; 18 waits too, and its event leaves its switch
+        self.assertEqual(npcs(lambda room, e: {e == 17}), [(10, 10, 200, 0)])
+        self.assertEqual(npcs(lambda room, e: {True, False}), [])
 
     def test_a_step_cell_a_door_an_actor_and_an_added_npc(self):
         import ff5_events as EV

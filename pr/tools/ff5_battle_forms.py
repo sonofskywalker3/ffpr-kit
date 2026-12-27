@@ -16,6 +16,10 @@ FORM_SLOT = 6                # the monster_party slot the PR's HP check looks at
 DOWN = "エクスデスのHPブランチ"    # that check: script variable 1 becomes 1 once the monster in FORM_SLOT has 1 HP
 NEXT = "KIT:next_form"       # the kit's own swap (PrKit/Ff5/BattleForms.cs), as the PR's (which always takes party 608)
 DEATH = b"\x0f\x00\x00\x00"
+# the PR's own forms, {monster: the one that takes over from it}: ArchaeAvis's five and Gilgamesh's two, all with their
+# boss's EXP and item in a mod that gives him any. On the SNES the one before is hidden by F2 and never paid for; the
+# PR pays for each (kit PrKit/Ff5/FormRewards.cs keeps it to the last)
+NEXT_FORMS = {301: 302, 302: 303, 303: 304, 304: 305, 373: 334}
 
 
 def blocks(data, at):
