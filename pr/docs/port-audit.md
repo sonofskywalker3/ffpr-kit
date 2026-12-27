@@ -285,7 +285,8 @@ It is a module of the game's (`Profile.party`; FF V: `tools/audit/party_ff5.py`)
 `party=` puts a party together the way the port's own scenes do: New Game's four in their places, Krile through the
 change that makes Galuf's record hers, then whoever is away leaves and their place stays empty. `down=` knocks out,
 `leader=` picks who walks, and `keep` starts a case from what the last one left: no story state, party or flags put
-back. A chain is never split between launches. A party that can't be put back between two cases ends the case as
+back. The party is level 60 in these runs: a member alone at level 1 falls to a boss's first blow, and the case then says
+that the game was over before the event was. A chain is never split between launches. A party that can't be put back between two cases ends the case as
 `walk error`, not as a result. The record gains `members 1,2,5,4` (who is
 there, in order), `placeless N` (with the player, in no place of the party), `down N` and `up N`, `cell X,Y`, and the
 first `[Error` line the game logged while the case ran.

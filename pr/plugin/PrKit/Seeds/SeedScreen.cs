@@ -1064,8 +1064,9 @@ namespace PrKit.Seeds
             if (!Open && Time.unscaledTime < toastUntil && toast != "")
             {
                 FindFont();
-                GUI.Box(R((w - 900) / 2, 30, 900, 48), C(""), sPanel);
-                Label((w - 900) / 2 + 20, 30, 860, 48, toast, LeftValue());
+                float y = Timer?.CornerText() != null ? 58 : 30;    // clear of the clock and the gap beside it
+                GUI.Box(R((w - 900) / 2, y, 900, 48), C(""), sPanel);
+                Label((w - 900) / 2 + 20, y, 860, 48, toast, LeftValue());
             }
             if (!Open) { DrawCorner(w); return; }
             if (editing != null && e != null) EditKeys(e);

@@ -264,6 +264,17 @@ def start_cases(seed, plays, evidence=None, jobs=None):
     return [c for c in out if c["start"] in known or (evidence.get(c["key"]) or {}).get("content") != c["content"]]
 
 
+def joined(first, last, here=()):
+    """The SNES record of an event that goes on into another at once: the two records (first: None when it doesn't) as
+    one, from the first one's start to the last one's end. here: the ids the last one's own room loads under, no way
+    anywhere."""
+    if not first or not last:
+        return last
+    then = [x for x in last["trace"] if not (x.startswith("map ") and int(x.split()[1]) in here)]
+    return dict(last, trace=first["trace"] + then, map=first["map"], event=first["event"],
+                start_bits=first.get("start_bits"))
+
+
 def flags_put(cases, seen):
     """[["+N" | "-N"]] per start case: the flags the walker put on or off for it, with the ones it put for the cases before
     it in the same chain, but for those an event has changed since. (The SNES run of a chain had none of them.)"""
@@ -313,6 +324,8 @@ START = ["titlesettle",
          "until done: 150 check snesev status every 2 repeat press action",
          r"until scene field; map \d+;(?!.*title window) 90 every 2 repeat press action",
          "sleep 3", "skipmsg on", "keepalive on", "kitshops off", "snesev walk base"]
+# a party for start states: a member alone at level 1 falls to a boss's first blow, before the walker ends the fight
+STRONG = "fixture level party 60"
 FAIL = r"walk error|error: snesev|error: walk"
 
 
@@ -327,8 +340,9 @@ def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=9
         ends = [n for n in range(k + 1, len(todo) + 1) if n == len(todo) or not todo[n].get("keep")]
         n = max((n for n in ends if n <= k + per_launch), default=ends[0])
         part, k = todo[k:n], n
+        strong = [STRONG] if any(c["kind"] == "start" for c in part) else []
         reqs = [{"id": "walk-start", "from": "the port's New Game, past its opening: the base every case starts from",
-                 "steps": START, "pass": ["walk base: map"], "fail": r"Exception|\[Error", "keep_going": False}]
+                 "steps": START[:-1] + strong + START[-1:], "pass": ["walk base: map"], "fail": r"Exception|\[Error", "keep_going": False}]
         for c in part:
             cmd = f"snesev walk start {c['id']} {c['map']} {c['point']} {c['snes_map']} {c['target']} secs={seconds}"
             if bits.get(c["id"]):
@@ -377,16 +391,21 @@ def _error(block):
     return "logged " + (said.split("] ", 1)[-1].split("Il2CppException: ")[-1][:110] + " " + where.split(" (")[0].split(" [0x")[0][:110]).strip().replace("; ", ", ")
 
 
+OVER = "[snesev] end its game ended"        # (SnesEventRunner: the VM's event when its game goes)
+
+
 def read_log(path):
     """{case id: [record lines]} from a run's log (the game's lines "[walk] walk done ID | line; line"), with the first
-    error the game logged while the case ran ("logged ...": its words, and where it came from)."""
-    out, error, block = {}, None, None
+    error the game logged while the case ran ("logged ...": its words, and where it came from), and "over" when the
+    game was over in the middle of the case's event."""
+    out, error, block, over = {}, None, None, False
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
             if line.startswith("["):
                 error, block = error or _error(block), [line] if line.startswith("[Error") else None
             elif block is not None:
                 block.append(line)
+            over = over or OVER in line
             if "[walk] walk " not in line:
                 continue
             m = DONE.search(line.rstrip())
@@ -395,7 +414,9 @@ def read_log(path):
                                    [x.strip() for x in m.group(3).split("; ") if x.strip()])
                 if error:
                     out[m.group(2)].append(error)
-                error = None
+                if over:
+                    out[m.group(2)].append("over")
+                error, over = None, False
     return out
 
 
@@ -652,6 +673,8 @@ def judge(seed, case, lines, records, reads, full=None):
     if best is None:
         return "confirmed", f"no SNES record to set it against; in the game ({how}): {gave or 'nothing'}"
     e, diffs = best
+    if diffs and "over" in lines:       # (a party too weak for the fight, or a scene that ends the game where the SNES's goes on)
+        diffs = ["the game was over before the event was (a fight the walker lost? play it again)"]
     if not diffs:
         return "harmless", f"in the game ({how}) it leaves what the SNES event {e} leaves ({gave or 'nothing given'})"
     return "confirmed", f"in the game ({how}) against SNES event {e}: " + "; ".join(diffs)
@@ -887,10 +910,14 @@ def play_starts(profile, evidence_path, workshop, machine, image_of, cache, only
         for c in todo:
             c["then"] = profile.party.goes_on(port, c["events"][0], c["set"])
         runs = {c["id"]: [*c["after"], c["events"][0]] + ([c["then"]] if c["then"] else []) for c in todo}
-        recs = profile.party.records(port, image, [(c["id"], runs[c["id"]][-1], tuple(jobs[runs[c["id"]][-1]][:3]), starts[c["start"], c["events"][0]],
-                                                    [(b, tuple(jobs[b][:3])) for b in runs[c["id"]][:-1]]) for c in todo], cache, say=say) if image else {}
+        ask = [(c["id"], runs[c["id"]][-1], tuple(jobs[runs[c["id"]][-1]][:3]), starts[c["start"], c["events"][0]],
+                [(b, tuple(jobs[b][:3])) for b in runs[c["id"]][:-1]]) for c in todo]
+        ask += [(key + "/first", before[-1][0], before[-1][1], start, before[:-1])      # (what it does before it goes on)
+                for (key, _e, _at, start, before), c in zip(ask, todo) if c["then"]]
+        recs = profile.party.records(port, image, ask, cache, say=say) if image else {}
         marker = compare.snes.Rom(port, open(image, "rb").read()).marker if image else 0
-        bits = {c["id"]: start_bits({c["events"][0]: recs.get(c["id"])}, marker, c["events"]) for c in todo if not c["keep"]}
+        firsts = {c["id"]: recs.get(c["id"] + "/first") for c in todo}
+        bits = {c["id"]: start_bits({c["events"][0]: firsts[c["id"]] or recs.get(c["id"])}, marker, c["events"]) for c in todo if not c["keep"]}
         seen, tail, took, launches = _play(profile, port, workshop, machine, todo, bits, per_launch, dry, "-".join(["starts", *names]), dll, logs, blind)
         if dry:
             continue
@@ -904,6 +931,9 @@ def play_starts(profile, evidence_path, workshop, machine, image_of, cache, only
             if c["start"] == "full":
                 full[c["events"][0]] = game_shape(seen[c["id"]])
             rec = recs.get(c["id"])
+            if firsts[c["id"]]:
+                loads = (port.pkg.get("loads_as") or {}).get(str(rec["map"]), rec["map"])
+                rec = joined(firsts[c["id"]], rec, (rec["map"], loads))
             rows.append((c, seen[c["id"]], *judge(port, dict(c, set=asked), seen[c["id"]], {c["events"][0]: rec} if rec else {}, reads,
                                                   full.get(c["events"][0]) if c["start"] != "full" and not c["keep"] else None)))
         if not given:

@@ -360,6 +360,10 @@ class Gate(Tmp):
         self.mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.mod)
         self.profile = self.mod.PROFILE
+        # one after the other, in this process: these tests change the profile as it stands here
+        patch = mock.patch.dict(os.environ, PRKIT_AUDIT_JOBS="1")
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def findings(self, rows):
         with open(self.state, "w") as f:
@@ -410,6 +414,80 @@ class Gate(Tmp):
         os.utime(mark, (first - 100, first - 100))
         self.run_gate()
         self.assertGreater(os.path.getmtime(mark), first - 50)
+
+
+TOGETHER_TOOL = '''
+import os, sys
+sys.path.insert(0, {tools!r})
+from audit import checks, gate, model
+
+def make(spec, dest):
+    open(os.path.join(dest, "x_seed.json"), "w").write("{{}}")
+
+def first(port):
+    port.shared["seen"] = port.name
+    return [model.finding("first", "r", "base", "medium", "the same in every port"),
+            model.finding("first", "r", port.name, "low", port.name)]
+
+def second(port):          # (it reads what the first found: the two share a process)
+    return [model.finding("second", "r", port.shared["seen"], "high", "after the first")]
+
+def broken(port):
+    raise ValueError("no such table")
+
+def dies(port):
+    os._exit(7)
+
+def parse(out, port):
+    return [model.finding("cmd", "r", out.strip(), "medium", "a command's")]
+
+ECHO = checks.PY + ["-c", "import sys; print(sys.argv[1])"]
+AUDITS = {{"first": first, "each": checks.command("each", ECHO + ["{{name}}"], cwd={root!r}, parse=parse),
+          "second": second, "base": checks.command("base", ECHO + ["base-{{name}}"], cwd={root!r}, parse=parse, once=True),
+          "fails": checks.command("fails", checks.PY + ["-c", "raise SystemExit(3)"], cwd={root!r}), "broken": broken}}
+if {dies!r}:
+    AUDITS["dies"] = dies
+PROFILE = gate.Profile("fake", __file__, {root!r}, [{{"name": "one"}}, {{"name": "two"}}, {{"name": "three"}}], make,
+                       lambda folder: model.Port(folder, {root!r}), AUDITS)
+
+if __name__ == "__main__":
+    sys.exit(gate.main(PROFILE))
+'''
+
+
+class Together(Tmp):
+    """Audits at the same time: the report of one after the other, and nothing that failed to run reads as clean."""
+
+    def report(self, jobs, dies=False):
+        import subprocess
+        tool = write(self.tmp, "together_audit.py", TOGETHER_TOOL.format(tools=TOOLS, root=self.tmp, dies=dies))
+        p = subprocess.run([sys.executable, "-B", "-X", "utf8", tool, "run"], capture_output=True, text=True,
+                           encoding="utf-8", env=dict(os.environ, PRKIT_AUDIT_JOBS=str(jobs)))
+        with open(os.path.join(self.tmp, "build", "audit", "report.json"), encoding="utf-8") as f:
+            doc = json.load(f)
+        doc.pop("seconds")
+        for x in doc["findings"]:
+            x["detail"].pop("trace", None)
+        return p.returncode, doc
+
+    def test_the_report_is_the_same(self):
+        self.maxDiff = None
+        one, many = self.report(1), self.report(4)
+        self.assertEqual(one, many)
+        self.assertEqual(one[0], 1)
+        keys = {x["key"]: x["ports"] for x in many[1]["findings"]}
+        self.assertEqual(keys["first/r/base"], ["one", "two", "three"])
+        self.assertEqual(keys["second/r/two"], ["two"])
+        self.assertEqual(keys["cmd/r/base-one"], ["one"])            # the base's check: the first port only
+        self.assertNotIn("cmd/r/base-two", keys)
+        self.assertIn("checks/fails/exit", many[1]["new"])
+        self.assertIn("broken/crashed/ValueError", many[1]["new"])
+
+    def test_a_process_that_dies_is_a_finding(self):
+        code, doc = self.report(4, dies=True)
+        self.assertEqual(code, 1)
+        self.assertIn("dies/crashed/process", doc["new"])
+        self.assertIn("first/crashed/process", doc["new"])           # (what it had found went with it: not a clean pass)
 
 
 class Walker(Gate):
@@ -1392,6 +1470,17 @@ class StartCases(Tmp):
         self.assertIn(" party=1,2 leader=2", steps[0][0])
         self.assertIn(" keep", steps[1][1])
         self.assertNotIn("party=", steps[1][1])                                # nothing is put back between
+        self.assertEqual(runs[0]["requests"][0]["steps"][-2:], [walker.STRONG, "snesev walk base"])
+        plain = walker.batch("n", "port", "dll", [self.case(0, kind="look")], {})["runs"]
+        self.assertEqual(plain[0]["requests"][0]["steps"], walker.START)
+
+    def test_an_event_that_goes_on_into_another_is_judged_by_both(self):
+        first = {"trace": ["battle", "bit +1B7", "map 403 45 34"], "map": 413, "event": 1387, "start_bits": "00", "party": [5], "down": []}
+        last = {"trace": ["bit +2", "map 394 19 41"], "map": 394, "event": 1385, "start_bits": "01", "party": [1, 2, 4], "down": []}
+        both = walker.joined(first, last, (394,))
+        self.assertEqual((both["trace"], both["map"], both["start_bits"], both["party"]),
+                         (first["trace"] + ["bit +2"], 413, "00", [1, 2, 4]))
+        self.assertIs(walker.joined(None, last), last)
 
     def test_a_chain_remembers_the_flags_put_for_it(self):
         c = [self.case(0, set=["+5"], keep=False), self.case(1, set=["-6", "+7"], keep=True), self.case(2, set=["+8"], keep=True),
@@ -1407,6 +1496,10 @@ class StartCases(Tmp):
                                          "--- BEGIN ---\n  at Last.Map.Other.Run (int x) [0x0]\n[Error  : Unity] another\n"
                                          "[Info   :Host] [walk] walk done c0001 | members 1; placeless 5; up 2\n")
         got = walker.read_log(log)
+        lost = write(self.tmp, "lost.log", "[Info   :Host] [snesev] end its game ended\n"
+                                           "[Info   :Host] [walk] walk done c0000 | battle; map 189 3 4\n"
+                                           "[Info   :Host] [walk] walk done c0001 | battle\n")
+        self.assertEqual(walker.read_log(lost), {"c0000": ["battle", "map 189 3 4", "over"], "c0001": ["battle"]})
         self.assertEqual(got["c0000"], ["members 1,2", "cell 3,4"])
         self.assertEqual(got["c0001"][-1], "logged Exception: NullReferenceException: b at Last.Map.Other.Run")
         g = walker.game_shape(got["c0001"])
