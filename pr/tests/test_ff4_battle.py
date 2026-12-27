@@ -141,6 +141,7 @@ class Vanilla(unittest.TestCase):
                         self.assertAlmostEqual(at, port.CELL_FEET[k][axis] + port.OFFSET_PX[axis] * n, delta=0.5)
             hiding += any(m.get("hidden") for m in b["monsters"])
         self.assertGreater(hiding, 40)
+        self.assertEqual(got["ghosts"], [0x1A2, 0x1A3])
         calls = port.mm.table("ability").rows[got["call"][0]]
         self.assertEqual((calls["battle_function_group_id"], calls["process_prog"]), (str(rows.function_group((19,))), "None"))
 

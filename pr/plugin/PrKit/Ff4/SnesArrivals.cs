@@ -36,7 +36,7 @@ namespace PrKit.Ff4
             waiting = null;
             try
             {
-                int party = battle?.MonsterParty?.Id ?? 0;
+                int party = BattleLedger.PartyId(battle) ?? 0;
                 if (!battles.TryGetValue(party, out var a)) return;
                 int job = SnesBattle.Number(a, "job");
                 var who = BattleProbes.Players().FirstOrDefault(u => SnesActs.Hero(u) is { } hero && hero.characterStatusId == SnesBattle.Number(a, "who") && (job == 0 || hero.JobId == job));
