@@ -1,4 +1,5 @@
-"""The battles a random encounter group can give (port_encounters.pack_draws, set_draws): four, or sixteen."""
+"""The battles a random encounter group can give (port_encounters.pack_draws, set_draws): four, or sixteen;
+and those of a group a scene names (event_groups)."""
 import sys
 import unittest
 from pathlib import Path
@@ -51,6 +52,28 @@ class PackDraws(unittest.TestCase):
         # back to four in a row that held sixteen: none of the old ones is left
         E.set_draws(many, [(10, 80), (20, 80), (30, 80), (40, 16)], lambda f: 1000 + f)
         self.assertEqual(many, four)
+
+    def test_a_scenes_group(self):
+        def event_rom(*entries):
+            data = bytearray(E.EVENT_PACKS + 4 * 256)
+            for i, value in enumerate(entries):
+                data[E.EVENT_PACKS + 4 * 9 + 2 * i:E.EVENT_PACKS + 4 * 9 + 2 * i + 2] = value.to_bytes(2, "little")
+            return SimpleNamespace(data=bytes(data))
+
+        def drawn(*entries):
+            made = SimpleNamespace(mod=event_rom(*entries), van=event_rom(20, 30), stats={}, log=lambda m: None,
+                                   vmp=SimpleNamespace(rows={21: {}, 31: {}}), mp=SimpleNamespace(rows={21: "look 21", 31: "look 31"}),
+                                   party_for=lambda f, row, alike: f"{f} {row}")
+            return E.EncounterPorter.event_groups(made)
+        with patch.object(E.M, "party_formation", lambda: {21: 20, 31: 30, 41: 40}):
+            self.assertEqual(drawn(20, 30), {})
+            self.assertEqual(E.LAST_EVENT_GROUPS, {})
+            # the scene's own party stays one of its four; a formation the mod put there is another party with its look
+            out = drawn(0x8000 | 20, 0x8000 | 29)
+            self.assertEqual(out[21], [21, "21 look 21", "22 look 21", "23 look 21"])
+            self.assertEqual(out[31], ["29 look 31", "30 look 31", "31 look 31", "32 look 31"])
+            self.assertIs(E.LAST_EVENT_GROUPS, out)
+            E.LAST_EVENT_GROUPS = {}
 
 
 if __name__ == "__main__":

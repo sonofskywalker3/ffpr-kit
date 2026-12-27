@@ -133,6 +133,19 @@ namespace PrKit.Ff6
                      $"other maps {r.MeanSteps(r.MapRates[0]):0.#}{(r.RollRange < 256 || r.RollAdd > 0 ? $"; roll {r.RollAdd}-{r.RollAdd + r.RollRange - 1}" : "")})");
         }
 
+        // For a mod whose battle groups named by events can carry the mark too (SnesEncounterRules.EventGroups): the
+        // battle a scene starts is drawn from the group's, once for each party the scene's command may pick
+        public static void PatchEventGroups(Harmony h) => ScriptedEncounters.Register(h, EventBattle);
+
+        static (int[] Parties, System.Action Completed)? EventBattle(bool boss, IReadOnlyList<int> parties)
+        {
+            if (Mod == null || !Mod.Active) return null;
+            var drawn = R.DrawEvent(parties, Rng.Next);
+            if (drawn == null) return null;
+            Kit.Info($"[{Tag}] encounters: a scene's battle, parties {string.Join(" ", parties)} -> {string.Join(" ", drawn)}");
+            return (drawn, null);
+        }
+
         static System.Reflection.PropertyInfo mapAccessor;
 
         // the field (FieldController: the step caller's map accessor), kept while the step caller and

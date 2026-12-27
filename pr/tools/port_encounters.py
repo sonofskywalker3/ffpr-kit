@@ -33,12 +33,14 @@ import port_specials as P_SPECIALS   # ROM_BITS: profiles.rom_battle_bits
 import prdata as P
 
 FORMATIONS, PACKS = 0x0F6200, 0x0F4800
+EVENT_PACKS = 0xF5000  # the groups event code names: 2 formations x 2 bytes
 ZONES = {"WoB": 0x0F5400, "WoR": 0x0F5500}  # 64 zones x 4 terrain packs
 MAP_PACKS, MAPS = 0x0F5600, 416
 NEW_PARTY_BASE = 2000
 PLACE_SET_BASE = 3000   # a place's own set (EncounterPorter.make_place_sets): 3001 up (the PR's end at 484, port_monster_ext's 5001 up)
 ROOM_SET_BASE = 4000    # a room of the mod's own (EncounterPorter.room_sets): 4001 up
 ROOM_SETS = {}          # {PR map id: its monster set}: the last port's sets for the mod's own rooms (ff6snes.own_rooms)
+LAST_EVENT_GROUPS = {}  # the last port's event groups with more battles than named (EncounterPorter.event_groups), likewise
 LAST_PLACE_SETS = None  # the last port's place sets (port_encounter_rates.rules writes them for the kit's hook)
 VARIANT_BASE, VARIANT_STRIDE = 4000, 600    # past vanilla's parties (to 3410)
 EXT_FROM, EXT_BASE, EXT_STRIDE = 600, 30000, 1000   # formations 600+ (a mod's grown table): 30000 + 1000 k + f
@@ -294,6 +296,11 @@ def pack(rom, p):
 SLOT_RATES = (80, 80, 80, 16)   # of 256: UpdateBattleGrpRng's byte against the pack's four entries
 
 
+def spread_formations(rom, f):
+    """The battles a marked entry stands for: its formation and those of the next three that have a monster."""
+    return [f] + [g for g in range(f + 1, f + 4) if formation(rom, g)]
+
+
 def pack_draws(rom, p, odds=SLOT_RATES):
     """[(formation, rate)] of every battle pack p can give (odds: the four entries', of 256). An entry with bit 15 stands for its formation or one of the
     next three, each as likely (C2/310F takes the bit off and adds a random 0-3): a pack of such entries gives sixteen
@@ -301,7 +308,7 @@ def pack_draws(rom, p, odds=SLOT_RATES):
     d, out = rom.data, []
     for i, (f, rate) in enumerate(zip(pack(rom, p), odds)):
         spread = d[PACKS + 8 * p + 2 * i + 1] & 0x80
-        out.append(([f] + [g for g in range(f + 1, f + 4) if formation(rom, g)] if spread else [f], rate))
+        out.append((spread_formations(rom, f) if spread else [f], rate))
     if all(len(forms) == 1 for forms, _ in out):
         return [(forms[0], rate) for forms, rate in out]
     parts = 12 if any(len(forms) == 3 for forms, _ in out) else 4
@@ -1066,8 +1073,40 @@ class EncounterPorter:
         self.place_sets = self.make_place_sets(s2p, vloc, bloc, empty)
         self.room_sets(empty, s2p)
         self.party_odds()
+        self.event_groups()
         self.log(f"encounters: {dict(self.stats)}")
         return self.changed
+
+    def event_groups(self):
+        """{PR party a scene starts: [the parties it may be, each as likely]} for the mod's marked event groups (the
+        same bit 15, on the two formations of a group event code names; vanilla marks none). The PR's scripts name
+        the parties of vanilla's two formations, so each stands for its place in the group, and the kit's
+        SnesEncounters draws when a script starts it. The new parties keep the scene's look and battle script."""
+        global LAST_EVENT_GROUPS
+        LAST_EVENT_GROUPS = out = {}
+        d, parties = self.mod.data, defaultdict(list)
+        for g in range(256):
+            for i in range(2):
+                a = EVENT_PACKS + 4 * g + 2 * i
+                f = int.from_bytes(d[a:a + 2], "little")
+                if f & 0x8000 and f & 0x7FFF < 576:
+                    was = int.from_bytes(self.van.data[a:a + 2], "little") & 0x7FFF
+                    parties[was].append((g, f & 0x7FFF))
+        if not parties:
+            return out
+        for pid, was in sorted(M.party_formation().items()):
+            entries = parties.get(was)
+            if not entries or pid not in self.vmp.rows:
+                continue
+            if len({f for _, f in entries}) > 1:
+                self.log(f"  event groups {[g for g, _ in entries]} hold party {pid}'s fight in more than one way: as the scene names it")
+                continue
+            f, row = entries[0][1], self.mp.rows[pid]
+            same = formation(self.mod, f) == formation(self.van, was)
+            out[pid] = list(dict.fromkeys(pid if g == f and same else self.party_for(g, row, LOOK + RULES)
+                                          for g in spread_formations(self.mod, f)))
+        self.stats["event battles drawn from more than one"] = len(out)
+        return out
 
     def party_odds(self):
         """The mod's odds for a random battle's 4 parties (port_encounter_rates.party_odds: a mod 80/80/48/48 of
