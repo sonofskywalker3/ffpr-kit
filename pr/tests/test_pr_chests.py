@@ -17,6 +17,18 @@ def _doc(*objs):
 
 
 class Helpers(unittest.TestCase):
+    def test_furniture_that_looks_like_a_chest_is_none(self):
+        chest = lambda obj, line: {"id": obj, "x": 16, "y": 32, "properties": [  # noqa: E731
+            {"name": k, "value": v} for k, v in (("action_id", 6), ("content_id", 2), ("flag_id", 0), ("message_key", line))]}
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"PRKIT_NO_CACHE": "1"}):
+            for room, line in (("Map_1_1", "T0001_01_01"), ("Map_2_1", "")):
+                d = os.path.join(root, room[:5].lower(), room)
+                os.makedirs(d)
+                with open(os.path.join(d, "entity_default.json"), "w", encoding="utf-8") as f:
+                    json.dump({"layers": [{"objects": [chest(5, line)]}]}, f)
+            self.assertEqual([(e["group"], e["obj"]) for e in PC.scan(root)], [("map_1", 5)])
+            self.assertEqual([(e["group"], e["obj"]) for e in PC.dummies(root)], [("map_2", 5)])
+
     def test_message_key(self):
         self.assertEqual(PC.message_key("T0001_01_01", True), "T0001_03_01")
         self.assertEqual(PC.message_key("T0003_03_01", False), "T0003_01_01")

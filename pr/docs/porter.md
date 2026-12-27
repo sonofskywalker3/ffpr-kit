@@ -311,7 +311,11 @@ Partial TXT: only edited lines.
   battle (BNW's Red Bull on Echo Screen's row: 200 HP + Float; Slim Jim on Smoke Bomb's:
   100 HP + Regen + Haste, battle only). T-Edition's Potion, Hi-Potion, Ether and Hi-Ether get its
   powers this way too (90, 255, 100 MP, 250 MP). Fractional heals stay with the mod's plugin
-  (BnwPlugin ItemHealRules). Revives and status cures keep the rules they already have.
+  (BnwPlugin ItemHealRules). Revives and status cures keep the rules they already have, except the
+  slots a profile lists in `item_status_cures` (`port_item_cures`): each gets one condition group
+  with every status its SNES item lifts. If the item also heals (BNW's Snake Oil on Gold Needle's
+  row: 4/16 of max HP), the heal is the row's first function, because the remaster never heals after
+  a cure in battle; a fraction gets a stand-in amount, and the plugin sets the real one.
 - Enemies: `monster` id = SNES id + 1 (372/384 identical; rest are dummies).
   Bat.Pwr→`attack`, magic→`ability_attack`. Steal: slot1 = common, slot2 = rare.
   Drops: common only → rate 87, rare only → 12, both → 100 (d1 common, d2 rare).

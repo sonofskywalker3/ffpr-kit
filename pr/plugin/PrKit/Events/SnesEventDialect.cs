@@ -62,7 +62,7 @@ namespace PrKit.Events
     // One-byte actor commands (a game whose event code moves an object with one byte: object in the high bits, action in
     // the low): codes First..Last; object = code >> ObjShift, action = code & ActionMask, named by the object's own table
     // (Tables[object], else Tables[-1]): [name, args...] in the forms SnesEventPrHost's actors read (move dir n, face_up,
-    // show, hide, toggle ...).
+    // show, hide, toggle, leap: the object's next step covers one cell more ...).
     public sealed class SnesEventByteActions
     {
         public int First = -1, Last = -1, ObjShift = 4, ActionMask = 0x0F, ObjAdd;
@@ -101,6 +101,13 @@ namespace PrKit.Events
         // when a map loads. The VM clears them for an event's own steps and warps, the router for the player's.
         public int[] StepClears = Array.Empty<int>(), LoadClears = Array.Empty<int>();
 
+        // The game looks at the cell the party rests on whenever nothing else runs, not only at a step onto it: a trigger
+        // whose bits an event sets while the party stands on it runs as that event ends (SnesEventRouter.EventDone).
+        public bool CellAfterEvent;
+
+        // The view goes where the party's object goes, shown or hidden, in a scene too (no object of its own moves it).
+        public bool ViewFollows;
+
         public bool IsQueue(int op) => op >= QueueFirst && op <= QueueLast;
         // one of the party's own objects (its figure on the field, or a party slot)
         public bool IsParty(int obj) => PartyFirst >= 0 && obj >= PartyFirst && obj < PartyFirst + 4;
@@ -128,6 +135,8 @@ namespace PrKit.Events
                 WordCount = Int(e, "word_count", 0),
                 BattleLostBit = Int(e, "battle_lost_bit", -1),
                 KeepSongBit = Int(e, "keep_song_bit", -1),
+                CellAfterEvent = Int(e, "cell_after_event", 0) != 0,
+                ViewFollows = Int(e, "view_follows_party", 0) != 0,
             };
             if (e.TryGetProperty("frame_rate", out var fr) && fr.ValueKind == JsonValueKind.Number) d.FrameRate = fr.GetDouble();
             if (e.TryGetProperty("step_clears", out var sc)) d.StepClears = sc.EnumerateArray().Select(v => v.GetInt32()).ToArray();

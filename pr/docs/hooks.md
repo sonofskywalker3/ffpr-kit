@@ -34,7 +34,7 @@ For FF6, `PrKit.Ff6.SnesEsperEquip` owns the common `SetMagicStone` patch, finds
 ### Battle rewards and a port's own battle rules
 
 - `BattleResultHooks.Apply<TResult, TStatus>(harmony, mod)` takes a game's result builder and one `BattleRewardMod`. It can adjust the collected EXP and wallet gil, alter EXP and ability points before distribution, and inspect the actual result after it. The game objects' original values are restored when the calculation exits. `PrKit.Ff5.BattleRewards` and `PrKit.Ff6.SnesBattleRewards` name each game's classes.
-- `PortRule` starts a rule an installed port names in its `combat.json`: one plugin a process, and nothing is hooked when no port names it. `PortRewards` (`"rewards"`: EXP and ability points so many times over, up to a cap; harness `rewards`), `PortEncounters` (`"encounters": "every_step"`), `PortStart` (`"battle_speed"`, a new game's setting) and FF V's `OneEachJobs` (`"jobs": "one_each"`: the menu stays open while two of four fighters share a job; harness `jobrule`) read theirs with `CombatRules.PortSetting`. A porter writes them from `SnesPort.combat_settings`.
+- `PortRule` starts a rule an installed port names in its `combat.json`: one plugin a process, and nothing is hooked when no port names it. `PortRewards` (`"rewards"`: EXP and ability points so many times over, up to a cap; harness `rewards`), `PortEncounters` (`"encounters": "every_step"`), `PortStart` (`"battle_speed"`, a new game's setting) and FF V's `OneEachJobs` (`"jobs": "one_each"`: the menu stays open while two of four fighters share a job; harness `jobrule`) read theirs with `CombatRules.PortSetting`. FF V's `Ff5/FormRewards` (`"next_forms"`: monster -> the form that takes its place) keeps the remaster from paying EXP and a drop for a boss's form that gave way: the SNES pays only the one that falls. A porter writes them from `SnesPort.combat_settings`.
 - `KIT:shop` (`FieldShops`) opens a shop from a script and lasts until the field is back. The remaster's shop leaves the field in its Event state for its own script runner to end; the event host plays without that runner, so `SnesEventPrHost.Pump` ends the state itself (`FieldMaps.EndEventState`) after a script that began under the player's control. Skipping it locks the party in place.
 - `Events/WorldReturn` gives the remaster's Teleport its way back in a port whose event package has `world_arrivals` (`snes_event_common.world_arrivals`): it keeps the world map and spot the party last left, in the save, and an event's warp counts only when its command says so (the dialect's `parent` argument). Without it a world the remaster gave no return points hangs in the spell's scene. With nowhere to land the spell is refused and costs nothing. Harness: `worldreturn`.
 
@@ -73,6 +73,16 @@ For FF6, `PrKit.Ff6.SnesEsperEquip` owns the common `SetMagicStone` patch, finds
 ### Marks on the world map
 
 `PrKit.MinimapMarks` draws a mod's own marks on the world map, on the corner minimap and on the map menu, in every game. The mod sets `On` (its option; nothing runs while it is false) and `Source` (a map id to the marks of that world, each a position in the game's `gps_point` table or a parked vehicle), and calls `Tick()` once a frame. `Refresh()` redraws at once after a change. The marks sit above the towns' points and below the vehicles' and the party's, and hold with the high contrast minimap on or off. `Size`, `Fill` and `Rim` set the look. It installs no hooks.
+
+### FF6 Coliseum
+
+`SnesColiseum.Apply` gives the remaster's Coliseum a mod's own table (`SnesColiseumMod.Match`) and, when the mod asks for them, the SNES menu's rules. Each option is off until it is set.
+
+- `Wagerable` leaves items out of the wager list. `FormatPreview` adds the prize to the wager's description line.
+- `PrizeColumn` turns the list into one wager a line with its prize beside it. The remaster's list is a grid of two columns, both of wagers. Each wager is followed in the list by an entry of its own for the prize, whose content ID is the wager's, negative, so the grid draws, scrolls and pages as it always does. The cursor stays on wagers, a prize shows no count, and a click on a prize picks its wager. The text is the game's own `GetRewardItemName`, so a hidden prize reads as question marks. `NoPrize` names a wager that wins nothing.
+- `FinalWager` takes the way back out of the fighter screen, where the opponent is shown, and its key from the help line. The remaster's question before that screen can still be declined.
+- `CanRun` decides whether the party may run from a match. The remaster lets it and keeps the wager. Call `SnesColiseum.Update` each frame.
+- `Hooked` and `Wanted` count the hooks installed and asked for. The harness commands are `coliseumfocus`, `coliseumstate` and `coliseumclick <wager> [prize]`.
 
 ### FF6 command usability
 

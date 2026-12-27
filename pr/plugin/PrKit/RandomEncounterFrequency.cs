@@ -37,6 +37,17 @@ namespace PrKit
             }
         }
 
+        // a test's own switch (the harness's `fights random`): no step starts a battle, or the setting's rate again
+        static object rateBefore;
+        static bool silenced;
+        public static void Silence(bool on)
+        {
+            if (on == silenced) return;
+            silenced = on;
+            if (on) rateBefore = AppDomain.CurrentDomain.GetData(RateKey);
+            AppDomain.CurrentDomain.SetData(RateKey, on ? (Func<float>)(() => 0f) : rateBefore);
+        }
+
         // Steps the game has checked for a battle, and (test runs) its own counter after the last one.
         public static int Steps { get; private set; }
         public static string State => $"steps {Steps}" + (lastLot == null ? ""
