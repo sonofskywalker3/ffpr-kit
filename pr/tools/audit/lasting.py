@@ -106,15 +106,18 @@ class Stretch:
 
 
 def run(seed, facts, runs, states, key=None):
-    """[finding]. runs: {event: acts}; states: {event: (before, after)}, the port's; key: an event's name in the
-    baseline (compare.py's, a digest of its bytes)."""
+    """[finding]. runs: {event: acts}; states: {play: (before, after)}, the port's, an event's plain play first (compare.py's
+    plays); key: a play's name in the baseline (compare.py's, a digest of its event's bytes)."""
     from .rooms import Ways         # here: rooms takes the walker's conditions, and the walker the comparison's jobs
     ways, out = Ways(seed), []
     walk = Stretch(ways, runs, facts)
     few = lambda rows, n=6: ", ".join(map(str, rows[:n])) + " ..." * (len(rows) > n)         # noqa: E731
-    for e, (before, after) in sorted(states.items()):
-        if after["over"] or facts.outside(after["map"]):
-            continue
+    ends = {}
+    for play, (before, after) in states.items():
+        e = play.event
+        if after["over"] or facts.outside(after["map"]) or after in ends.setdefault(e, []):
+            continue                    # (the last: as another way to play it left it)
+        ends[e].append(after)
         for kind, what in sorted(held(before, after).items()):
             reach, undo, outside = walk.follow(e, kind, after)
             if not undo and kind in ("party", "vehicles"):
@@ -123,9 +126,9 @@ def run(seed, facts, runs, states, key=None):
             ours = sorted(m for m, (snes, port) in spell.items() if port and not snes)
             both = sorted(m for m, (snes, port) in spell.items() if port and snes)
             items = walk.by_item(kind, after, reach)
-            says = f"event {e} on {seed.place(after['map'])} leaves {facts.held(kind, what)}; " + \
+            says = f"event {e}{f' ({w})' if (w := play.words()) else ''} on {seed.place(after['map'])} leaves {facts.held(kind, what)}; " + \
                    (f"event {few(sorted(undo))} takes it back" if undo else "no event near takes it back")
-            name = f"{kind}:{key(e) if key else e}"
+            name = f"{kind}:{key(play) if key else f'{e}{play.tag()}'}"
             known = ([f"by {outside[0][1]}"] if outside else []) + \
                     ([f"by the Warp spell on SNES map {few(both)}"] if both else []) + \
                     [f"by item content {c} on SNES map {few(maps)}" for c, maps in items]
