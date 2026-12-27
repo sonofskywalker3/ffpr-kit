@@ -437,6 +437,17 @@ class Game:
                 out[("map", m, n)] = t
         return out
 
+    def map_titles(self):
+        """[text]: every title a map names. The field code counts zeros from the first title (window.asm 00B630), so the list
+        is as long as the maps ask for, whatever the asset list says."""
+        codec = self.img.codec(self.rip.spec("mapTitle")["assembly"].get("encoding", "nullTerminated"))
+        at, out, stop = self.rip.span("mapTitle")[0], [], self.rip.span("mapProperties")[0]
+        for _ in range(1 + max(p["title"] for p in self.img.read("mapProperties"))):
+            end = self.data.index(b"\0", at)
+            out.append(codec.decode(self.data[at:end]) if end < stop else "")       # (an unused map may ask for one too many)
+            at = end + 1
+        return out
+
 
 # --- shared helpers -------------------------------------------------------------------------
 

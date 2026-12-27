@@ -434,12 +434,11 @@ class PortTest(unittest.TestCase):
     def test_dialogue(self):
         story = self.p.mm.text("story_mes_en")
         # every line is written (events find them by SNES number); only the edited one is marked
-        import port_ff4
         self.assertEqual(self.report["text"]["dialogue"]["changed"], 1)
         self.assertIn("SynthTest_B_000", story)
-        tags = port_ff4.speaker_tags(self.gd)
-        self.assertNotEqual(story["SynthTest_B_000"], port_ff4.pr_text(self.line, tags))
-        self.assertEqual(story["SynthTest_B_001"], port_ff4.pr_text(self.p.van.dialogue()[("battle", 1)], tags))
+        tell = self.p.composer.compose
+        self.assertNotEqual(story["SynthTest_B_000"], tell(self.line))
+        self.assertEqual(story["SynthTest_B_001"], tell(self.p.van.dialogue()[("battle", 1)]))
 
     def test_levels(self):
         g = self.p.mm.table("growth_curve")

@@ -4,7 +4,7 @@ port_ff4.Port writes what changed between vanilla's record and the mod's, so it 
 gave the ids new meanings (its item 57 is another weapon, its attack 81 a creature) is told apart by its own tables instead:
 
     ITEMS  = {36: Like(43, "Thor's Hammer", "A hammer of lightning."), 28: Is(13, "A sword imbued with flame.")}
-    SPELLS = {14: Is(6), 13: Like(23, "Ultima", "Holy magic of the highest order.")}
+    SPELLS = {14: Is(6), 13: Like(23, "Nova", "Magic of the highest order.")}
     WholePort(rom, "MyMod", items=ITEMS, spells=SPELLS, ...).run()
 
 Is(row): the thing is the PR's own row and keeps its name and look; Like(row, name): a new row with that row's look (icon,
@@ -143,9 +143,6 @@ class WholePort(Port):
         rec = self.spell_records[slot].props if item is None else self.item_records[item].use
         return FX.use(rec, self.es, slot=slot, item=item, exceptions=self.exceptions, extra=self.effects, stops=self.stop_of)
 
-    def key(self, what, n):
-        return f"{self.name.upper()}_{what}_{n:03d}"
-
     # --- groups ---------------------------------------------------------------------------------
     def _groups(self, table):
         cache = self.__dict__.setdefault("_group_tables", {})
@@ -204,12 +201,6 @@ class WholePort(Port):
         return {**self._job_bits, 15: 15}
 
     # --- texts ----------------------------------------------------------------------------------
-    def say(self, key, text):
-        if not readable(text) or re.search(r"[^\x20-\x7E\n]", text):
-            raise ValueError(f"{key}: {text!r} has letters the PR's font may lack")
-        self.mm.text("system_en")[key] = text.replace("\n", "\\n")
-        return key
-
     def content_text(self, cid):
         return self.gd.messages("system").get(self.gd.table("content")[cid]["mes_id_name"], "")
 
@@ -1162,6 +1153,7 @@ class WholePort(Port):
                             for kind in self.KINDS},
                 "lists": {k: v for k, v in sorted(self.list_kinds().items())}, "casts": dict(sorted(self.cast_ids.items())),
                 "late_gains": getattr(self, "late_gains", {}),
+                "messages": {n: self.key("BMSG", n) for n in sorted(self.messages)},
                 "monsters": {m: self.monster_row(m) for m in range(224) if self.monster_row(m)},
                 "jobs": self.class_jobs()}
 
