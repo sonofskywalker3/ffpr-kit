@@ -141,13 +141,17 @@ FIGHT, DRAINS = 1, (13, 5, 100, 1)                    # the PR's plain blow; the
 
 
 def blows(port, rows):
-    """({PR monster: {"elements", "conditions"}}: what its plain blow carries, which the PR has no use for in its own columns;
+    """({PR monster: {"elements", "conditions"}}: what its plain blow carries, which the PR has no use for in its own columns, and
+    "weak", "very_weak": what a blow finds weak though the monster resists it (the row has the answer a spell gets);
     {PR monster: ability}: the blow of one that takes the HP for itself)."""
     carried, fights, drain = {}, {}, None
     for m, row in monsters_of(port):
         elements, conditions = FX.elements(m.props["attackElements"]), FX.conditions(m.props["attackStatus"])
         if elements or conditions:
             carried[str(row)] = {"elements": sorted(elements), "conditions": sorted(conditions)}
+        both = sorted(set(FX.elements(m.props["weakElements"])) & set(FX.elements(m.props["strongElements"])))
+        if both:
+            carried.setdefault(str(row), {})["very_weak" if m.props["weakElements"] & FX.VERY else "weak"] = both
         if m.props["attackElements"] & FX.DRAINS:
             drain = drain or rows.ability(FIGHT, "", battle_function_group_id=rows.function_group((2,), DRAINS))
             fights[str(row)] = drain

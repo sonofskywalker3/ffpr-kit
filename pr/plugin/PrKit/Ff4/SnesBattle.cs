@@ -14,7 +14,8 @@ namespace PrKit.Ff4
     // nothing here is hooked. Each rule stands in a file of its own (Snes*.cs) and takes its part of the block:
     //   hit_limit         the most one hit does (SnesFight)
     //   fight             the SNES's own arithmetic for a weapon's hit (SnesFight)
-    //   blows             {monster: {"elements", "conditions"}}: what a monster's plain blow carries (SnesFight)
+    //   blows             {monster: {"elements", "conditions"}}: what a monster's plain blow carries; "weak", "very_weak": elements a
+    //                     blow finds it weak to though its row resists them (SnesFight)
     //   sweeps            {ability: {...}}: the attacks on every monster at once
     //   monsters, mixed   how the monsters evade blows and spells; battles whose monsters are put together anew (SnesMonsters)
     //   swings            how many swings a hand shows (SnesSwings)
