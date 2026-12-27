@@ -250,9 +250,10 @@ It is a module of the game's (`Profile.party`; FF V: `tools/audit/party_ff5.py`)
 | `chainN`, `chainN-krile` | whatever the scene before left | the party scenes one after another on the way to each party and back, with nothing put back between |
 
 `party=` puts a party together the way the port's own scenes do: New Game's four in their places, Krile through the
-change that makes Galuf's record hers, then whoever is away leaves and their place stays empty. `down=` knocks out, `leader=` picks who walks, and `keep` starts a case from what the last one left: no story
-state, party or flags put back. A chain is never split between launches. A party that can't be
-put back between two cases ends the case as `walk error`, not as a result. The record gains `members 1,2,5,4` (who is
+change that makes Galuf's record hers, then whoever is away leaves and their place stays empty. `down=` knocks out,
+`leader=` picks who walks, and `keep` starts a case from what the last one left: no story state, party or flags put
+back. A chain is never split between launches. A party that can't be put back between two cases ends the case as
+`walk error`, not as a result. The record gains `members 1,2,5,4` (who is
 there, in order), `placeless N` (with the player, in no place of the party), `down N` and `up N`, `cell X,Y`, and the
 first `[Error` line the game logged while the case ran.
 
@@ -263,6 +264,13 @@ party there in the same order, are the same members knocked out, and does the pa
 from `full` (the SNES doesn't care who walks in front; one step to the side is the way in, no difference). A scene
 whose last warp leaves the party on another step trigger starts that one at once, on the SNES and in the game
 (`party_ff5.goes_on`): both events are run for the record. Evidence is kept as `start/<state>/event:<N>`.
+
+**An end on another cell, often off the map (`86,-32`), is the figure of whoever walks.** A script of the remaster moves
+the party's figures, one per member there when it starts, and at its end the party stands where the figure of whoever
+walks for it stands. That figure is also the character's own (`-2` is Lenna's), so a scene that sends her aside takes the
+party with her when she walks; and somebody who takes over in the middle of a script has a figure nobody placed. FF V's
+`PartyPlaces.cs` lets the first member walk in such a scene (the SNES's party is Bartz there) and places whoever takes
+over; a game whose player can't pick who walks has neither fault.
 
 `--only DIR` takes a port folder as it is (one made before a fix, to see its fault again), kept out of the evidence;
 `--blind` plays without a graphics device, faster on a machine that other runs share (a second of game time takes 60
