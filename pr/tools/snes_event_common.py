@@ -839,7 +839,7 @@ class FrontEnd:
         al = g.alignment() if al is None else al
         out = {}
         mt, mn = rom.map_triggers(), rom.npcs()
-        switch = getattr(rom, "npc_switch", lambda sc: sc)
+        switch, empty_npcs = getattr(rom, "npc_switch", lambda sc: sc), getattr(rom, "empty_npcs", dict)()
         for m in sorted(set(mt) | set(mn) | set(empty) & set(al)):
             tiles = [[x, y, g.TRIGGER_BASE + a] for x, y, kind, a, _b, _c in mt.get(m, []) if kind == "event"]
             npcs = [[slot, x, y, g.NPC_BASE + sc, g.NPC_BIT + switch(sc)] for slot, sc, x, y in mn.get(m, [])]
@@ -854,7 +854,8 @@ class FrontEnd:
                 ents = {f"{g.PARTY:02X}": PARTY_ENTITY}
                 trig = []
                 for slot, sc, x, y in mn.get(m, []):
-                    if cell(x, y) is None:
+                    # (an empty record is nobody: the nearest figure would act for it wherever an event moves it)
+                    if cell(x, y) is None or slot in empty_npcs.get(m, ()):
                         continue
                     p = match_object(objs, "npc", *cell(x, y))
                     if npc is not None and npc(m, slot, sc, x, y, p, ents, trig):

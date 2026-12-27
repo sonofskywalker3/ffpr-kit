@@ -427,6 +427,10 @@ mod gives nothing but its ROM:
    back on the field. The kit makes the `gone` invisible when the room loads and takes them off again after the scene
    (`SnesEventRouter.KeepAway`). On a map that lost people, whoever is cut is gone as well, also where the remaster stands
    them a cell or two from the original's place (the Pyramid's Machine Heads).
+
+   A mod can also take an NPC off by writing zeros over its record, which keeps the numbers of the others. Such a slot is
+   nobody (`Rom.empty_npcs`) and gets no figure of the room: an event of the map that is still in the data places and moves
+   the slot, and would bring the figure on (one of the Pyramid's snakes, by event 309).
 5. **Maps the mod left alone can still be the port's.** One whose own objects give, fight or play a scene by the
    remaster's story flags (`NativeScripts.flag_driven`: a port sets those only where the mod's bits say so), and one an event of an
    owned map warps the party onto a step trigger of (`NativeScripts.landed_on`: FF V's Fork Tower sets each half of the party up

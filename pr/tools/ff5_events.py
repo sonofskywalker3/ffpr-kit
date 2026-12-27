@@ -788,6 +788,14 @@ class Rom:
                 for m in rows}
 
     @lru_cache(maxsize=None)
+    def empty_npcs(self):
+        """{map: {slot}} of the NPC records that are all zeros: how a mod takes one off a map without moving the rest."""
+        rows = {m: {k for k, j in enumerate(range(s, e - 6, 7)) if not any(self.data[j:j + 7])}
+                for m, (s, e) in enumerate(self.records("npcProp"))}
+        ids = self.loads_as()
+        return {m: rows.get(ids.get(m, m), set()) for m in rows}
+
+    @lru_cache(maxsize=None)
     def npc_sprites(self):
         """{map: {slot: sprite}} (byte 2 of an NPC's properties: its graphics)."""
         rows = {m: {k: self.data[j + 2] for k, j in enumerate(range(s, e - 6, 7))}
@@ -1367,12 +1375,14 @@ def _answer_untied(rom, vrom, maps, owned, entries, code, events, add_npc, flags
 def actors_left(rom, maps, owned):
     """{SNES map: {NPC slot: sprite}}: the NPCs of the owned maps that no object stands for in any of the map's rooms, so an
     event that places or moves one shows nothing there. Those with no picture (UNSEEN) lose nothing by it; the rest are
-    pictures the remaster's room has no object for (effects of a scene, mostly) and the port knows no look for."""
-    out, sprites = {}, rom.npc_sprites()
+    pictures the remaster's room has no object for (effects of a scene, mostly) and the port knows no look for. (An empty
+    record is nobody.)"""
+    out, sprites, empty = {}, rom.npc_sprites(), rom.empty_npcs()
     for m in sorted(owned):
         rooms = (maps.get(str(m)) or {}).get("rooms", ())
         tied = {slot for r in rooms for slot in r["entities"]}
-        left = {str(slot): sprites.get(m, {}).get(slot) for slot, *_ in rom.npcs().get(m, ()) if f"{slot:02X}" not in tied}
+        left = {str(slot): sprites.get(m, {}).get(slot) for slot, *_ in rom.npcs().get(m, ())
+                if f"{slot:02X}" not in tied and slot not in empty.get(m, ())}
         if rooms and left:
             out[str(m)] = left
     return out

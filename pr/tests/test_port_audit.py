@@ -600,7 +600,7 @@ class RoomRows(unittest.TestCase):
     def obj(eid, x, y, script=0, t=2, **more):
         return (f"ev_{eid}.json", t, x, y, dict(entity_id=eid, script_id=script, **more))
 
-    def maps(self, objs, triggers, rooms, cut=None, area=None, npcs=None):
+    def maps(self, objs, triggers, rooms, cut=None, area=None, npcs=None, empty=()):
         import snes_event_common as C
 
         class Game:
@@ -611,6 +611,7 @@ class RoomRows(unittest.TestCase):
         class Rom:
             map_triggers = staticmethod(lambda: {9: triggers})
             npcs = staticmethod(lambda: {9: npcs or []})
+            empty_npcs = staticmethod(lambda: {9: set(empty)})
         fe = C.FrontEnd.__new__(C.FrontEnd)
         fe.g = Game
         fe.room_objects = lambda name: objs
@@ -628,6 +629,11 @@ class RoomRows(unittest.TestCase):
         objs = [self.obj(1, 5, 5, 11), self.obj(2, 6, 5, 11), self.obj(3, 7, 5, 11), self.obj(4, 8, 5, 11), self.obj(5, 6, 6, 99)]
         row, = self.maps(objs, [(5, 5, "event", 0, 0, 0)], [(7, "R", 0, 0, True)])
         self.assertEqual(self.ties(row), [(1000, 1), (1000, 2), (1000, 3)])     # within two cells, the same script
+
+    def test_an_emptied_npc_has_no_actor(self):
+        objs, npcs = [self.obj(1, -1, 0, 11, t=6)], [(0, 0, 0, 0), (1, 0, 0, 0)]
+        row, = self.maps(objs, [], [(7, "R", 0, 0, True)], npcs=npcs, empty=[1])
+        self.assertEqual((row["entities"], self.ties(row)), ({"00": 1}, [(2000, 1)]))
 
     def test_two_parts_of_a_map_in_one_room(self):
         objs = [self.obj(1, 14, 94, 11), self.obj(2, 15, 46, 12)]
