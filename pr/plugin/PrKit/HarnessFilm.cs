@@ -24,7 +24,6 @@ namespace PrKit
         static string filmPath, filmState = "no film";
         static Regex filmCue;
         static bool filmEach;
-        static bool filming;      // Shot hands its picture over instead of writing it
 
         static string Film(string[] a)
         {
@@ -64,12 +63,13 @@ namespace PrKit
         {
             if (filmLeft == 0 || filmCue != null && !filmEach || Time.frameCount < filmNext) return;
             filmNext = filmEach ? int.MaxValue : Time.frameCount + filmEvery;
-            int had = filmed.Count;
-            filming = true;
-            string r;
-            try { r = Shot(new[] { filmPath, filmWidth.ToString() }); }
-            finally { filming = false; }
-            if (filmed.Count == had) { FilmEnd(); filmState = "error: film: " + r; return; }
+            try
+            {
+                var p = Compose();
+                FilmFrame(p.Rt);
+                Free(ref p.Rt);
+            }
+            catch (Exception e) { FilmEnd(); filmState = $"error: film: {e.GetType().Name}: {e.Message}"; return; }
             if (--filmLeft == 0) FilmSheet();
         }
 
@@ -100,7 +100,8 @@ namespace PrKit
         static void FilmFrame(RenderTexture picture)
         {
             // (a battle's end unloads what no scene uses, and the pictures wait past it)
-            var copy = new RenderTexture(picture.width, picture.height, 0) { hideFlags = HideFlags.HideAndDontSave };
+            int w = Math.Max(16, filmWidth);
+            var copy = new RenderTexture(w, Math.Max(16, (int)Math.Round((double)w * picture.height / picture.width)), 0) { hideFlags = HideFlags.HideAndDontSave };
             Graphics.Blit(picture, copy);
             filmed.Add(copy);
         }
