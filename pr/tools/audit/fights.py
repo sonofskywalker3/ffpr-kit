@@ -396,6 +396,16 @@ def fought(seen):
     return [f for f, after in zip(seen["fights"], [*seen["fights"][1:], None]) if f["end"] != "Restart" or after is None]
 
 
+def began_as(seed, f, allowed):
+    """The party a battle began with. One whose monster hands over to the next party in its first second (the Tonberry,
+    who walks up in four of them) can be recorded with that party's number over its own first monsters."""
+    forms = f["forms"]
+    if f["party"] not in allowed and len(forms) > 1 and forms[1]["party"] == f["party"]:
+        first = collections.Counter(m["id"] for m in forms[0]["monsters"])
+        return next((p for p in allowed if collections.Counter(line_up(seed, p)) == first), f["party"])
+    return f["party"]
+
+
 def judge(seed, case, seen, records, reads, way="win", last=False):
     """([fault], [note]) of a played case. A fault is what a player would trip over; a note says what else there was.
     last: the ending follows this battle, and the run stops at the victory (batch)."""
@@ -409,10 +419,11 @@ def judge(seed, case, seen, records, reads, way="win", last=False):
                                                         f"HP {[h for _, h in seen['under']['now']]})" if seen["under"] else ""))
     for f in fights:
         tag = f"battle {f['n']}: " if len(fights) > 1 else ""
-        if f["party"] not in allowed:
-            bad.append(f"{tag}party {f['party']} came, not {allowed}")
+        party = began_as(seed, f, allowed)
+        if party not in allowed:
+            bad.append(f"{tag}party {party} came, not {allowed}")
         first = f["forms"][0]["monsters"] if f["forms"] else []
-        want = collections.Counter(line_up(seed, f["party"]))
+        want = collections.Counter(line_up(seed, party))
         have = collections.Counter(m["id"] for m in first)
         if have != want:
             bad.append(f"{tag}it began with {names(seed, have.elements()) or 'nobody'}, the port's party has {names(seed, want.elements())}")

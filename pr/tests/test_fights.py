@@ -274,6 +274,11 @@ class Fights(unittest.TestCase):
         # (the walker puts the party on the one it talks to, a cell nobody stands on)
         self.assertEqual(self.judge(step="stepped up from 1,2 (put there: no step from 1,18)", walk=["routed map 9: npc (3,4) object 0", "battle"]), [])
 
+    def test_a_monster_that_hands_over_at_once(self):
+        first, then = ({"at": at, "party": 13, "monsters": [{"id": m}]} for at, m in ((3.2, 2), (4.5, 4)))
+        self.assertEqual(self.judge(party=13, forms=[first, then]), [])
+        self.assertIn("party 13 came", self.judge(party=13, forms=[then])[0])       # (that party from the start is another battle)
+
     def test_a_battle_begun_again_is_one(self):
         seen = {"walk": ["routed a", "battle"], "fights": [fight(end="Restart"), fight(end="Restart"), fight()], "step": "stepped down", "errors": [], "under": None}
         self.assertEqual([f["end"] for f in fights.fought(seen)], ["Win"])
