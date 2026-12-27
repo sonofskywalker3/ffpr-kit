@@ -20,6 +20,8 @@ from snes_port import with_icon
 
 NO_ABILITY_LIST = {"ability_group_id": 0, "use_job_group_id": 4, "condition_group_id": 0, "use_value": 0}
 FUNCTIONS, VALUES = 3, 3
+# the attacks that always land one hit, on bosses too: all monsters have for themselves but one stretch (03/D141, the US game's)
+SURE = (range(0x5F, 0x94), range(0xA0, 0xA1), range(0xA9, 0xC0))
 # SNES battle command -> the PR's command row (the names are the US game's; 05, 07.. are its leftovers of the Japanese one)
 COMMANDS = {0x00: 1, 0x01: 3, 0x02: 7, 0x03: 8, 0x04: 9, 0x05: 10, 0x06: 11, 0x07: 28, 0x08: 22, 0x09: 24, 0x0A: 23, 0x0C: 13, 0x0D: 25,
             0x0E: 26, 0x0F: 27, 0x10: 18, 0x11: 20, 0x12: 19, 0x13: 14, 0x14: 31, 0x16: 16, 0x17: 17, 0x18: 15, 0x19: 34}
@@ -30,12 +32,14 @@ TWO_WEAPONS = 210                    # the ability that lets its owner hold a we
 
 
 class BattleRows:
-    def __init__(self, port):
+    def __init__(self, port, sure=SURE):
+        self.sure = sure
         self.port, self.mm = port, port.mm
         self.switches = []           # combat.json's "switch_rows"
         self.by_job = {}             # combat.json's "command_lists"
         self.follows = dict(FOLLOWS)
         self.commands = dict(COMMANDS)
+        self.copies = {}             # {ability made here: the SNES attack it is}
 
     def of(self, rows):
         """What the mod's rows(b) gives back, with the PR's ids as text keys: json has no other."""
@@ -78,14 +82,28 @@ class BattleRows:
         if row is None:
             self.port.skip(f"battle rows: attack {slot:02X} has no PR ability")
             return None
-        values = {**NO_ABILITY_LIST, **columns}
+        values = {**NO_ABILITY_LIST, **({"invalid_boss": 0} if any(slot in r for r in self.sure) else {}), **columns}
         if picture:
             seen = self.port.spell_row(picture)
             if seen is None:
                 self.port.skip(f"battle rows: attack {picture:02X}, the look of a {slot:02X}, has no PR ability")
             else:
                 values["battle_effect_asset_id"] = self.table("ability").rows[seen]["battle_effect_asset_id"]
-        return self.ability(row, name, **values)
+        new = self.ability(row, name, **values)
+        self.copies[new] = slot
+        return new
+
+    def rows_of(self, slot):
+        """Every PR ability that is this SNES attack: its own row and the copies in spell lists, weapons and commands."""
+        from ff4_battle import attack_rows
+        return sorted(row for row, s in attack_rows(self.port, self.copies).items() if s == slot)
+
+    def contents(self, *items):
+        """The content ids of these SNES items, those the PR has a row for."""
+        found = {i: self.port.content_of_item(i) for i in items}
+        for i in (i for i, c in found.items() if not c):
+            self.port.skip(f"battle rows: item {i:02X} has no PR row")
+        return [c for c in found.values() if c]
 
     def command(self, copy_of, name=None, **columns):
         t = self.table("command")

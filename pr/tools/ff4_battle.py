@@ -16,15 +16,26 @@ SNES ids, each with the bytes that prove it at its address, so another version o
                "mug": {"held": gear, "chance": of 256, "after": [ability..]}},
      "rewards": {"drops": {"rates": {rate in the monster's record: of 99}, "weights": [..], "twice": {"held": gear}},
                  "gil": {"held": gear}, "experience": {"held": gear}},
+     "evasion": True,                           monsters evade blows and spells as their records say (the PR's never do)
+     "mixed": {battle: {"monsters": [SNES monster..], "carries": n, "strong": (of, from, index)}},
+                                                a battle whose monsters take the script and the counters of any of these, carry one of
+                                                the first n rows of the item table, and `of` times in `from` have one of their three
+                                                triples from the attack/defence table's row `index`
+     "late": {battle: ticks},                   the monsters begin, the party's first turns come so many timer ticks later
+     "opening": [{"attack": slot, "who": PR character, "job": PR job, "chance": of 256, "when": switch, "off": [PR condition type..]}],
+     "tally": {"word", "won", "ran", "least", "most", "attack": {item: 1 or -1}},      weapons as strong as the count of fights won
+     "pass_turn": {"command", "ability"},       X in the command window: the turn goes by with this ability, one that does nothing
+     "any_gear": {"worn": [item..], "who": [{"character", "when"}], "users": {item: [PR character..]}},      who may equip and use
+                                                anything, and an item the PR gives to some alone, for these too
      "rows": function(BattleRows) -> {..}}      the mod's own rows (ff4_battle_rows.py); what it gives back is laid over the
                                                 settings, in the PR's ids
 
-Items are SNES item ids, creature bits the SNES's (0x80 = the undead); abilities are the PR's (the commands' own rows). gear:
+Items are SNES item ids, battles the ROM's numbers, creature bits the SNES's (0x80 = the undead); abilities are the PR's (the commands' own rows). gear:
 [item..], or {PR equip slot: [item..]} for a piece that counts in that place alone.
 """
 from collections import Counter
 
-from ff4_battle_rows import BattleRows
+from ff4_battle_rows import SURE, BattleRows
 
 def rom_bytes(data, where, n):
     """n bytes at "bank/address" of a LoROM image."""
@@ -82,6 +93,66 @@ def laid_over(base, more):
 def drop_rate(monster):
     """The two bits of a monster's record that say how often it leaves something, and guard what it carries (3: always)."""
     return monster.drop_rate
+
+
+ATTACKS, RECORD = 0xC0, 6
+
+
+def attack_records(data, rip):
+    """The six bytes of every attack: time and targets, power, hit rate (80: not on bosses), effect (80: one hit), element, MP."""
+    at = rip.span("attackProperties")[0]
+    return [bytes(data[at + RECORD * k:at + RECORD * (k + 1)]) for k in range(ATTACKS)]
+
+
+def attack_rows(port, copies=None):
+    """{PR ability: the SNES attack it is}, with the rows made for spell lists, weapons and commands."""
+    out = {port.spell_row(slot): slot for slot in range(ATTACKS)}
+    out.update({row: slot for (_, slot), row in getattr(port, "learned_ids", {}).items()})
+    out.update(copies or {})
+    out.pop(None, None)
+    return out
+
+
+def evasion(port, copies, sure=SURE):
+    """How the monsters evade, and which spells ask for it only once or land once whatever they do."""
+    records, rows = attack_records(port.mod.data, port.mod.rip), attack_rows(port, copies)
+    monsters = {port.monster_row(m.id): [*m.defense[:2], *m.magic_defense[:2]] for m in port.mod.monsters()}
+    return {"monsters": {str(row): v for row, v in sorted(monsters.items(), key=lambda x: x[0] or 0) if row},
+            "one_try": sorted(row for row, slot in rows.items() if records[slot][3] & 0x80),
+            "sure_spells": sorted(row for row, slot in rows.items() if any(slot in r for r in sure)),
+            "boss_once": sorted(row for row, slot in rows.items() if any(slot in r for r in sure) and records[slot][2] & 0x80)}
+
+
+def mixed(port, rules):
+    """{PR party: what its monsters are put together from}."""
+    monsters, out = port.mod.monsters(), {}
+    items = port.mod.img.read("monsterItems")
+    triples = port.mod.img.read("monsterAttackDefense")
+    for battle, r in rules.items():
+        of = [monsters[i].props for i in r["monsters"]]
+        carries = [[port.content_of_item(row.get(f"drop{k}", 255)) or 0 for k in (1, 2, 3, 4)] for row in items[:r["carries"]]]
+        times, odds, index = r["strong"]
+        t = triples[index]
+        out[str(party(battle))] = {"scripts": [p["script"] for p in of], "counters": [p["counter"] for p in of if p["counter"]],
+                                   "carries": carries, "strong": [times, odds, [t["multiplier"], t["percent"], t["base"]]]}
+    return out
+
+
+def party(battle):
+    """The PR's monster_party of a battle of the ROM."""
+    return battle + 1
+
+
+def tally(port, r):
+    """combat.json's "battle_tally": the weapons as PR rows."""
+    out = {}
+    for item, sign in r["attack"].items():
+        row = port.idm.item(item)
+        if not row or row[0] != "weapon":
+            port.skip(f"battle rules: item {item:02X}, as strong as the battles won, is no PR weapon")
+        else:
+            out[str(row[1])] = sign
+    return {**r, "attack": out}
 
 
 def settings(port, rules):
@@ -142,11 +213,29 @@ def settings(port, rules):
         if "drops" in r:
             d = r["drops"]
             out["rewards"]["drops"] = {**d, "rates": {str(row): d["rates"][rate] for row, rate in monsters if row}, "twice": gear(d["twice"])}
+    if rules.get("mixed"):
+        out["mixed"] = mixed(port, rules["mixed"])
+    if rules.get("late"):
+        out["late"] = {str(party(battle)): ticks for battle, ticks in rules["late"].items()}
+    if rules.get("opening"):
+        out["opening"] = [{"ability": port.spell_row(o["attack"]), **{k: v for k, v in o.items() if k != "attack"}} for o in rules["opening"]]
+    if rules.get("pass_turn"):
+        out["pass_turn"] = rules["pass_turn"]
     result = {"ff4_battle": out}
+    if rules.get("tally"):
+        result["battle_tally"] = tally(port, rules["tally"])
+    if rules.get("any_gear"):
+        r = rules["any_gear"]
+        users = {port.idm.item(i): who for i, who in r.get("users", {}).items()}
+        result["any_gear"] = {**r, "worn": items(r["worn"]), "users": {str(row[1]): who for row, who in users.items() if row and row[0] == "item"}}
+    copies = {}
     if rules.get("rows"):
-        rows = BattleRows(port)
+        rows = BattleRows(port, rules.get("sure_attacks", SURE))
         result["ff4_battle"] = laid_over(out, rows.of(rules["rows"]))
+        copies = rows.copies
         if rows.switches:
             result["switch_rows"] = rows.switches
         result["command_lists"] = {"by_job": rows.by_job}
+    if rules.get("evasion"):
+        result["ff4_battle"].update(evasion(port, copies, rules.get("sure_attacks", SURE)))
     return result

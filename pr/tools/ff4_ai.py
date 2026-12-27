@@ -31,6 +31,8 @@ AI_PATH = "Assets/GameAssets/Serial/Res/Battle/MonsterAI"
 AI_DIR = os.path.join(E.GAME_DIR, "monster_ai", *AI_PATH.split("/"))
 MASTER = os.path.join(E.GAME_DIR, "master", "Assets", "GameAssets", "Serial", "Data", "Master")
 NOTHING, FIGHT = 226, 1                    # the PR AIs' idle act (Mist Dragon's mist turns) and the plain attack
+FLEE = 114                                 # the monsters' own retreat (attack 92): who uses it is gone
+COMMANDS = {0xC5: 165, 0xC6: 166, 0xCE: 178}      # SNES battle commands a script gives: Dark, Jump, Kick
 # the shim takes the place of a script asset no vanilla monster uses: FF IV PR finds a monster's script through its
 # AI group's key catalog, and an added key isn't in it (the battle waits for the script for good)
 SHIM_ID, SHIM_NAME = 900, "sc_ai_008_dummy"
@@ -88,14 +90,20 @@ def attacks_of(t, script, moon=False):
 def pr_scripts():
     """{PR monster id: set of abilities its vanilla PR AI acts with}."""
     import csv
-    names = {r["id"]: r["script_name"] for r in csv.DictReader(open(os.path.join(MASTER, "monster_ai_script.csv"), encoding="utf-8"))}
+
+    def rows(table):
+        with open(os.path.join(MASTER, table + ".csv"), encoding="utf-8") as f:
+            return list(csv.DictReader(f))
+    names = {r["id"]: r["script_name"] for r in rows("monster_ai_script")}
     out = {}
-    for r in csv.DictReader(open(os.path.join(MASTER, "monster.csv"), encoding="utf-8")):
+    for r in rows("monster"):
         fn = os.path.join(AI_DIR, names.get(r["script_id"], "") + ".json")
         if not os.path.exists(fn):
             continue
         acts = set()
-        for m in json.load(open(fn, encoding="utf-8"))["Mnemonics"]:
+        with open(fn, encoding="utf-8") as f:
+            script = json.load(f)
+        for m in script["Mnemonics"]:
             if m["mnemonic"] in ("Act", "CounterAct", "CounterActByForAiTypeId", "CounterActByHit", "ActForTarget"):
                 acts.update((m.get("operands") or {}).get("iValues") or [])
         out[int(r["id"])] = acts
@@ -123,7 +131,9 @@ def abilities(van=None, idm=None, verbose=False):
     """{SNES attack: PR ability}: the id map's spells, then votes from the vanilla PR AI scripts."""
     import ff4_idmap as M4
     idm = idm or M4.load()
-    van = van or open(F4.vanilla_rom_path(), "rb").read()
+    if van is None:
+        with open(F4.vanilla_rom_path(), "rb") as f:
+            van = f.read()
     t = tables(van, van)
     out = {k: v for k, v in idm.spells.items()}
     prs = pr_scripts()
@@ -179,13 +189,31 @@ def shim():
             "Mnemonics": mn}
 
 
-def package(mod, van, idm, line_key, chars=None):
-    """(snes_ai.json dict, PR monster ids whose SNES AI the mod changed)."""
+def more(game, rows, species):
+    """What the scripts need beside their own tables: the attacks' records, the numbers they give a monster, the songs, the
+    kinds of creature, and how easily each monster runs from a stronger party (its defence rate; a boss never does)."""
+    import ff4_battle as FB
+    import ff4_song_map as SM
+    return {
+        "targeting": bytes(r[0] for r in FB.attack_records(game.data, game.rip)).hex(),
+        "stats": [bytes((r["multiplier"], r["percent"], r["base"])).hex() for r in game.img.read("monsterAttackDefense")],
+        "songs": {str(s): bgm for s, bgm in sorted(SM.load()[0].items())},
+        "species": {str(bit): s for bit, s in sorted((species or {}).items())},
+        "flees": {str(rows(m.id)): m.defense[1] for m in game.monsters() if rows(m.id) and not m.props["boss"] and m.defense[1]},
+        "flee": FLEE, "commands": {str(c): a for c, a in COMMANDS.items()},
+    }
+
+
+def package(mod, van, idm, line_key, chars=None, port=None, species=None):
+    """(snes_ai.json dict, PR monster ids whose SNES AI the mod changed). port: the porter, whose rows for the mod's own monsters
+    and attacks count before the id map's; species: {creature bit: PR species}."""
     t, vt = tables(mod, van), tables(van, van)
-    mm, vm = F4.Game(mod).monsters(), F4.Game(van).monsters()
+    game = F4.Game(mod)
+    mm, vm = game.monsters(), F4.Game(van).monsters()
     changed, monsters = [], {}
+    row_of = port.monster_row if port else idm.monster
     for m, v in zip(mm, vm):
-        pid = idm.monster(m.id)
+        pid = row_of(m.id)
         if pid is None:
             continue
         s, c = m.props["script"], m.props["counter"]
@@ -205,6 +233,8 @@ def package(mod, van, idm, line_key, chars=None):
         if body(t, s) != body(vt, v.props["script"]) or body(t, c) != body(vt, v.props["counter"]) or t["cond_hp"] != vt["cond_hp"]:
             changed.append(pid)
     ab = abilities(van, idm)
+    if port:
+        ab.update({slot: port.spell_row(slot) for slot in range(0xC0) if port.spell_row(slot)})
     dialect = {
         "scripts": [r.hex() for r in t["scripts"]], "cond_scripts": [r.hex() for r in t["cond_scripts"]],
         "conds": [r.hex() for r in t["conds"]], "cond_hp": [int.from_bytes(r, "little") for r in t["cond_hp"]],
@@ -213,17 +243,19 @@ def package(mod, van, idm, line_key, chars=None):
         "nothing": NOTHING, "fight": FIGHT, "status": dict(STATUS),
         "lines": {str(n): line_key(n) for n in range(256)},
         "characters": {str(k): v for k, v in (chars or {}).items()},
-        "run": changed,
+        "run": changed, **more(game, row_of, species),
     }
     return {"version": 1, "game": "ff4", "dialect": dialect}, changed
 
 
-def port(mod, van, idm, mm, name, log=print):
+def port(mod, van, idm, mm, name, log=print, porter=None):
     """The AI step of port_ff4 (before the Magicite folder is written): the shim script and its master row, the changed
     monsters on it. Returns the snes_ai.json dict (written beside the port after: port_ff4.run)."""
+    import ff4_battle as FB
     import port_ff4 as PF
     pkg, changed = package(mod, van, idm, lambda n: PF.dialogue_key(name, ("battle", n)),
-                           chars={idm.character(k): k + 1 for k in range(F4.CHAR_COUNT) if idm.character(k) is not None})
+                           chars={idm.character(k): k + 1 for k in range(F4.CHAR_COUNT) if idm.character(k) is not None},
+                           port=porter, species=porter and FB.species_of_bits(porter))
     pkg["dialect"]["moon_maps"] = moon_maps()
     mm.asset("monster_ai", f"{AI_PATH}/{SHIM_NAME}.json",
              json.dumps(shim(), ensure_ascii=False, separators=(",", ":")), key=SHIM_NAME)   # compact, as the game's

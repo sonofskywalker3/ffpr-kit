@@ -16,6 +16,20 @@ namespace PrKit.Ff4
 
         public static int Now { get; private set; } = Vanilla;
 
+        // Whoever sees every spell's result can hold the limit there, and gets the whole number: nothing cut at the limit
+        // or at 16 bits.
+        const int Open = 0xFFFFFF, SixteenBits = 0xFFFF, Clamps = 3;
+        public static bool SpellsOpen { get; private set; }
+
+        public static string OpenSpells()
+        {
+            var magic = AccessTools.Method(typeof(ClacExecuteFF4), "MagicExecution");
+            if (NativeLiterals.Find(magic, SixteenBits, Clamps, out string why) == null || NativeLiterals.Find(magic, Vanilla, 2, out why) == null) return why;
+            why = NativeLiterals.Set(magic, SixteenBits, Open, Clamps) ?? NativeLiterals.Set(magic, Vanilla, Open, 2);
+            SpellsOpen = why == null;
+            return why;
+        }
+
         public static string Apply(int max)
         {
             if (max <= 0) return $"the game's own ({Now})";

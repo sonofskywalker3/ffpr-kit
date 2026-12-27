@@ -12,12 +12,13 @@ namespace PrKit.Ff4
     // first pair whose conditions hold (condition script 0: always) and plays its action script one chunk per turn
     // (a chunk ends at FE; FF ends the script and it starts over; changing pairs restarts the new one). A chunk's first
     // command is the act (attacks < C0 are C2 "magic" with the attack id, the last attack byte naming it); E8-EF change
-    // stats, F4-F7 the battle's four shared variables, F9 the target, F1/F2 show a battle line. Counters: the counter
-    // script's first passing pair, its whole action script at once, after every hit. Every hit a monster takes goes on
-    // its retaliation record (attacker, command, element), which main and counter conditions read all battle.
-    // Simplified (logged in the trace, docs/one-button-porting.md): stat changes (E8-EF), graphics (F0), songs (F3) are
-    // not applied; an FD..FC chain plays its segments on the monster's next turns; default targets are the PR's own
-    // pick for the ability (the SNES's: a random character, or by the attack's target type).
+    // stats (SnesMonsters does it), F3 the song, F4-F7 the battle's four shared variables, F9 the target, F1/F2 show a
+    // battle line. FD .. FB .. FC is one turn of several acts: the next one comes as soon as the last is over (the SNES
+    // sets the gauge to one tick), and nobody is countered until then. Counters: the counter script's first passing pair,
+    // its whole action script at once, after every hit. Every hit a monster takes goes on its retaliation record
+    // (attacker, command, element), which main and counter conditions read all battle. Without F9 the attack's own
+    // target type decides (SetMonsterTarget). A monster ten levels under the whole party may run instead.
+    // Not done (logged in the trace): F0, another picture of a boss.
     public sealed class SnesAiFf4 : ISnesAiDialect
     {
         public static void Register() => SnesAiPort.Register("ff4", () => new SnesAiFf4());
@@ -31,7 +32,10 @@ namespace PrKit.Ff4
         readonly Dictionary<int, int> charIds = new Dictionary<int, int>();     // PR character status -> SNES character id
         readonly HashSet<int> runs = new HashSet<int>(), moonMaps = new HashSet<int>();
         readonly int[][] status = new int[4][];                                  // status byte, bit -> PR condition (-1)
-        int nothing = 226, fight = 1;
+        readonly Dictionary<int, int> songs = new Dictionary<int, int>(), species = new Dictionary<int, int>(), flees = new Dictionary<int, int>();
+        byte[] targeting = Array.Empty<byte>();                                  // SNES attack -> the first byte of its record
+        byte[][] stats = Array.Empty<byte[]>();                                  // E9-EB: hits, rate, base
+        int nothing = 226, fight = 1, flee;
         public Func<int, int> ElementOf = _ => 0;                                // PR ability -> SNES element bits
 
         public string Game => "ff4";
@@ -62,6 +66,12 @@ namespace PrKit.Ff4
             if (d.TryGetProperty("characters", out var ch)) foreach (var p in ch.EnumerateObject()) charIds[int.Parse(p.Name)] = p.Value.GetInt32();
             foreach (var x in d.GetProperty("run").EnumerateArray()) runs.Add(x.GetInt32());
             if (d.TryGetProperty("moon_maps", out var mm)) foreach (var x in mm.EnumerateArray()) moonMaps.Add(x.GetInt32());
+            foreach (var (table, name) in new[] { (songs, "songs"), (species, "species"), (flees, "flees") })
+                if (d.TryGetProperty(name, out var map)) foreach (var p in map.EnumerateObject()) table[int.Parse(p.Name)] = p.Value.GetInt32();
+            if (d.TryGetProperty("targeting", out var tg)) targeting = Hex(tg.GetString() ?? "");
+            stats = Rows(d, "stats");
+            flee = d.TryGetProperty("flee", out var fl) ? fl.GetInt32() : 0;
+            SnesAiPort.Changer = Change;
             nothing = d.TryGetProperty("nothing", out var n) ? n.GetInt32() : nothing;
             fight = d.TryGetProperty("fight", out var f) ? f.GetInt32() : fight;
             for (int k = 0; k < 4; k++) status[k] = Enumerable.Repeat(-1, 8).ToArray();
@@ -98,6 +108,7 @@ namespace PrKit.Ff4
             public readonly byte[] Vars = new byte[4];
             public readonly Dictionary<SnesAiUnit, Mon> Mons = new Dictionary<SnesAiUnit, Mon>();
             public bool Moon;
+            public SnesAiUnit Chain;      // whose turn goes on
         }
 
         State S(SnesAiBattle b) => b.Get<State>("ff4");
@@ -267,6 +278,59 @@ namespace PrKit.Ff4
             return abilities.TryGetValue(attack, out int a) ? a : -1;
         }
 
+        SnesAiUnit Pick(SnesAiBattle b, List<SnesAiUnit> l) => l.Count == 0 ? null : l[b.Rng.Next(l.Count)];
+
+        // SetMonsterTarget: an attack without an F9. The record's bits: 80 meant for the enemy, 40 all of them, none of
+        // 80 40 20 the monster itself. The attacks 31-5E are the spells 1-2E at everyone.
+        List<SnesAiUnit> Default(SnesAiBattle b, SnesAiUnit self, int attack)
+        {
+            List<SnesAiUnit> chars = Chars(b), mons = Mons(b);
+            List<SnesAiUnit> One(SnesAiUnit u) => u == null ? null : new List<SnesAiUnit> { u };
+            bool all = attack >= 0x31 && attack < 0x5F;
+            int spell = all ? attack - 0x30 : attack;
+            if (attack < 0) return One(Pick(b, chars));
+            if (spell >= targeting.Length) return null;
+            int how = targeting[spell];
+            if (attack >= 0x5F)
+            {
+                if ((how & 0xE0) == 0) return One(self);
+                all = (how & 0x40) != 0;
+            }
+            var side = (how & 0x80) != 0 ? chars : mons;
+            return all ? side : One(Pick(b, side));
+        }
+
+        // E8-EF: ChangeMonsterStat
+        static readonly string[] Changed = { "species", "attack", "defense", "magic defense", "speed", "strong", "magic", "weak" };
+
+        SnesAiChange? Stat(int op, int p)
+        {
+            string what = Changed[op - 0xE8];
+            if (op == 0xE8) return new SnesAiChange(what, species.Where(s => (p & s.Key) != 0).Select(s => s.Value).ToArray());
+            if (op < 0xE9 || op > 0xEB) return new SnesAiChange(what, p);
+            return p < stats.Length && stats[p].Length == 3 ? new SnesAiChange(what, stats[p].Select(x => (int)x).ToArray()) : null;
+        }
+
+        static void Change(Last.Battle.BattleUnitData u, SnesAiChange change)
+        {
+            var v = change.Values;
+            switch (change.What)
+            {
+                case "species": SnesMonsters.Species(u, v); break;
+                case "attack": SnesMonsters.Triple(u, 0, v); break;
+                case "defense": SnesMonsters.Triple(u, 1, v); break;
+                // the SNES writes the evasion rate over with the defence (03/B7C2): it stays what it was
+                case "magic defense": SnesMonsters.Triple(u, 2, new[] { v[0], SnesMonsters.Of(u)?.MagicRate ?? v[1], v[2] }); break;
+                case "speed":   // v tenths of the turn's length are added; from 80 on nothing is left of it but a tick
+                    int agility = FighterStats.Get(u, "Agility");
+                    FighterStats.Set(u, "Agility", v[0] < 0x80 ? Math.Max(1, agility * 10 / (10 + v[0])) : 255);
+                    break;
+                case "strong": SnesMonsters.Element(u, false, v[0]); break;
+                case "weak": SnesMonsters.Element(u, true, v[0]); break;
+                case "magic": FighterStats.Set(u, "Magic", v[0]); FighterStats.Set(u, "Intelligence", v[0]); break;
+            }
+        }
+
         // F9: GetAITarget (null: the turn is skipped)
         List<SnesAiUnit> AiTarget(SnesAiBattle b, SnesAiUnit self, int p)
         {
@@ -302,7 +366,8 @@ namespace PrKit.Ff4
         }
 
         // a chunk of action bytes -> the plan (ops applied now, as the SNES does at choose time)
-        void Play(SnesAiBattle b, SnesAiUnit self, byte[] chunk, SnesAiPlan plan, List<string> why, bool counter)
+        // false: its target is missing, so the whole turn is off
+        bool Play(SnesAiBattle b, SnesAiUnit self, byte[] chunk, SnesAiPlan plan, List<string> why, bool counter)
         {
             int cmd = -1, attack = -1;
             List<SnesAiUnit> target = null;
@@ -326,15 +391,23 @@ namespace PrKit.Ff4
                 else if (x == 0xF9)
                 {
                     target = AiTarget(b, self, p);
-                    if (target == null) { skipped = true; why.Add($"target {p:X2}: none, turn skipped"); break; }
+                    if (target == null || target.Count == 0) { skipped = true; why.Add($"target {p:X2}: none, turn skipped"); break; }
                 }
                 else if (x == 0xF1 || x == 0xF2)
                 {
                     if (lines.TryGetValue(p, out var key) && !string.IsNullOrEmpty(key)) plan.Lines.Add(key);
                 }
-                else why.Add($"{x:X2} {p:X2} not applied");   // stats, graphics, song
+                else if (x <= 0xEF) { if (Stat(x, p) is SnesAiChange change) plan.Changes.Add(change); }
+                else if (x == 0xF3) plan.Song = songs.TryGetValue(p, out int bgm) ? bgm : -1;
+                else why.Add($"{x:X2} {p:X2} not applied");   // a boss's picture
             }
-            if (skipped || cmd < 0 || cmd == 0xE1) { plan.Acts.Add(new SnesAiAct { Ability = nothing }); return; }
+            if (skipped || cmd < 0 || cmd == 0xE1) { plan.Acts.Add(new SnesAiAct { Ability = nothing }); return !skipped; }
+            if (cmd == 0xC5 || cmd == 0xCE) target = Chars(b);   // Dark and Kick strike everyone
+            if (target == null)
+            {
+                target = Default(b, self, cmd == 0xC2 ? attack : -1);
+                if (target != null && target.Count == 0) target = null;
+            }
             int ability;
             if (cmd == 0xC2) ability = Ability(attack);
             else if (cmd == 0xC0) ability = fight;
@@ -342,6 +415,16 @@ namespace PrKit.Ff4
             if (ability < 0) { why.Add($"attack {attack:X2}: no PR ability"); ability = fight; }
             plan.Acts.Add(new SnesAiAct { Ability = ability, Targets = target });
             why.Add(cmd == 0xC2 ? $"attack {attack:X2} -> {ability}" : $"command {cmd:X2} -> {ability}");
+            return true;
+        }
+
+        // the SNES's own way out for a monster the party has outgrown: every member ten levels above it, by the rate it
+        // evades with (of 256), not while berserk or charmed, never a boss, nor where the party can't run either
+        bool Flees(SnesAiBattle b, SnesAiUnit self)
+        {
+            if (flee == 0 || !flees.TryGetValue(self.PrId, out int rate) || Status(self, 1, 0x0C)) return false;
+            var party = b.PartyUnits.Where(u => u.Present).ToList();
+            return party.Count > 0 && party.Min(u => u.Level) >= self.Level + 10 && !SnesMonsters.NoEscape && b.Rng.Next(256) < rate;
         }
 
         public SnesAiPlan Turn(SnesAiBattle b, SnesAiUnit self)
@@ -356,7 +439,13 @@ namespace PrKit.Ff4
                 plan.Trace = "berserk";
                 return plan;
             }
-            int script = mon.Main;
+            if (me.ChainRest < 0 && Flees(b, self))
+            {
+                plan.Acts.Add(new SnesAiAct { Ability = flee, Targets = new List<SnesAiUnit> { self } });
+                plan.Trace = "runs";
+                return plan;
+            }
+            int script = SnesMonsters.Of(self.Pr) is SnesMonsters.Monster own && own.Script >= 0 ? own.Script : mon.Main;
             byte[] act;
             if (me.ChainRest >= 0 && me.Pair >= 0)   // an FD..FC chain's next segment
             {
@@ -386,10 +475,25 @@ namespace PrKit.Ff4
             int mark = stop < act.Length ? act[stop] : 0xFF;
             if (mark == 0xFE) me.Ptr = stop + 1;
             else if (mark == 0xFF) me.Ptr = 0;
-            else { me.ChainRest = stop + 1; me.Ptr = stop + 1; }   // FB/FC: the chain goes on next turn
-            Play(b, self, chunk, plan, why, false);
+            else if (mark == 0xFB) me.ChainRest = me.Ptr = stop + 1;
+            else After(act, stop + 1, me);          // FC: the last act of the turn
+            if (!Play(b, self, chunk, plan, why, false) && me.ChainRest >= 0)
+            {
+                After(act, me.ChainRest, me);
+                me.ChainRest = -1;
+            }
+            plan.Again = me.ChainRest >= 0;
+            S(b).Chain = plan.Again ? self : null;
             plan.Trace = $"monster {mon.Snes} script {script} pair {me.Pair} @{start}: {BitConverter.ToString(chunk)} | {string.Join(" ", why)}";
             return plan;
+        }
+
+        // the script goes on behind the next FE, or from its start at its end
+        static void After(byte[] act, int from, Mon me)
+        {
+            int i = from;
+            while (i < act.Length && act[i] != 0xFE && act[i] != 0xFF) i += act[i] >= 0xE8 && act[i] <= 0xF9 ? 2 : 1;
+            me.Ptr = i < act.Length && act[i] == 0xFE ? i + 1 : 0;
         }
 
         public SnesAiPlan Counter(SnesAiBattle b, SnesAiUnit self, SnesAiHit hit)
@@ -401,14 +505,16 @@ namespace PrKit.Ff4
             me.Retal.Add((hit.Attacker, command, hit.Ability > 0 ? ElementOf(hit.Ability) : 0));
             if (me.Retal.Count > 4) me.Retal.RemoveAt(0);
             me.Damaged = hit.Damaged;
-            if (mon.Counter == 0 || Status(self, 0, 0xC0) || Status(self, 1, 0x3C) || Status(self, 2, 0x40)) return null;
+            int counters = SnesMonsters.Of(self.Pr) is SnesMonsters.Monster own && own.Counter >= 0 ? own.Counter : mon.Counter;
+            if (S(b).Chain is SnesAiUnit busy && busy.Alive) return null;
+            if (counters == 0 || Status(self, 0, 0xC0) || Status(self, 1, 0x3C) || Status(self, 2, 0x40)) return null;
             var why = new List<string>();
-            int k = Choose(b, self, mon.Counter, false, why);
+            int k = Choose(b, self, counters, false, why);
             if (k < 0) return null;
             var plan = new SnesAiPlan();
-            var act = Action(b, ActionOf(mon.Counter, k));
+            var act = Action(b, ActionOf(counters, k));
             Play(b, self, act, plan, why, true);
-            plan.Trace = $"monster {mon.Snes} counter {mon.Counter} pair {k}: {BitConverter.ToString(act)} | {string.Join(" ", why)}";
+            plan.Trace = $"monster {mon.Snes} counter {counters} pair {k}: {BitConverter.ToString(act)} | {string.Join(" ", why)}";
             return plan;
         }
     }

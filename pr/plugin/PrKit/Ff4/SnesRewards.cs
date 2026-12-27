@@ -57,6 +57,7 @@ namespace PrKit.Ff4
             try
             {
                 if (__0 == null || !rates.TryGetValue(__0.Id, out int rate)) return true;
+                if (SnesMonsters.LeavesNothing) rate = 0;
                 bool twice = AnyWears(dropGear);
                 int roll = SnesBattle.Dice(0, 98), asked = twice ? roll / 2 : roll, slot = -1, pick = -1;
                 if (rate >= 100 || asked < rate)

@@ -89,6 +89,16 @@ namespace PrKit.Ff4
             return (int)Math.Max(1, Math.Min(hit, limit));
         }
 
+        // What a spell of `landed` hits does with only `left` of them, from what it did (the damage of one hit isn't told):
+        // the total before it was shared is a multiple of the hits
+        public static int Fewer(int damage, int landed, int left, int shares)
+        {
+            if (landed <= 0 || left >= landed) return damage;
+            long low = (long)damage * shares, one = (low + landed - 1) / landed * landed;
+            if (one > low + shares - 1) one = low;          // the game's own limit cut it: in proportion
+            return (int)Math.Max(1, Math.Min(one * left / landed, 0xFFFF) / shares);
+        }
+
         static long Factor(long value, int halves) => halves == Plain ? value : value * halves / 2;
 
         // The attack on every monster at once (03/E6B9): the attack times its hits, halved, and up to one attack more;

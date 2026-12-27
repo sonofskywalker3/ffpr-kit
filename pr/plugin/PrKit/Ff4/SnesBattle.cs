@@ -15,10 +15,15 @@ namespace PrKit.Ff4
     //   hit_limit         the most one hit does (SnesFight)
     //   fight             the SNES's own arithmetic for a weapon's hit (SnesFight)
     //   sweeps            {ability: {...}}: the attacks on every monster at once
+    //   monsters, mixed   how the monsters evade blows and spells; battles whose monsters are put together anew (SnesMonsters)
     //   swings            how many swings a hand shows (SnesSwings)
     //   acts              what an act brings with it: a weapon's cast, a price, a status, a change of numbers (SnesActs)
     //   steal             the chance, the thief's penalty, which item, and the hits that steal (SnesThief)
     //   rewards           drops, gil and EXP by what is worn (SnesRewards)
+    //   salve             a used-up item for everyone (SnesSalve)
+    //   regen             the party-wide healing over time (SnesRegen)
+    //   opening, late     an act before anyone's, battles the party starts late in (SnesOpening)
+    //   pass_turn         a key that lets a fighter's turn go by (SnesPassTurn)
     // Harness: `ff4battle` (what is on), `ff4calc` (every calculated hit with its inputs).
     public static class SnesBattle
     {
@@ -41,10 +46,15 @@ namespace PrKit.Ff4
                 Harness.Register("ff4battle", _ => $"ff4 battle: {rule.State}; {string.Join("; ", parts)}", "ff4battle: the port's SNES battle rules and what each hooked");
                 Part("hit limit", () => SnesHitLimit.Apply(Number("hit_limit")));
                 Part("fight", () => SnesFight.Apply(h, data));
+                Part("monsters", () => SnesMonsters.Apply(h));
                 Part("swings", () => SnesSwings.Apply(h));
                 Part("acts", () => SnesActs.Apply(h));
                 Part("steal", () => SnesThief.Apply(h));
                 Part("rewards", () => SnesRewards.Apply(h));
+                Part("opening", () => SnesOpening.Apply(h));
+                Part("regen", () => SnesRegen.Apply(h));
+                Part("salve", () => SnesSalve.Apply(h));
+                Part("pass turn", () => SnesPassTurn.Apply(h));
                 return null;
             });
         }
@@ -80,7 +90,8 @@ namespace PrKit.Ff4
                 ? v.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).ToHashSet() : new HashSet<int>();
 
         // the same in the order they stand
-        internal static int[] NumberList(string name) => List(data, name).Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).ToArray();
+        internal static int[] NumberList(string name) => NumberList(data, name);
+        internal static int[] NumberList(JsonElement of, string name) => List(of, name).Where(x => x.ValueKind == JsonValueKind.Number).Select(x => x.GetInt32()).ToArray();
 
         // {"<id>": {...}}: a table of rows by a PR id
         internal static Dictionary<int, JsonElement> Rows(string name) => Rows(data, name);

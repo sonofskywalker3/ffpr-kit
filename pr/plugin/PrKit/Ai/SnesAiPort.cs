@@ -46,13 +46,25 @@ namespace PrKit.Ai
         public override string ToString() => Targets == null ? $"{Ability}" : $"{Ability}->{string.Join("+", Targets)}";
     }
 
+    // something a script changes about its own monster for the rest of the battle: the names are the game module's
+    // (SnesAiPort.Changer)
+    public readonly record struct SnesAiChange(string What, params int[] Values)
+    {
+        public override string ToString() => $"{What} {string.Join(" ", Values)}";
+    }
+
     public sealed class SnesAiPlan
     {
         public readonly List<SnesAiAct> Acts = new List<SnesAiAct>();
         public readonly List<string> Lines = new List<string>();   // message keys shown with the first act
+        public readonly List<SnesAiChange> Changes = new List<SnesAiChange>();   // done when the act is chosen
+        public int Song = -1;                                      // PR bgm id the battle goes on with (0: silence)
+        public bool Again;                                         // the unit's next turn comes as soon as this act is over
         public string Trace = "";
         public override string ToString() => $"{Trace} => {(Acts.Count == 0 ? "nothing" : string.Join(", ", Acts))}" +
-                                             (Lines.Count > 0 ? $" [{string.Join(" ", Lines)}]" : "");
+                                             (Lines.Count > 0 ? $" [{string.Join(" ", Lines)}]" : "") +
+                                             (Changes.Count > 0 ? $" {{{string.Join("; ", Changes)}}}" : "") +
+                                             (Song >= 0 ? $" song {Song}" : "") + (Again ? " and again" : "");
     }
 
     // one battle as a dialect sees it
@@ -89,6 +101,9 @@ namespace PrKit.Ai
     {
         public const string PackageFile = "snes_ai.json";
         const string ClaimKey = "prkit.ai.port";
+
+        // A game module's way to apply a plan's Changes to the unit in the battle
+        public static Action<Last.Battle.BattleUnitData, SnesAiChange> Changer;
 
         static readonly Dictionary<string, Func<ISnesAiDialect>> dialects = new Dictionary<string, Func<ISnesAiDialect>>(StringComparer.OrdinalIgnoreCase);
         public static void Register(string game, Func<ISnesAiDialect> make) => dialects[game] = make;

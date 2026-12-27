@@ -49,6 +49,10 @@ static class FightChecks
     public static void Sweeps()
     {
         Eq(1, SnesFightRules.SweepMultiplier(1, 8, false), "one hit, halved, is still one");
+        // a spell of 8 hits of 37, 3 of them evaded
+        Eq(185, SnesFightRules.Fewer(296, 8, 5, 1), "five hits of eight");
+        Eq(61, SnesFightRules.Fewer(98, 8, 5, 3), "the same shared by three");
+        Eq(98, SnesFightRules.Fewer(98, 8, 8, 3), "nothing evaded");
         Eq(3, SnesFightRules.SweepMultiplier(7, 8, false), "under eight: half");
         Eq(16, SnesFightRules.SweepMultiplier(8, 8, false), "from eight: twice");
         Eq(14, SnesFightRules.SweepMultiplier(7, 8, true), "the strong: always twice");

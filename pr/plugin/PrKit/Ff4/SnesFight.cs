@@ -31,7 +31,7 @@ namespace PrKit.Ff4
     public static class SnesFight
     {
         const int UndeadSpecies = 4;
-        const int Jump = 420, Focus = 421, Curse = 406, Frog = 402, Mini = 401, Pig = 403;
+        internal const int Jump = 420, Focus = 421, Curse = 406, Frog = 402, Mini = 401, Pig = 403;
         const int AlwaysHits = 443, NeverEvades = 444;   // the game's own statuses behind Jump's and some songs' acts
 
         sealed class Pierce { public HashSet<int> Weapons; public int Species, Shift; }
@@ -102,7 +102,7 @@ namespace PrKit.Ff4
             return "ff4force " + (forced.Count == 0 ? "off" : string.Join(" ", forced.Select(f => $"{f.Key} {f.Value}")));
         }
 
-        static HashSet<int> Statuses(CharacterParameterBase p)
+        internal static HashSet<int> Statuses(CharacterParameterBase p)
         {
             var has = new HashSet<int>();
             var list = p?.ConfirmedConditionList();
@@ -206,6 +206,7 @@ namespace PrKit.Ff4
                     __result.SetStatus(amount, HitType.Hit, Math.Max(1, __result.GetHitCount()), __result.GetConditions(), false);
                     __result.SetValue(amount);
                 }
+                else SnesMonsters.Spell(__instance, __result);
                 SnesBattle.Tell(() => $"magic {Harness.Who(SnesBattle.UnitOf(__instance.attack))} -> {Harness.Who(SnesBattle.UnitOf(__instance.target))} " +
                     $"ability {__instance.ability?.Id ?? 0} item {item}: {__result.GetHitType()} x{__result.GetHitCount()} = {__result.GetValue(true)}");
             }
@@ -256,6 +257,7 @@ namespace PrKit.Ff4
                 Cursed = theirs.Contains(Curse), Small = theirs.Contains(Frog) || theirs.Contains(Mini),
                 Defending = theirs.Contains((int)ConditionType.Defend), Focused = theirs.Contains(Focus),
             };
+            if (SnesMonsters.Of(t) is SnesMonsters.Monster guard) (on.DefenseMultiplier, on.EvadeRate) = (guard.Times, guard.Rate);
             bool sureHit = mine.Contains(AlwaysHits) || theirs.Contains(NeverEvades);
             if (sureHit) { by.HitRate = 100; by.Blind = by.BackRow = by.FirstSlot = false; by.IgnoresRows = true; }
             if (sureHit || act?.NoEvasion == true) on.EvadeRate = 0;

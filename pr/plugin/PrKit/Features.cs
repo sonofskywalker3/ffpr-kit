@@ -246,6 +246,8 @@ namespace PrKit
                 PortEncounters.Start(Harmony);
                 SwitchRows.Start();
                 CommandLists.Start();
+                BattleTally.Start();
+                AnyGear.Start(Harmony);
             }
             catch (Exception e) { Kit.Error($"[port] rules: {e}"); }
         }
@@ -269,6 +271,7 @@ namespace PrKit
                 Safe("ai host", Ai.SnesAiPort.Update);
                 Safe("switch rows", SwitchRows.Update);
                 Safe("command lists", CommandLists.Update);
+                Safe("battle tally", BattleTally.Update);
                 UpdateGameHosts();
             }
             Safe("room overlays", Events.RoomOverlays.Update);

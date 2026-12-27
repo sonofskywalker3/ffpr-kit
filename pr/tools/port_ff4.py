@@ -763,7 +763,7 @@ class Port(SnesPort):
         """The mod's monster AI on the kit's SNES AI host (tools/ff4_ai.py): a shim script for the monsters whose
         SNES scripts the mod changed, and snes_ai.json (written after the folder: run)."""
         import ff4_ai as FA
-        self.ai_package = FA.port(self.mod.img.data, self.van.img.data, self.idm, self.mm, self.name, log=self.log)
+        self.ai_package = FA.port(self.mod.img.data, self.van.img.data, self.idm, self.mm, self.name, log=self.log, porter=self)
         self.report["ai"] = {"snes_ai_monsters": len(self.ai_package["dialect"]["run"]),
                              "abilities": len(self.ai_package["dialect"]["abilities"])}
 

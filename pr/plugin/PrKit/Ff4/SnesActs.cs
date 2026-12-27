@@ -18,7 +18,10 @@ namespace PrKit.Ff4
     //   "casts": {"after": [ability..], "muted": [condition type..], "weapons": {"<content>": {"chance": 70, "ability": 900}}}
     //        a weapon that struck casts its spell on the same target, `chance` of 100, the right hand's first
     //   "own_hp": {"<ability>": {"divide": 1, "back_row_half": true}}     that spell does what its caster has left in HP
-    //   "instead": [{"ability": 174, "held": [content..], "act": 901}]    another act while one of those is in hand
+    //   "instead": [{"ability": 174, "held": [content..], "act": 901}]    another act while one of those is in hand,
+    //              [{"ability": 330, "boss": true, "act": 902}]            or when it is aimed at a boss
+    //   "aims": {"<ability>": [character_status..]}                       it goes to those members, whomever it was aimed at
+    //   "raises": {"<ability>": "Vitality"}                               the party's fallen get up with that number as HP
     //   "again": {"<ability>": [content..]}                               the act once more while one of those is in hand
     //   "prices": {"<ability>": {"divide": 8, "plus": 0, "unless": 0xCD, "never_jobs": [15], "drain_kills": true}}
     //        a part of the caster's full HP, paid when the act is done; it can take the last of them
@@ -47,7 +50,9 @@ namespace PrKit.Ff4
         static readonly Dictionary<int, OwnHp> ownHp = new Dictionary<int, OwnHp>();
         static readonly Dictionary<int, Price> prices = new Dictionary<int, Price>();
         static readonly Dictionary<int, HashSet<int>> again = new Dictionary<int, HashSet<int>>();
-        static readonly List<(int Ability, HashSet<int> Held, int Act)> instead = new List<(int, HashSet<int>, int)>();
+        static readonly List<(int Ability, HashSet<int> Held, bool Boss, int Act)> instead = new List<(int, HashSet<int>, bool, int)>();
+        static readonly Dictionary<int, HashSet<int>> aims = new Dictionary<int, HashSet<int>>();
+        static readonly Dictionary<int, string> raises = new Dictionary<int, string>();
         static readonly List<Rider> riders = new List<Rider>();
         static HashSet<int> castAfter = new HashSet<int>(), muted = new HashSet<int>();
         static IntPtr repeated;      // the act that is itself the second one
@@ -73,7 +78,11 @@ namespace PrKit.Ff4
             if (acts.TryGetProperty("again", out var twice) && twice.ValueKind == JsonValueKind.Object)
                 foreach (var p in twice.EnumerateObject()) if (int.TryParse(p.Name, out int ability)) again[ability] = SnesBattle.Numbers(twice, p.Name);
             foreach (var r in SnesBattle.List(acts, "instead"))
-                instead.Add((SnesBattle.Number(r, "ability"), SnesBattle.Numbers(r, "held"), SnesBattle.Number(r, "act")));
+                instead.Add((SnesBattle.Number(r, "ability"), SnesBattle.Numbers(r, "held"), SnesBattle.Flag(r, "boss"), SnesBattle.Number(r, "act")));
+            if (acts.TryGetProperty("aims", out var to))
+                foreach (var p in to.EnumerateObject()) aims[int.Parse(p.Name)] = SnesBattle.Numbers(to, p.Name);
+            if (acts.TryGetProperty("raises", out var up))
+                foreach (var p in up.EnumerateObject()) raises[int.Parse(p.Name)] = p.Value.GetString();
             foreach (var r in SnesBattle.List(acts, "riders"))
             {
                 var less = r.TryGetProperty("less", out var l) ? l : default;
@@ -88,7 +97,7 @@ namespace PrKit.Ff4
             var report = new HookGroup(h, typeof(SnesActs), "FF IV SNES acts")
                 .Add(typeof(BattleActExection), "InitFinishingState", postfix: nameof(Finished_Postfix))
                 .Apply();
-            bool swaps = instead.Count > 0 && BattleActCreation.Observe(h, Swap);
+            bool swaps = instead.Count + aims.Count > 0 && BattleActCreation.Observe(h, Swap);
             SnesFight.OwnAmount = Amount;
             return $"{report}; {casts.Count} weapons cast after {castAfter.Count} acts, {ownHp.Count} spells of own HP, {prices.Count} prices, " +
                    $"{again.Count} twice, {(swaps ? instead.Count : 0)} swapped, {riders.Count} riders";
@@ -106,9 +115,26 @@ namespace PrKit.Ff4
             var hero = Hero(act?.AttackUnitData);
             int ability = AbilityOf(act);
             if (hero == null) return;
-            foreach (var (from, held, to) in instead)
-                if (from == ability && InHand(hero, held) && PrKit.Master.Get<Ability>(to) is Ability other)
+            if (aims.TryGetValue(ability, out var members))
+            {
+                var them = BattleProbes.Players().Where(u => members.Contains(Hero(u)?.characterStatusId ?? 0)).ToList();
+                if (them.Count == 0) return;
+                act.ChangeTargetUnits(Array(them));
+                act.SetTargetType(them.Count > 1 ? BattleActData.TargetType.AllMember : BattleActData.TargetType.SingleMember);
+                SnesBattle.Tell(() => $"ability {ability} goes to {string.Join(", ", them.Select(Harness.Who))}");
+                return;
+            }
+            foreach (var (from, held, boss, to) in instead)
+                if (from == ability && (boss ? Targets(act).Any(IsBoss) : InHand(hero, held)) && PrKit.Master.Get<Ability>(to) is Ability other)
                 {
+                    var rest = boss ? Targets(act).Where(u => !IsBoss(u)).ToList() : new List<BattleUnitData>();
+                    if (rest.Count > 0)
+                    {
+                        // the others get what the spell does to them, the boss a blow of its own
+                        Queue(act.AttackUnitData, Targets(act).Where(IsBoss).ToList(), other, null);
+                        act.ChangeTargetUnits(Array(rest));
+                        return;
+                    }
                     act.abilityList[0] = other;
                     SnesBattle.Tell(() => $"{Harness.Who(act.AttackUnitData)}: ability {to} instead of {from}");
                     return;
@@ -127,6 +153,8 @@ namespace PrKit.Ff4
             return false;
         }
 
+        internal static bool IsBoss(BattleUnitData u) => u?.GetMonster()?.Boss > 0;
+
         internal static bool Stands(BattleUnitData u) => u?.BattleUnitDataInfo?.Parameter?.CurrentHP > 0 && !Has(u, Dead);
 
         public static void Finished_Postfix(BattleActExection __instance)
@@ -141,6 +169,8 @@ namespace PrKit.Ff4
                 SnesBattle.Tell(() => $"act {Harness.Who(who)}: ability {ability} type {act.abilityList[0].TypeId}, command {act.Command?.Id ?? 0}, {act.CurrentActType}, " +
                     $"{act.TargetUnitDatas?.Length ?? 0} targets, {act.CurrentTargetType}");
                 Ride(act, who, ability);
+                SnesRegen.Acted(who, act.abilityList[0]);
+                if (raises.TryGetValue(ability, out string life)) Raise(life);
                 if (hero == null) return;
                 SnesThief.Mug(hero, ability, Targets(act));
                 bool second = act.Pointer == repeated;
@@ -177,14 +207,33 @@ namespace PrKit.Ff4
             }
         }
 
+        internal static Il2CppReferenceArray<BattleUnitData> Array(List<BattleUnitData> units)
+        {
+            var at = new Il2CppReferenceArray<BattleUnitData>(units.Count);
+            for (int i = 0; i < units.Count; i++) at[i] = units[i];
+            return at;
+        }
+
+        static void Raise(string stat)
+        {
+            var control = BattlePlugManager.Instance()?.BattleConditionController;
+            foreach (var u in BattleProbes.Players())
+            {
+                if (!Has(u, Dead) || control == null) continue;
+                int hp = Math.Max(1, FighterStats.Get(u, stat));
+                control.InterruptRemoveCondition(u, ConditionType.UnableFight);
+                u.BattleUnitDataInfo.Parameter.CurrentHP = hp;
+                SnesBattle.Tell(() => $"{Harness.Who(u)} gets up with {hp} HP");
+            }
+        }
+
         // One more act of `who`, before anyone else's
         internal static BattleActData Queue(BattleUnitData who, List<BattleUnitData> targets, Ability ability, Command command,
                                             BattleActData.ActType type = BattleActData.ActType.Interrupt)
         {
             var battle = BattlePlugManager.Instance();
             if (battle?.BattleActExection == null || ability == null || targets.Count == 0) return null;
-            var at = new Il2CppReferenceArray<BattleUnitData>(targets.Count);
-            for (int i = 0; i < targets.Count; i++) at[i] = targets[i];
+            var at = Array(targets);
             var abilities = new Il2CppSystem.Collections.Generic.List<Ability>();
             abilities.Add(ability);
             bool foes = (who.TryCast<BattlePlayerData>() != null) != (targets[0].TryCast<BattlePlayerData>() != null);

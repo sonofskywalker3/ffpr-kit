@@ -204,7 +204,7 @@ def dialect(ext=None):
         "game": "ff4", "version": VERSION,
         "address_bank": 0, "dialog_mask": 0xFFFFFF,
         "bit_count": NPC_BIT + 512,
-        "case_first_bit": -1, "word_count": 0, "battle_lost_bit": -1,
+        "case_first_bit": -1, "word_count": 1, "battle_lost_bit": -1,
         "frame_rate": 60.0988,
         # no object queues; the party is object 12 (C0-CF), NPC slots 0-11
         "queue": {"first": -1, "last": -1, "party_first": 12, "camera": -1, "npc_first": 0},

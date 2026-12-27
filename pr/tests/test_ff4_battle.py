@@ -89,6 +89,44 @@ class Vanilla(unittest.TestCase):
         self.assertEqual(len(names), 1)
         self.assertNotIn(names[0], ("", "None"))
 
+    def test_monsters_evade_as_their_records_say(self):
+        made = self.rows.spell(0x74)                       # an attack of the monsters': one hit at least, one alone on a boss
+        got = FB.evasion(self.port, self.rows.copies)
+        for m in self.port.van.monsters():
+            row = self.port.monster_row(m.id)
+            if row:
+                self.assertEqual(got["monsters"][str(row)], [m.defense[0], m.defense[1], m.magic_defense[0], m.magic_defense[1]])
+        records = FB.attack_records(self.port.mod.data, self.port.mod.rip)
+        self.assertEqual([records[s][5] & 0x7F for s in range(1, 0x40)], [s.props["mpCost"] for s in self.port.mod.spells()[1:0x40]])
+        self.assertIn(made, got["sure_spells"])
+        self.assertIn(self.port.spell_row(0xA0), got["sure_spells"])
+        self.assertNotIn(self.port.spell_row(0x1D), got["sure_spells"])
+        self.assertEqual(made in got["boss_once"], bool(records[0x74][2] & 0x80))
+        self.assertIn(self.port.spell_row(0x14), got["one_try"])                # Life-2: one hit
+
+    def test_a_battle_put_together_anew(self):
+        monsters = self.port.van.monsters()
+        got = FB.mixed(self.port, {0x1B9: {"monsters": [4, 6], "carries": 3, "strong": (3, 9, 0x10)}})[str(0x1B9 + 1)]
+        self.assertEqual(got["scripts"], [monsters[4].props["script"], monsters[6].props["script"]])
+        self.assertTrue(all(got["counters"]))
+        self.assertEqual([len(c) for c in got["carries"]], [4, 4, 4])
+        self.assertEqual(got["strong"][:2], [3, 9])
+        self.assertEqual(len(got["strong"][2]), 3)
+
+    def test_the_monster_ai_package_of_a_port(self):
+        import ff4_ai
+        species = FB.species_of_bits(self.port)
+        pkg, changed = ff4_ai.package(self.rom, self.rom, self.port.idm, str, port=self.port, species=species)
+        d = pkg["dialect"]
+        self.assertEqual(changed, [])
+        self.assertEqual(d["abilities"]["29"], self.port.spell_row(0x1D))
+        self.assertEqual(len(bytes.fromhex(d["targeting"])), FB.ATTACKS)
+        sample = self.port.van.monsters()[0]
+        self.assertEqual(tuple(bytes.fromhex(d["stats"][sample.props["defense"]])), sample.defense)
+        self.assertEqual({int(k) for k in d["species"]}, set(species))
+        bosses = {str(self.port.monster_row(m.id)) for m in self.port.van.monsters() if m.props["boss"]}
+        self.assertFalse(bosses & set(d["flees"]))
+
     def test_thefts(self):
         self.rows.thefts()
         t, base = self.port.mm.table("monster").rows, GAME.table("monster").rows

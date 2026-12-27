@@ -26,7 +26,8 @@ namespace PrKit
     //                                  a party member's Normal act never landed there.
     //   partyheal                      the party back to full HP, KO and Petrify removed
     //   equip <party 0-4|cN> <content id> [equip slot 1-6]   wear an item (given first if needed; memory only)
-    // Units: p<n> = the n-th party member (GetPlayerUnits order, dead ones included), e<n> = the n-th monster.
+    // Units: p<n> = the n-th party member (GetPlayerUnits order, dead ones included), e<n> = the n-th monster,
+    // c<n> = the member with that character status id, wherever the formation puts them.
     public static class BattleProbes
     {
         static bool registered;
@@ -66,6 +67,7 @@ namespace PrKit
         internal static BattleUnitData Unit(string s)
         {
             if (string.IsNullOrEmpty(s) || s.Length < 2 || !int.TryParse(s.Substring(1), out int i)) return null;
+            if (s[0] == 'c') return Players().Find(u => u.TryCast<BattlePlayerData>()?.ownedCharacterData?.characterStatusId == i);
             var l = s[0] == 'p' ? Players() : s[0] == 'e' ? Enemies() : null;
             return l != null && i >= 0 && i < l.Count ? l[i] : null;
         }
