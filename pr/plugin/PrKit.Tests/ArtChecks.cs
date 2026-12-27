@@ -113,6 +113,11 @@ static class ArtChecks
         Is(EffectLook.Named(layers, "sword_01") == "swords" && EffectLook.Named(layers, "sword_big1") == "big", "the longest start");
         layers.Remove("*");
         Is(EffectLook.Named(layers, "smoke") == null, "no look for the others");
+
+        var creature = new EffectLook.LayerLook { Frames = new Dictionary<string, string> { ["MN_1"] = "one.png", ["*"] = "two.png" } };
+        Is(EffectLook.Frame(creature, "MN_1") == "one.png" && EffectLook.Frame(creature, "MN_2") == "two.png", "a creature's frames");
+        Is(EffectLook.Frame(new EffectLook.LayerLook { Hide = true }, "MN_1") == "" && EffectLook.Frame(new EffectLook.LayerLook(), "MN_1") == null,
+            "a hidden creature, the game's own");
     }
 
     static string Pack(int n, Func<int, int, int, (int, int, int)> color)

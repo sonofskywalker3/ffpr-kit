@@ -36,14 +36,18 @@ from snes_port import PR_ROOT, SnesPort, clean, readable, with_icon  # noqa: E40
 
 class Port(SnesPort):
     """font: {code: text} of the letters the mod drew into its menu font, when they are known; else (read_font) names that
-    use redrawn tiles are read from the pixels."""
+    use redrawn tiles are read from the pixels.
+    attack_looks: what the mod's attacks without a twin in vanilla look like (ff4_attack_looks)."""
 
-    def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, read_font=True, combat=None, font=None):
+    def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, read_font=True, combat=None, font=None,
+                 attack_looks=None):
         super().__init__(name, "ff4", gd, idmap or M4.load(), out, combat)
         self.van = F4.Game(vanilla_data if vanilla_data is not None else open(F4.vanilla_rom_path(), "rb").read())
         self.mod = F4.Game(mod_data, font=font)
         self.added_items = {}            # SNES item -> the SNES item its new PR row was copied from
         self.added_parties = set()
+        self.attack_looks = attack_looks or {}
+        self.added_spells = {}           # SNES attack slot without a PR row of its own -> the row the port made for it
         self.added_monsters = {}         # SNES monster slot without a PR row -> the row the port made for it
         self._layout_report()
         if read_font and not font:
@@ -367,6 +371,21 @@ class Port(SnesPort):
     def monster_row(self, slot):
         """The PR monster id of an SNES monster slot, None when it has none."""
         return self.added_monsters.get(slot) or self.idm.monster(slot)
+
+    def spell_row(self, slot):
+        """The PR ability id of an SNES attack slot, None when it has none."""
+        return self.added_spells.get(slot) or self.idm.spell(slot)
+
+    def port_looks(self):
+        """What the mod's spells and attacks look like (tools/ff4_attack_looks.py): their rows here, the colors and the
+        summoned creatures in <port>/effects (write_looks), played by the kit's EffectLooks."""
+        import ff4_attack_looks
+        self.looks = ff4_attack_looks.port(self, **self.attack_looks)
+
+    def write_looks(self):
+        import ff4_attack_looks
+        if getattr(self, "looks", None):
+            ff4_attack_looks.write(self, self.looks)
 
     def port_art(self):
         """The mod's own monster pictures (tools/ff4_art.py): their rows here, the files in <port>/art (write_art), served
@@ -742,9 +761,9 @@ class Port(SnesPort):
                  f"calculation point yet")
 
     # --- all ------------------------------------------------------------------------------------
-    STAGES = ("add_items", "port_items", "port_spells", "port_monsters", "port_art", "port_formations", "port_encounters",
+    STAGES = ("add_items", "port_items", "port_spells", "port_looks", "port_monsters", "port_art", "port_formations", "port_encounters",
               "port_shops", "port_characters", "port_learning", "port_levels", "port_names", "port_dialogue", "port_ai")
-    WRITE_STAGES = ("port_events", "port_maps", "port_engine", "write_ai", "write_art")
+    WRITE_STAGES = ("port_events", "port_maps", "port_engine", "write_ai", "write_art", "write_looks")
     vanilla_rom_path = staticmethod(F4.vanilla_rom_path)
 
     def write_ai(self):
