@@ -345,11 +345,16 @@ namespace PrKit.Ff6
             if (item == null) { new OwnedItemClient().AddOwnedItem(content, 1); item = udm.SearchOwnedItem(content); }
             if (item == null) return $"error: content {content} not in the inventory after giving it";
             var key = (EquipSlotType)es;
+            var hand = es == 1 ? EquipSlotType.Slot2 : EquipSlotType.Slot1;
+            bool Holds() => m.EquipmentData != null && m.EquipmentData.ContainsKey(hand) && m.EquipmentData[hand]?.Weapon is { TypeId: not 2 };   // (2: bare)
+            bool two = es <= 2 && Holds();
             new OwnedCharacterClient().SetEquip(m.Id, key, item, false, false);
             m.UpdateEquipParameter();
             var eq = m.EquipmentData;
+            // (SetEquip takes the first weapon off when a second goes in, unless the character may hold two)
+            string emptied = two && !Holds() ? "; the OTHER hand is empty now: two weapons need a Genji Glove (equip <who> 308 5) first" : "";
             bool worn = eq != null && eq.ContainsKey(key) && eq[key] != null && eq[key].ContentId == content;
-            return $"equip: {m.Name} (status {m.characterStatusId}) {(worn ? "wears" : "did NOT get")} content {content} in equip slot {es}";
+            return $"equip: {m.Name} (status {m.characterStatusId}) {(worn ? "wears" : "did NOT get")} content {content} in equip slot {es}{emptied}";
         }
 
         static string BattleItem(string[] args)
