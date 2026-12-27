@@ -21,6 +21,8 @@ import glob
 
 import ai_compile as AC
 import ai_corpus
+import ff6snes as S
+import port_misses
 import port_specials
 import prdata as P
 import snes_ai as A
@@ -1178,6 +1180,9 @@ def snes_ai_data(van, mod, ab, vmo, scripts, mp=None, resolver=None, battle_line
         battle = battle_ability(ab, vdoc)
         out["battle"][e] = battle
         out["special"][e] = port_specials.special_of(van, mod, e, battle) or battle
+        if out["special"][e] == battle and any(port_specials.SPECIAL in args for part in A.script(mod, e)
+                                               for name, args in part if name in ("attack", "random")):
+            port_misses.REC.add_unknown("specials", {f"monster {e} (byte {S.enemies(mod)[e].raw[31]:02x}): a plain Fight": 1})
     cues = set()
     for e in monster_ids():   # (a mod's own monsters: their scripts join the data in port_monster_ext.snes_ai_extend)
         for op, args in (op for section in A.script(mod, e) for op in section):
@@ -1230,6 +1235,10 @@ def snes_ai_data(van, mod, ab, vmo, scripts, mp=None, resolver=None, battle_line
     modes = {e: {ev: m for ev, m in evs.items() if m} for e, evs in profile_setting("snes_ai_events", {}).items()}
     if any(modes.values()):
         out["event_modes"] = {e: m for e, m in modes.items() if m}
+    # battle events whose whole turn the PR's battle script plays as the fight begins ({monster: [events]}: Wrexsoul's
+    # line and first possession): the plugin goes on with the script's next turn instead of playing it again
+    if opening := profile_setting("snes_ai_opening_events", {}):
+        out["opening_events"] = opening
     # battle events with only talk the PR has no scene for: their battle dialogues' keys (the profile's key
     # format, e.g. "BTLD_{:03d}", whose text the mod's dialogue data adds), shown as the monster's
     # battle lines when its script triggers the event (the kit's SnesAiHost)

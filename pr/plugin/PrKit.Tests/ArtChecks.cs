@@ -70,6 +70,24 @@ static class ArtChecks
         var sheets = RoomGrades.Sheets(bySheet);
         Is(sheets.Count == 2 && sheets[0] == ("map024", "cave", "BBB") && sheets[1] == ("map024_pal_anim", "", null), "a sheet's grade, and one that keeps the game's");
         Is(RoomGrades.Read(bySheet).Count == 0 && RoomGrades.Sheets(@"{ ""rooms"": {} }").Count == 0, "a file of rooms or of sheets alone");
+
+        // a room with another sheet's tiles, and no colors of its own
+        const string borrowed = @"{ ""rooms"": { ""731"": { ""map"": ""Map_30791_9"", ""sheet"": ""map278"", ""tiles"": { ""map277"": [3, 1, 2, 0] } } } }";
+        Is(RoomGrades.Read(borrowed)[0] == (731, "Map_30791_9", null) && RoomGrades.Tiles(bySheet).Count == 0, "a room of borrowed tiles has no grade");
+        var tiles = RoomGrades.Tiles(borrowed)[731];
+        Is(tiles.Sheet == "map278" && tiles.From["map277"].Length == 4, "its own sheet, and the other's squares");
+        // two sheets of 2x2 tiles, each pixel its tile's number (from the top left), the top row's first
+        const int S = RoomTiles.Side;
+        int[] Sheet(int first)
+        {
+            var px = new int[4 * S * S];
+            for (int y = 0; y < 2 * S; y++)
+                for (int x = 0; x < 2 * S; x++) px[y * 2 * S + x] = first + y / S * 2 + x / S;
+            return px;
+        }
+        int[] own = Sheet(10), other = Sheet(20);
+        RoomTiles.Copy(own, 2 * S, other, 2 * S, tiles.From["map277"]);
+        Is(own[0] == 10 && own[2 * S - 1] == 11 && own[S * 2 * S] == 20 && own[^1] == 21, "tile 1 to square 3 and 0 to 2; the others stay");
     }
 
     public static void Weapons()

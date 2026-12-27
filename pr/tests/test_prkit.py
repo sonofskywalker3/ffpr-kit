@@ -5,6 +5,8 @@ is started, nothing in the real game folders or Deck is touched.
     .venv/Scripts/python -m unittest tests.test_prkit -v
     PRKIT_BUILD=1 ...   also scaffolds a mod and builds it with dotnet (a minute)
 """
+import contextlib
+import io
 import json
 import os
 import re
@@ -270,6 +272,16 @@ class ScaffoldPackageDeploy(unittest.TestCase):
         self.assertIn("FINAL FANTASY VI_Data/StreamingAssets/Magicite/Pkg/master/keys/pkg_master.json", names)
         self.assertIn("Pkg-README.txt", names)
         self.assertFalse([x for x in names if x.endswith(".sfc")])
+
+    def test_a_room_of_two_tile_sheets_is_told(self):
+        self.make("Pkg")
+        self.build_fake("pkg", "Pkg")
+        room = os.path.join(self.root, "build", "Pkg", "magicite", "map_1", "Map_1", "Map_1_%d", "tilemap.json")
+        touch(room % 1, '{"tilesets": [{"name": "a"}]}')
+        touch(room % 2, '{"tilesets": [{"name": "a"}, {"name": "b"}]}')
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            package.package("pkg", os.path.join(self.tmp, "dist"), root=self.root)
+        self.assertRegex(said.getvalue(), "1 rooms name more than one tile sheet.*: Map_1_2 ")
 
     def test_deploy_into_a_fake_game(self):
         install = fake_game(os.path.join(self.tmp, "common"))
