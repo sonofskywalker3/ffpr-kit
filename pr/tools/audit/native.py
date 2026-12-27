@@ -53,8 +53,9 @@ class StoryState:
 def acts(o):
     """What a PR object does when the player talks to it or steps on it: ("script", id), ("line", key) or None."""
     p = o["props"]
-    if o["x"] < 0 or o["y"] < 0:
-        return None                       # parked off the map: a scene puts it in place, the player can't reach it
+    if (o["x"] < 0 or o["y"] < 0) and not (o["type"] == NPC and (p.get("script_id") or 0) > 0):
+        return None                       # parked off the map: a scene puts it in place, the player can't reach it (but
+                                          # a person acts by themself once they are in: a snake that comes at the party)
     if p.get("action_id") == CHEST_ACTION and "content_id" in p:
         return None                       # a chest: the port's chest step owns those
     if (p.get("script_id") or 0) > 0:
