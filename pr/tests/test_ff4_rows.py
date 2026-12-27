@@ -53,6 +53,16 @@ class WholeVanilla(unittest.TestCase):
         self.assertEqual(self.other("armor", "defense", "evasion_rate", "ability_defense", "ability_evasion_rate", "strength", "agility",
                                     "vitality", "parts_group_id", "magnetic_force", "wear_condition_group_id", "resistance_species"), [])
 
+    def test_hands_are_the_remasters(self):
+        """The hands a character may use and the trait to use both: the ROM's two bits, for all fourteen."""
+        rows, known = self.port.gd.table("character_status").rows, {}
+        for r in self.port.gd.table("ability_random_group").rows.values():
+            known.setdefault(r["group_id"], set()).add(int(r["ability_id"]))
+        for slot, c in enumerate(self.port.mod.characters()):
+            row, p = rows[self.port.idm.character(slot)], c["props"]
+            self.assertEqual(int(row["dominant_arm"]), p["rightHanded"] + 2 * p["leftHanded"], slot)
+            self.assertEqual(self.port.TWO_WEAPONS in known.get(row["ability_random_group_id"], ()), int(row["dominant_arm"]) == 3, slot)
+
     def test_world_battles_are_the_remasters(self):
         sets = [f"monster_set{k}{x}" for k in range(1, 9) for x in ("", "_rate")]
         self.assertLessEqual(len(self.other("monster_set", *sets)), 1)      # (one square is the ROM's own)
