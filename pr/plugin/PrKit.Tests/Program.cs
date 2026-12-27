@@ -901,6 +901,12 @@ static class Program
         var px = new byte[] { 255, 0, 0, 255, 9, 9, 9, 0 };
         ArtNewGroups.Parse(graded.RootElement)[0].Grade.Apply(px);
         Eq("0,0,255,255,9,9,9,0", string.Join(",", px), "a grade: like's colors moved, what is see-through left alone");
+        using var tall = System.Text.Json.JsonDocument.Parse(
+            "{\"new_groups\": {\"mo_x\": {\"like\": \"mo_ff4_b053_c00\", \"pieces\": {\"Default_00\": {\"size\": [1, 3], " +
+            "\"parts\": [[1, 0, 1, 1, 0, 0], [1, 1, 1, 1, 0, 1], [1, 1, 1, 1, 0, 2], [5, 5, 1, 1, 0, 0]]}}}}}");
+        var floors = ArtNewGroups.Parse(tall.RootElement)[0].Frames["Default_00"];
+        var two = new byte[] { 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4 };        // 2 x 2, the bottom row first
+        Eq("2,2,2,2,2,2,2,2,4,4,4,4", string.Join(",", floors.Assemble(two, 2, 2)), "a frame from parts of the game's: its right column, the lower floor twice");
         const string dir = "Assets/GameAssets/Serial/Res/Chara/Map/MO_FF6_N001_C00/";
         var like = new Dictionary<string, string>
         {

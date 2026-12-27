@@ -76,7 +76,9 @@ For FF6, `PrKit.Ff6.SnesEsperEquip` owns the common `SetMagicStone` patch, finds
 
 ### A mod's worlds on the map menu
 
-`PrKit.WorldPictures` shows a mod's changed world maps on the corner minimap and on the map menu. The game's pictures are drawings of its maps, cell for cell: `Load(file)` reads which cell of the game's picture each cell of the mod's world looks like (`world_pictures.json`, written by the porter with the worlds) and `Tick()`, once a frame, swaps the picture that is shown for one put together that way. No picture ships. It installs no hooks and works with the high contrast minimap.
+`PrKit.WorldPictures` shows a mod's changed world maps on the corner minimap, on the map menu and on the bestiary's pages. The game's pictures are drawings of its maps, cell for cell: `Install(harmony, file)` reads which cell of the game's picture each cell of the mod's world looks like (`world_pictures.json`, written by the porter with the worlds) and `Tick()`, once a frame, swaps the picture that is shown for one put together that way. No picture ships. It works with the high contrast minimap. Its only hooks are on the bestiary (`LibraryMenuHabitatController.OnContentSelected`, a postfix on the pad's and the touch screen's).
+
+`PrKit.KnownPlaces` lists the places of a mod's rooms there (FF IV). The game's rooms set their place's flag in their load scripts; a mod's rooms have none. `Load(file)` reads the flags of each area (`map_menu.json`, written by the porter), and `Tick()`, once a frame, sets those of the area the party has just come to. It installs no hooks.
 
 ### FF6 command usability
 

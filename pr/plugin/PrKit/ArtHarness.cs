@@ -14,6 +14,7 @@ namespace PrKit
     //   battlebackdrop                   the background row the last battle loaded, in whose colors (BackdropLooks)
     //   roomcolors                       the room or tile sheet drawn in the mod's colors (RoomColors)
     //   weaponlooks                      the weapon sprites drawn in the mod's colors, the last one made (WeaponLooks)
+    //   worldmap [menu|size]             the worlds' pictures in the mod's land, the places it made known; the map menu, the minimap's size
     // A mod registers it under its own name, naming its art in the answers: ArtHarness.Register("bcart", "the seed's").
     public static class ArtHarness
     {
@@ -25,7 +26,20 @@ namespace PrKit
             Harness.Register("roomcolors", (a, tick) => a.Length > 0 && a[0] == "sheets" ? RoomColors.Sheets() : RoomColors.Describe(),
                              "roomcolors [sheets]: the room or tile sheet drawn in the mod's colors; its sheets and the tiles it has from others");
             Harness.Register("weaponlooks", (a, tick) => WeaponLooks.Describe(), "weaponlooks: the weapon sprites drawn in the mod's colors");
+            Harness.Register("worldmap", World, "worldmap [menu|size]: the worlds' pictures drawn as the mod's, the map menu's places the party has been to; menu: opens the map menu; size: the minimap's next size");
             Harness.Register(name, Run, $"{name} [load GROUP KEY | atlas GROUP ATLAS FRAME | atlasframes GROUP ATLAS | keys TEXT | text KEY PART | ui TEXT]: the art ArtSwap serves; inspect loaded resources and live UI images (text: whether the loaded text files whose address has KEY contain PART)");
+        }
+
+        static string World(string[] a, int tick)
+        {
+            if (a.Length > 0 && a[0] == "menu")
+            {
+                var map = UnityEngine.Object.FindObjectOfType<FieldMap>();
+                if (map == null) return "error: not on the field";
+                map.RequestShowGpsMenu(false);
+            }
+            if (a.Length > 0 && a[0] == "size") Last.Map.MapUIManager.Instance?.SwitchWorldGpsSize();
+            return $"worldmap: {WorldPictures.Status}; places: {KnownPlaces.Status}";
         }
 
         static string group, key, frame, mine = "the mod's";

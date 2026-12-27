@@ -218,7 +218,19 @@ changes nothing (`tests/test_ff4_rooms.py`).
    neighbours. A mod's land beyond the part the remaster has gives the map the SNES's whole size, going round (`loop_type`). A
    tile whose rules changed gets the terrain with these rules, one of the game's or a spare number (`foot_information`,
    `transportation_group`, `landing_group`). The map menu's pictures come from the game's own at run time: `world_pictures.json`
-   lists which cell looks like which (the kit's `WorldPictures`).
+   lists which cell looks like which (the kit's `WorldPictures`). The remaster's load scripts change the ground by its own story
+   flags (the mountains at Mist, Damcyan's ruin, the hole at Agart); the port's ask the same flags, and the event package answers
+   them with the SNES's switches (`native_flags`, `ff4_worlds.STORY`; `BOOK` does it for the bestiary's worlds). New crystal
+   spires on the moon are figures put together from the palace's own (`"pieces"` in `art.json`, the kit's `ArtNewGroups`).
+8. **The map menu** (`tools/ff4_map_menu.py`, after the rooms). Its places (`gps_point`) follow the mod's ways in from the worlds:
+   a place whose way is gone goes, a new way or place gets a point and a flag past the remaster's own. Chests count for the place
+   their room is in, shop signs come from what the events of a place's rooms sell. `map_menu.json` says which flag makes a place
+   known (the kit's `KnownPlaces`): the game sets it in a room's load script, which a mod's rooms don't have.
+9. **Music and magic.** `MapPort.moods`: a room's song, the sound of the place, and whether Teleport leads out or back a room.
+10. **One sheet a room.** The game draws a room from one tile sheet; `one_sheet.lower` puts a mixed room on one, last of all.
+
+The bestiary's map (`tools/ff4_habitats.py`, a stage of the monsters', last of all) takes its places from the same ways in and its
+points out on the worlds from the remaster's own, with one more for each stretch of land the mod built.
 
 ## Maps (`tools/mod_maps.py`, 2026-12-09)
 

@@ -43,6 +43,7 @@ from functools import lru_cache
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import ff4_layout as FL  # noqa: E402
+import ff4_worlds  # noqa: E402
 import ff4snes as F4  # noqa: E402
 import snes_event_common as C  # noqa: E402
 import snes_native_scripts  # noqa: E402
@@ -1035,6 +1036,7 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     if added_points:
         extra["added_points"] = C.points_document(added_points)
     extra["world_arrivals"] = FE.world_arrivals(maps, extra.get("added_points", {}))
+    extra["native_flags"] = [[0, flag, switch] for switch, flag in (*ff4_worlds.STORY.values(), *ff4_worlds.BOOK.values())]
     if added:
         extra["added"] = added.document()
     if people:
