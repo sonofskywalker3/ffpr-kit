@@ -120,6 +120,14 @@ class Port(SnesPort):
             return 0
         return self.idm.item_content(snes_id)
 
+    def learned_ability(self, spell_list, snes_id):
+        """The ability row a character with this spell list learns the spell as."""
+        return self.idm.spell(snes_id)
+
+    def shop_ids(self):
+        """{SNES shop: PR product group}"""
+        return self.idm.shops
+
     def ability_of_spell(self, snes_id, min_score=7.0):
         pid = self.idm.spell(snes_id)
         if pid is None:
@@ -881,9 +889,17 @@ class Port(SnesPort):
                 items[i] = c
         import ff4_song_map as SM
         songs, sounds = SM.load()
+        # (a spell list belongs to the characters of the classes that use it)
+        slots = {c["props"]["class"]: self.idm.character(k) for k, c in enumerate(self.mod.characters())}
+        who = {}
+        for cls, lists in self.mod.class_spell_lists().items():
+            for k in lists:
+                if k is not None:
+                    who.setdefault(k, set()).update({slots.get(cls)} - {None})
         pkg = EV.package(mod, self.name, vanilla=van, own="all",
                          dialog_key=lambda key: dialogue_key(self.name, key), texts=self.composer.compose, parties=parties, items=items,
-                         songs=songs, sounds=sounds, ambience=SM.AMBIENCE)
+                         songs=songs, sounds=sounds, ambience=SM.AMBIENCE,
+                         spells=self.learned_ability, spell_lists={k: sorted(v) for k, v in who.items()}, shops=self.shop_ids())
         rom = EV.Rom(mod, van)
         pkg["dialect"] = "event_dialect.json"
         self.added_npcs(pkg["added"])

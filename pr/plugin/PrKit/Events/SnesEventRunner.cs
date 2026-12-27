@@ -93,6 +93,7 @@ namespace PrKit.Events
         static SnesEventState Fresh()
         {
             FieldTimers.Clear();     // (nor does a timer of the game played before go on)
+            FieldTint.Clear();       // (nor its color)
             var s = new SnesEventState(Dialect.BitCount, Dialect.WordCount);
             Initial(s, null);
             return s;
@@ -155,9 +156,11 @@ namespace PrKit.Events
             WorldReturn.Start(h);
             ItemEvents.Enable(h, loaded);      // items whose field use runs an event (package "item_events")
             NativeStoryFlags.Enable(h);        // the remaster's scenario flags for scenes the VM plays (package "native_flags")
+            FieldTint.Enable(h, loaded);       // an event's color over the room and not the people
+            TaughtSpells.Enable(h, loaded);    // a spell an event writes into a character's list, whoever is there
             NamingWindow.Enable(h);            // the field takes no input behind the window that names a character
             MissingActors.Enable(h, loaded);   // a translated scene's extra the room hasn't loaded is left out
-#if FF5_BUILD || FF6_BUILD
+#if FF4_BUILD || FF5_BUILD || FF6_BUILD
             FieldShops.Enable(h, loaded);
 #endif
             EnableForGame(h, loaded);
@@ -395,9 +398,9 @@ namespace PrKit.Events
         {
             Harness.Register("snesev", Command,
                 "snesev load <dialect.json> <package.json> | bits <hex> | bit <hex bit> [0|1] | answer <n ...> | run <address|event:number> [SNES map] | status | trace | " +
-                "route on|off [own <SNES map ...>] | talk <object id>|e<entity id> | objects | routed | here | from <SNES map> <x> <y> | stop | cores | state | host | positions [on|off] | items | useitem [content]: the kit's SNES event VM (paths from BepInEx/); " +
+                "route on|off [own <SNES map ...>] | talk <object id>|e<entity id> | objects | routed | here | from <SNES map> <x> <y> | stop | cores | renderers | state | host | positions [on|off] | items | useitem [content]: the kit's SNES event VM (paths from BepInEx/); " +
                 "run answers when the event starts, status says done or running (and where a PR script waits); route: the trigger router in the package's owned " +
-                "rooms (own adds rooms); here: which SNES map the room on the field stands for and why; from: the next room is chosen as if the party left that SNES cell for it; stop: end the VM's event and its PR script; cores: the interpreter's running cores; " +
+                "rooms (own adds rooms); here: which SNES map the room on the field stands for and why; from: the next room is chosen as if the party left that SNES cell for it; stop: end the VM's event and its PR script; cores: the interpreter's running cores; renderers: what the field draws, in sorting order, and its cameras; " +
                 "positions: where the field's actors stand (tilemap cells); on: each waited object queue's end and the event's end go into the trace; " +
                 "items: the package's item events (ItemEvents) and the last use; useitem: what the field item menu does for an item that runs a script (one taken, its script run), " +
                 "default the package's first item event; " +
@@ -510,6 +513,8 @@ namespace PrKit.Events
                         return Stop();
                     case "cores":
                         return "cores: " + InterpreterCores.Describe(false);
+                    case "renderers":
+                        return "renderers: " + RoomBackdrops.Renderers();
                     case "state":
                         return State == null ? "state: none" : "state " + State.Serialize();
                     case "walkable":

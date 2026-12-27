@@ -77,7 +77,7 @@ class Rooms:
     def ours(self, row):
         """The objects of a room row the port answers for: tied to an SNES trigger, or cut (the router starts none of
         their scripts)."""
-        return {t[6] for t in row.get("triggers", []) if t[6]} | set(row.get("cut", ()))
+        return {t[6] for t in row.get("triggers", []) if t[6]} | set(row.get("cut", ())) | set(row.get("gone", ()))
 
     def room(self, room):
         """(the room's own script's Result or None, the objects on the field, [(SNES map, row, unrouted objects)])
@@ -263,11 +263,11 @@ def _in_the_way(seed, r, m, x, y):
 def _for_another(seed, m, r):
     """{(kind, x, y, entry): entity} of the step triggers of room row r whose object stands on the cell of another
     trigger tied to it, and acts for that one alone (the porter's own rule: FrontEnd.untie_beside)."""
-    from .events import _kit
+    from .events import _kit, game_of
     plain = [t for t in r["triggers"] if len(t) == 7]
     row = dict(r, triggers=plain)
     objects = lambda room: [(o["layer"], o["type"], o["x"], o["y"], o["props"]) for o in seed.room_objects(room)]   # noqa: E731
-    C.FrontEnd.untie_beside({str(m): {"rooms": [row]}}, {m}, seed.pkg["entries"], objects, _kit().FE.walls)
+    C.FrontEnd.untie_beside({str(m): {"rooms": [row]}}, {m}, seed.pkg["entries"], objects, _kit(game_of(seed)).FE.walls)
     kept = {tuple(t[:4]) for t in row["triggers"]}
     return {tuple(t[:4]): t[6] for t in plain if tuple(t[:4]) not in kept and True in seed.met(r["name"], t[6])}
 

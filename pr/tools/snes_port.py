@@ -172,6 +172,7 @@ class SnesPort:
         self.out = out or os.path.join(PR_ROOT, "mods", name)
         self.mm = magicite.MagiciteMod(self.out, self.gd, keys_name=name.lower())
         self.report = {"mod": name, "game": game, "tables": {}, "skipped": [], "fits": {}, "text": {}}
+        self._levels = {}           # (_level's: what it read of each room)
 
     # --- what the event package adds to the rooms ---------------------------------------------------
     def added_npcs(self, added):
@@ -181,12 +182,10 @@ class SnesPort:
         import snes_event_common as SC
         for rows in added.values():
             rname = rows[0]["room"]
-            f = os.path.join(self.gd.root, *self._room_rel(rname), "entity_default.json")
-            group, rel = self._group_path(f)
-            have = self.mm.assets.get((group, rel))
-            doc = json.loads(have[1]) if have else json.load(open(f, encoding="utf-8"))
-            layer = next(l for l in doc["layers"] if l.get("type") == "objectgroup" or "objects" in l)
+            group, rel, doc = self._room_doc(rname, "entity_default.json")
+            first = next(l for l in doc["layers"] if l.get("type") == "objectgroup" or "objects" in l)
             for r in rows:
+                layer = self._level(rname, doc, r["x"], r["y"], first)
                 o = SC.npc_object(r["x"], r["y"], r["entity"], r["look"], 4, 0,
                                   f"PrKitNpc_{r['snes_map']}_{r['npc']}")
                 scene_actor = r["show_bit"] < 0
@@ -195,7 +194,10 @@ class SnesPort:
                         prop["value"] = 2      # talks: the router answers it (the SNES NPC's event)
                     elif prop["name"] == "collision" and scene_actor:
                         prop["value"] = False
-                layer["objects"] = [x for x in layer.get("objects", []) if x.get("id") != r["entity"]] + [o]
+                for l in doc["layers"]:
+                    if any(x.get("id") == r["entity"] for x in l.get("objects", [])):
+                        l["objects"] = [x for x in l["objects"] if x.get("id") != r["entity"]]
+                layer["objects"] = layer.get("objects", []) + [o]
             self.mm.asset(group, rel, doc)
             self.log(f"room {rname}: {len(rows)} NPC objects added")
 
@@ -204,10 +206,7 @@ class SnesPort:
         of the room's first arrival point (PointIn) at each cell, written into entity_default."""
         for rows in added.values():
             rname = rows[0]["room"]
-            f = os.path.join(self.gd.root, *self._room_rel(rname), "entity_default.json")
-            group, rel = self._group_path(f)
-            have = self.mm.assets.get((group, rel))
-            doc = json.loads(have[1]) if have else json.load(open(f, encoding="utf-8"))
+            group, rel, doc = self._room_doc(rname, "entity_default.json")
             layer, like = None, None
             for l in doc["layers"]:
                 for o in l.get("objects", []):
@@ -233,9 +232,36 @@ class SnesPort:
                         prop["value"] = self.ADDED_POINT_ENTITY_FIRST + r["point"]
                     elif prop["name"] == "direction" and "direction" in r:
                         prop["value"] = r["direction"]
-                layer["objects"].append(o)
+                on = self._level(rname, doc, r["x"], r["y"], layer)
+                on["objects"] = on.get("objects", []) + [o]
             self.mm.asset(group, rel, doc)
             self.log(f"room {rname}: {len(rows)} arrival points added")
+
+    def _room_doc(self, rname, fn):
+        """(group, path, document) of a PR room's file: the port's own copy when an earlier stage wrote one."""
+        f = os.path.join(self.gd.root, *self._room_rel(rname), fn)
+        group, rel = self._group_path(f)
+        have = self.mm.assets.get((group, rel))
+        if have:
+            return group, rel, json.loads(have[1])
+        with open(f, encoding="utf-8-sig") as src:
+            return group, rel, json.load(src)
+
+    def _level(self, rname, doc, x, y, other):
+        """The object layer of a room's entity file that something standing on cell (x, y) goes on. A room can have two or
+        three levels, each a collision layer with an object layer of the same name (GroundCollision, GroundObject): the
+        one that is open there, as for all the games' own arrival points and people. other: the layer where no level is
+        open there, or several."""
+        if rname not in self._levels:
+            try:
+                layers = self._room_doc(rname, "collision.json")[2]["layers"]
+            except FileNotFoundError:
+                layers = []
+            self._levels[rname] = [(l["name"].replace("Collision", "Object"), l["width"], l["data"]) for l in layers
+                                             if l.get("data") and l.get("width")]
+        at = [name for name, w, data in self._levels[rname]
+              if 0 <= x < w and 0 <= y * w + x < len(data) and data[y * w + x] != 1]
+        return next((l for l in doc["layers"] if len(at) == 1 and l["name"] == at[0]), other)
 
     def _room_rel(self, rname):
         """(group, path parts...) of a PR room's folder in the extracted data."""

@@ -237,7 +237,8 @@ class WholePort(Port):
         import ff4_events as EV
         rom = EV.Rom(self.mod.img.data, self.van.img.data)
         op = next(k for k, v in EV.OPS.items() if v[0] == "spell_learn")
-        return {(rom.code[pos + 1], rom.code[pos + 2]) for pos, o, _ in EV.FE.each_command(rom.code, rom.events, rom.dl) if o == op}
+        return ({(rom.code[pos + 1], rom.code[pos + 2]) for pos, o, _ in EV.FE.each_command(rom.code, rom.events, rom.dl) if o == op} |
+                {(k, s) for k, spells in rom.scene_lists().values() for s in spells})
 
     def kind_of_row(self, row):
         """The magic list a PR ability row belongs to, None for an enemy's."""
@@ -555,6 +556,8 @@ class WholePort(Port):
     FIST = 127                                          # and of a hand that strikes bare
     START_SPELLS = 100                                  # + the character row: the ability_random_group of what it knows at first
 
+    TWO_WEAPONS = 210                                   # the trait of who holds a weapon in each hand
+
     def port_characters(self):
         """Each character record whole: level, HP, MP, stats, EXP, what it holds (an empty place holds the PR's "nothing") and
         the spells it knows from the start (a group of ability_random_group, as the PR keeps them)."""
@@ -581,7 +584,12 @@ class WholePort(Port):
                     cid = self.BARE[k]
                 t.set(row, f"content_id{k}", cid)
             # what the PR gives a character besides spells (its command's helper) stays
-            mine = [a for a in known.get(int(t[row]["ability_random_group_id"]), ()) if ability[a]["ability_group_id"] == "0"]
+            mine = [a for a in known.get(int(t[row]["ability_random_group_id"]), ()) if ability[a]["ability_group_id"] == "0" and a != self.TWO_WEAPONS]
+            # a hand that may not hold what the record puts there is left out of the character's gear for good, and every
+            # screen that adds the hands up stops with an error: who fights with both needs the arm and the trait
+            t.set(row, "dominant_arm", p["rightHanded"] + 2 * p["leftHanded"])
+            if p["rightHanded"] and p["leftHanded"]:
+                mine.append(self.TWO_WEAPONS)
             for k in lists[p["class"]]:
                 if k is not None:
                     mine += [self.learned_ids[kinds[k], s] for s in spells[k]["initial"] if s not in (0, 255)]
@@ -1067,7 +1075,7 @@ class WholePort(Port):
     # --- shops ----------------------------------------------------------------------------------
     def port_shops(self):
         """Every shop's whole list on a product group: the PR's own of that shop, else SHOPS + its number."""
-        self.shop_groups = {k: self.pristine.shops.get(k) or SHOPS + k for k in range(len(self.mod.shops()))}
+        self.shop_groups = self.shop_ids()
         groups, t = self.mm.table("product_group"), self.mm.table("product")
         used = {}
         for i, r in t.rows.items():
@@ -1100,8 +1108,8 @@ class WholePort(Port):
         """One entry a monster the mod's own bestiary lists (`bestiary`, all without it) that is in one of its battles, in the
         ROM's order. An entry is a picture_book row on a line (group) of picture_book_group. A defeated monster with an entry on
         no line stops the battle's end (PictureBookUtility.GetGroupCounts), and Magicite can't take rows out: the PR's entries
-        left over go to the monsters in their eggs, counted with their own kind, then to a second row of an entry there is (only
-        its first is read)."""
+        left over go to the monsters in their eggs, counted with their own kind (one beaten in the shell too: PrKit's EggCount),
+        then to a second row of an entry there is (only its first is read)."""
         t, groups = self.mm.table("picture_book"), self.mm.table("picture_book_group")
         met = {m["snes"] for b in self.battles.values() for m in b["monsters"]}
         slots = [s for s in self.bestiary if s in met]
@@ -1159,6 +1167,12 @@ class WholePort(Port):
     # --- ties -----------------------------------------------------------------------------------
     def spell_row(self, slot):
         return self.idm.spells.get(slot)
+
+    def learned_ability(self, spell_list, snes_id):
+        return self.learned_ids.get((self.list_kinds().get(spell_list), snes_id))
+
+    def shop_ids(self):
+        return {k: self.pristine.shops.get(k) or SHOPS + k for k in range(len(self.mod.shops()))}
 
     def ability_of_spell(self, snes_id, min_score=0):
         return self.idm.spells.get(snes_id)

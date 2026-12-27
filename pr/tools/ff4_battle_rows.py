@@ -9,7 +9,6 @@ port_ff4's stage port_battle makes one BattleRows and hands it to the mod's own 
     b.function_group((38, 36), (41, 215))             the group of functions, found or made
     b.draw(1, [(ability, weight), ..])                what a random ability draws from (group None: a new one)
     b.command_sets({0x14: bane, ..})                  every character's commands from the ROM's table
-    b.hands()                                         which hand, or both, by the characters' records
     b.casts("21/BE40", range(1, 0x70), ..)            what weapons cast: {content: {"chance", "ability"}}
     b.switch("..", (0xD7, {"command": {27: {..}}}))   rows that differ once an event switch is set (PrKit/SwitchRows)
 
@@ -28,7 +27,6 @@ COMMANDS = {0x00: 1, 0x01: 3, 0x02: 7, 0x03: 8, 0x04: 9, 0x05: 10, 0x06: 11, 0x0
 # a command another one takes the place of for a while, right behind it in the PR's list: Hide - Return, Cover - Cease Cover
 FOLLOWS = {24: 58, 14: 57}
 COMMAND_SLOTS = 6
-TWO_WEAPONS = 210                    # the ability that lets its owner hold a weapon in each hand
 
 
 class BattleRows:
@@ -221,22 +219,6 @@ class BattleRows:
     def in_job(self, status, job, commands):
         """The character has these commands in that job, whatever the row says (PrKit/CommandLists)."""
         self.by_job.setdefault(str(status), {})[str(job)] = commands
-
-    def hands(self):
-        """Which hand holds the weapon, by the character's record: right 1, left 2, both 3; who fights with both has the PR's
-        trait for it among what they know from the start, and no one else."""
-        t, groups = self.table("character_status"), self.table("ability_random_group")
-        for slot, c in enumerate(self.port.mod.characters()):
-            status = self.port.idm.character(slot)
-            if status is None:
-                continue
-            both = c["props"]["rightHanded"] and c["props"]["leftHanded"]
-            self.set("character_status", status, dominant_arm=c["props"]["rightHanded"] + 2 * c["props"]["leftHanded"])
-            group = t.rows[status]["ability_random_group_id"] or "0"
-            knows = [(int(r["ability_id"]), 0) for r in groups.rows.values() if r["group_id"] == group != "0"]
-            if both != ((TWO_WEAPONS, 0) in knows):
-                now = knows + [(TWO_WEAPONS, 0)] if both else [k for k in knows if k[0] != TWO_WEAPONS]
-                t.set(status, "ability_random_group_id", self.draw(None, now) if now else 0)
 
     # --- commands' times --------------------------------------------------------------------------
     def wait(self, code, table="13/FE89"):
