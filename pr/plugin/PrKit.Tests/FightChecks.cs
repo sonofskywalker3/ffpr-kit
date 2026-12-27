@@ -1,0 +1,65 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.CompilerServices;
+using PrKit.Ff4;
+
+// PrKit/Ff4/SnesFightRules.cs against the figures of the ROM's own routine. ff4-fight-vectors.txt holds blows the
+// vanilla US Rev 1 routine struck, with the dice it rolled (tools/ff4_fight_vectors.py, which tells the columns); set
+// PRKIT_FF4_VECTORS to the file made from another ROM to check that one instead.
+static class FightChecks
+{
+    static string Vectors([CallerFilePath] string here = "") =>
+        Environment.GetEnvironmentVariable("PRKIT_FF4_VECTORS") is { Length: > 0 } own ? own
+            : Path.Combine(Path.GetDirectoryName(here), "ff4-fight-vectors.txt");
+
+    static int[] Numbers(string part) => part.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(int.Parse).ToArray();
+
+    static SnesFighter Flags(SnesFighter f, int bits)
+    {
+        bool On(int n) => (bits & 1 << n) != 0;
+        f.Blind = On(0); f.BackRow = On(1); f.FirstSlot = On(2); f.Berserk = On(3); f.Cursed = On(4); f.Small = On(5);
+        f.IgnoresRows = On(6); f.Jumping = On(7); f.Focused = On(8); f.Defending = On(9);
+        return f;
+    }
+
+    static void Eq<T>(T want, T got, string what)
+    {
+        if (!EqualityComparer<T>.Default.Equals(want, got)) throw new Exception($"{what}: {got}, expected {want}");
+    }
+
+    public static void Blows()
+    {
+        int n = 0;
+        foreach (var line in File.ReadLines(Vectors()))
+        {
+            n++;
+            var p = line.Split('|').Select(Numbers).ToArray();
+            var a = Flags(new SnesFighter { Attack = p[0][0], HitRate = p[0][1], Multiplier = p[0][2], CritRate = p[0][3], CritBonus = p[0][4] }, p[0][5]);
+            var t = Flags(new SnesFighter { Defense = p[1][0], EvadeRate = p[1][1], DefenseMultiplier = p[1][2] }, p[1][3]);
+            var dice = new Queue<int>(p[3]);
+            var blow = SnesFightRules.Fight(a, t, p[2][0], p[2][1], p[2][2], (_, _) => dice.Dequeue());
+            Eq($"{p[4][0]} {p[4][1]} {p[4][2]} {p[4][3]}", $"{blow.Landed} {blow.Evaded} {(blow.Critical ? 1 : 0)} {blow.Damage}", $"blow {n} ({line.Split('|')[0]})");
+            Eq(0, dice.Count, $"blow {n}: dice left");
+        }
+        if (n < 100) throw new Exception($"only {n} blows in the file");
+    }
+
+    public static void Sweeps()
+    {
+        Eq(1, SnesFightRules.SweepMultiplier(1, 8, false), "one hit, halved, is still one");
+        Eq(3, SnesFightRules.SweepMultiplier(7, 8, false), "under eight: half");
+        Eq(16, SnesFightRules.SweepMultiplier(8, 8, false), "from eight: twice");
+        Eq(14, SnesFightRules.SweepMultiplier(7, 8, true), "the strong: always twice");
+        Eq(7, SnesFightRules.SweepMultiplier(7, 0, false), "no rule: as it is");
+        Func<int, int, int> low = (a, _) => a, high = (_, b) => b;
+        Eq(800, SnesFightRules.Sweep(100, 16, 0, false, 9999, low), "attack x 16 / 2");
+        Eq(900, SnesFightRules.Sweep(100, 16, 0, false, 9999, high), "and up to one attack more");
+        Eq(225, SnesFightRules.Sweep(100, 16, 0, true, 9999, high), "a quarter");
+        Eq(0, SnesFightRules.Sweep(10, 1, 50, false, 9999, high), "no less than nothing");
+        Eq(14999, SnesFightRules.Sweep(255, 198, 0, false, 14999, low), "the limit");
+        Eq(99, SnesFightRules.StealChance(99, 60, 20), "steal: never sure");
+        Eq(1, SnesFightRules.StealChance(10, 5, 90), "nor hopeless");
+    }
+}

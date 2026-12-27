@@ -5,6 +5,12 @@ namespace PrKit
     public sealed partial class FeatureHost
     {
         partial void RegisterGameAi() => Ff4.SnesAiFf4.Register();
+
+        partial void StartGameHosts()
+        {
+            try { Ff4.SnesBattle.Start(Harmony); }
+            catch (System.Exception e) { Kit.Error($"[ff4battle] host: {e}"); }
+        }
     }
 }
 #endif

@@ -28,6 +28,7 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ff4_battle as FB  # noqa: E402
 import ff4_idmap as M4  # noqa: E402
 import ff4snes as F4  # noqa: E402
 import snes_pr_map as SM  # noqa: E402
@@ -41,8 +42,10 @@ SPELL_TEMPLATES = Path(PR_ROOT, "data", "ff4_spell_templates.json")
 
 
 class Port(SnesPort):
-    def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, read_font=True, combat=None):
+    def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, read_font=True, combat=None,
+                 battle=None):
         super().__init__(name, "ff4", gd, idmap or M4.load(), out, combat)
+        self.battle = battle             # the mod's own battle rules (ff4_battle.py)
         self.van = F4.Game(vanilla_data if vanilla_data is not None else open(F4.vanilla_rom_path(), "rb").read())
         self.mod = F4.Game(mod_data, self.van.rip)
         fingerprint = hashlib.sha256(self.mod.img.data).hexdigest()
@@ -733,9 +736,17 @@ class Port(SnesPort):
 
     # --- all ------------------------------------------------------------------------------------
     STAGES = ("add_items", "port_items", "port_spells", "port_monsters", "port_formations", "port_encounters",
-              "port_shops", "port_characters", "port_learning", "port_levels", "port_names", "port_dialogue", "port_ai")
+              "port_shops", "port_characters", "port_learning", "port_levels", "port_names", "port_dialogue", "port_ai",
+              "port_battle")
     WRITE_STAGES = ("port_events", "port_maps", "port_engine", "write_ai")
     vanilla_rom_path = staticmethod(F4.vanilla_rom_path)
+
+    def port_battle(self):
+        """The mod's battle rules for the kit's hosts: "ff4_battle" in combat.json (ff4_battle.py)."""
+        rules = FB.settings(self, self.battle)
+        if rules:
+            self.combat_settings = {**(self.combat_settings or {}), "ff4_battle": rules}
+            self.report["ff4_battle"] = sorted(rules)
 
     def write_ai(self):
         with open(os.path.join(self.out, "snes_ai.json"), "w", encoding="utf-8", newline="\n") as f:

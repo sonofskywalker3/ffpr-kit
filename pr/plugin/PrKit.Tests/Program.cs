@@ -74,6 +74,8 @@ static class Program
         Test("spell effects: hits, targets, statuses and amounts by the rules", SpellEffectChecks.Math);
         Test("damage increments: the attacker's bonuses summed", SpellEffectChecks.Increments);
         Test("SNES dice: the faces of one number, a pair and three alike", SpellEffectChecks.Dice);
+        Test("FF IV: a blow's arithmetic, against the ROM's routine", FightChecks.Blows);
+        Test("FF IV: the attack on every monster, and a thief's chance", FightChecks.Sweeps);
         Test("SNES morph selectors: revealed slots and valid pairs", SnesMorphSelectors);
         Test("SNES AI: target a member just revealed by the same script", SnesRevealTargets);
         Test("SNES AI: a formation change, animation commands, a free cell", SnesFormationChange);

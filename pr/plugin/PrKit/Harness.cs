@@ -547,6 +547,9 @@ namespace PrKit
             HarnessFixture.Register();
             WeaponProcProbe.Register();
 #endif
+#if FF4_BUILD || FF5_BUILD
+            BattleProbes.Register();   // (an FF VI plugin asks for them: Ff6.HarnessBattle)
+#endif
             Add("autobattle", a => a.Length > 0 && a[0] == "off" ? AutoBattleOff() : AutoBattle(), "autobattle [off]: this battle in Active mode on " +
                 "auto battle (a headless battle in Wait mode waits for party menus nobody answers); the monsters keep their HP. off: the " +
                 "party's menus again (the battle mode stays)");
