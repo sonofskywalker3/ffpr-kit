@@ -41,5 +41,9 @@ namespace PrKit.Ff6
         // the act misses: it is the mod's Suplex and the target is a monster on the mod's list
         public static bool Misses(int abilityId, int monsterId, ICollection<int> noSuplex, int suplexAbility = SuplexAbility)
             => abilityId == suplexAbility && monsterId > 0 && noSuplex != null && noSuplex.Contains(monsterId);
+
+        // the act can't miss: the mod's Suplex on a monster off the list (it can't be dodged)
+        public static bool Hits(int abilityId, int monsterId, ICollection<int> noSuplex, int suplexAbility = SuplexAbility)
+            => abilityId == suplexAbility && monsterId > 0 && (noSuplex == null || !noSuplex.Contains(monsterId));
     }
 }

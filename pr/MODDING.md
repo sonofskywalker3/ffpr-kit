@@ -1671,7 +1671,12 @@ by its graphics pointer, not its pixels) for an input with no graphics.
   functions in a battle. `SnesSuplexRules.cs` (game-free, PrKit.Tests): `VanillaNoSuplex` (159 PR ids: 146 named
   monsters and 13 unnamed slots; `tests/test_snes_rules.py` checks it against the US ROM) and `Misses()`. A mod that
   changes the bit lists its own from its ROM: `[idmap.monster(e.id) for e in ff6snes.enemies(rom) if e.raw[19] & 4]`.
-  WC uses vanilla's list (WC never changes the bit); Beyond Chaos doesn't need it (its suplexwrecks clears the bit).
+  WC uses vanilla's list (WC never changes the bit).
+  The PR's Suplex also always misses some monsters the SNES lets it hit (`BattleBasicFunction.IsFixedMiss`): a
+  postfix lifts that for the mod's Suplex on a monster off the list, unless the target can't be reached (Vanish and
+  the like). A mod whose seed gives other commands the same Suplex names them in `Copies`; one whose seed clears the
+  bit on every monster answers `Everyone` (Beyond Chaos: `suplexwrecks`). `skillhits <ability> [n]` in the harness
+  counts the game's own hit check on each monster of a battle, with the hooks on.
 - **A mod's own ATB: Speed Balance, Quickfill, time held for actions, locked battle settings** (2026-11-21, for
   Brave New World; all off unless a mod turns them on; vanilla's numbers stay the defaults):
   `SnesAtbRules` takes a mod's multipliers and biases (`NormalK/HasteK/SlowK`, `CharBias`, `MonsterBias`,
