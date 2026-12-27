@@ -37,6 +37,9 @@ namespace PrKit
             }
         }
 
+        // whether anybody's copy asks the rate: this one, or another plugin's in the same game
+        public static bool Shared => Available || AppDomain.CurrentDomain.GetData(RateKey) is Func<float>;
+
         // a test's own switch (the harness's `fights random`): no step starts a battle, or the setting's rate again
         static object rateBefore;
         static bool silenced;

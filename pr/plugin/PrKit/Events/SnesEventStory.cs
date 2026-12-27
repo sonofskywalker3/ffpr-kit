@@ -60,7 +60,7 @@ namespace PrKit.Events
         static readonly (string Word, int X, int Y, string Key)[] Sides =
             { ("below", 0, 1, "up"), ("above", 0, -1, "down"), ("right", 1, 0, "left"), ("left", -1, 0, "right") };
 
-        static FieldController Field => UnityEngine.Object.FindObjectOfType<global::FieldMap>()?.fieldController;
+        static FieldController Field => FieldMaps.Controller;
         static int Riding => SnesEventRunner.Host.Quantity(null, "riding") ?? 0;
         static bool Playing => phase != Phase.Idle && phase != Phase.Done;
 
@@ -163,8 +163,12 @@ namespace PrKit.Events
             var o = SnesEventRunner.Origin(fc);
             var field = fc.Cast<Last.Map.IMapAccessor>();
             float z = MapRouteSearcher.EntityWorldPositionToCellPosition(field, fc.player).z;
-            var way = MapRouteSearcher.Search(field, new Vector3(from.X - o.X, from.Y - o.Y, z), new Vector3(to.X - o.X, to.Y - o.Y, z), true);
-            return way == null || way.Count == 0 ? -1 : way.Count;
+            try
+            {
+                var way = MapRouteSearcher.Search(field, new Vector3(from.X - o.X, from.Y - o.Y, z), new Vector3(to.X - o.X, to.Y - o.Y, z), true);
+                return way == null || way.Count == 0 ? -1 : way.Count;
+            }
+            catch (Exception) { return -1; }        // (a world map, or a cell off the room's edge: its search throws)
         }
 
         // `snesev way X,Y [X,Y ...]`: from the party's cell to each of these: the steps onto it, and to the nearest cell
@@ -353,6 +357,14 @@ namespace PrKit.Events
                 if (who == null) { Fail("absent " + target); return; }
                 if (!SnesEventWalker.Shows(who)) { Fail("hidden " + target); return; }
                 cell = SnesEventRunner.CellOf(fc, who.transform.position);
+            }
+            // (a tile some object of the room answers for: the step goes onto that one)
+            else if (cell is { } tile && SnesEventRouter.ObjectOf(tile.X, tile.Y) is >= 0 and var own &&
+                     fc.entityList.ToArray().FirstOrDefault(e => e?.Property != null && e.Property.EntityId == own) is { } stands_)
+            {
+                who = stands_;
+                cell = SnesEventRunner.CellOf(fc, who.transform.position);
+                lines.Add($"e{own} at {cell.Value.X},{cell.Value.Y} answers for it");
             }
             bool walk = target[0] == 'c' || who != null && who.TryCast<EventTriggerEntity>() != null;
             Plan(fc, cell.Value, walk);

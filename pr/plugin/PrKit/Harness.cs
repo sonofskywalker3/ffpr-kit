@@ -1011,7 +1011,7 @@ namespace PrKit
             // warps sent in its opening then fired at the 20 s cap, mid-scene, and map 112's own script never let go
             // (a QA run, 2026-11-21), where a warp sent at once had always come up clean. So those warp at once.
             if (InBattle && !StaleBattle()) return "a battle";
-            if (Object.FindObjectOfType<global::FieldMap>() == null) return "no field map";
+            if (FieldMaps.Current == null) return "no field map";
             var st = FieldState();
             if (st == SubSceneManagerMainGame.State.ChangeMap || st == SubSceneManagerMainGame.State.FieldReady ||
                 st == SubSceneManagerMainGame.State.Init)
@@ -1031,11 +1031,15 @@ namespace PrKit
         {
             try
             {
-                var mg = Object.FindObjectOfType<MainGame>();
+                // (kept: a search of every object takes 30 ms and more on a test machine, and the steps that ask each frame
+                // ran the game at 5 frames a second)
+                var mg = mainGame != null && mainGame.gameObject.activeInHierarchy ? mainGame : mainGame = Object.FindObjectOfType<MainGame>();
                 return mg == null ? (SubSceneManagerMainGame.State?)null : mg.CurrentState<SubSceneManagerMainGame.State>();
             }
             catch (Exception e) { Hooks.WarnOnce("harness-field-state", e); return null; }
         }
+
+        static MainGame mainGame;
 
         // resolution: a launch's -screen-width/-height doesn't hold (the game sets its window from its own config as it
         // starts, 2026-12-10), so the size asked is set again whenever the game's differs (every half second at most)
