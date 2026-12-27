@@ -44,6 +44,9 @@ FOUND = {(True, False): "S0005_999_a_02", (False, False): "S0005_999_a_01", (Tru
 MONSTERS = "S0005_999_a_05"
 BESIDE = 1              # cells between a trigger and the PR's door for it
 OPEN, SHUT = 0, 1
+SHUT_DOOR = {"accept_action_direction": 15, "action_id": 0, "affected": True, "asset_id": 0, "birdview_puppet": False, "collision": True,
+             "confirm_landing": False, "direction": 0, "flight_altitude_ratio": 1, "gimmick": True, "interactive_icon_type": 0, "link_object_id": 0,
+             "message_key": "", "script_id": 0, "se_id": 0, "visible_minimap": False}       # what stands in a secret door
 
 
 def props(o):
@@ -53,6 +56,21 @@ def props(o):
 def typed(values):
     kind = lambda v: "bool" if isinstance(v, bool) else "string" if isinstance(v, str) else "float" if isinstance(v, float) else "int"  # noqa: E731
     return [{"name": k, "type": kind(v), "value": v} for k, v in sorted(values.items())]
+
+
+def command(mnemonic, ints=(), floats=(), texts=(), label=""):
+    """One instruction of a script of the game's."""
+    fill = lambda v, zero: list(v) + [zero] * (8 - len(v))  # noqa: E731
+    return {"label": label, "mnemonic": mnemonic, "operands": {"iValues": fill(ints, 0), "rValues": fill(floats, 0.0), "sValues": fill(texts, "")},
+            "type": 1, "comment": ""}
+
+
+def script_doc(name, *blocks):
+    """A script file: `blocks` of commands, the first of each labelled; the main one, and those it calls."""
+    starts = [sum(map(len, blocks[:k])) for k in range(len(blocks))]
+    return {"Mnemonics": [c for block in blocks for c in block], "SystemFlag": {"SkipInitialize": 0},
+            "Segments": [{"Label": block[0]["label"], "EntryPoint": at, "Count": len(block)} for at, block in zip(starts, blocks)],
+            "ScriptLocal": [], "ScriptLocalValue": [], "Animations": [], "Name": name, "Title": {"main": "", "sub": ""}}
 
 
 def walk(layers):
@@ -403,7 +421,8 @@ class MapPort:
 
     def build(self, m):
         """Map m drawn whole: its rooms (one, or one for each place that leads into it)."""
-        built = self.learned.build(self.rooms, m, keep=[at for at, last in self.world.backs(m) if at != last])
+        built = self.learned.build(self.rooms, m, keep=[at for at, last in self.world.backs(m) if at != last] +
+                                   [at for at in self.world.arrivals[m] if max(at) < FR.SIZE])       # (a scene's party on a wall too)
         copies, rows = self.world.copies(m), []
         for k, source in enumerate(copies):
             room = self.new_room(m, built.like)
@@ -797,18 +816,38 @@ class MapPort:
     def trap(self, room, entity, party, script):
         """The script of a chest with monsters in it, as the remaster's: a word, the fight, and what the chest holds after."""
         name = self.mm.table("script").rows[script]["script_name"] if script else f"sc_t_{room.name[4:]}_{entity}"
-        def command(mnemonic, ints=(), floats=(), texts=(), label=""):
-            fill = lambda v, zero: list(v) + [zero] * (8 - len(v))  # noqa: E731
-            return {"label": label, "mnemonic": mnemonic, "operands": {"iValues": fill(ints, 0), "rValues": fill(floats, 0.0), "sValues": fill(texts, "")},
-                    "type": 1, "comment": ""}
-        def doc(name, *commands):
-            return {"Mnemonics": [command("Nop", label="Main"), *commands, command("Exit")], "SystemFlag": {"SkipInitialize": 0},
-                    "Segments": [{"Label": "Main", "EntryPoint": 0, "Count": 2 + len(commands)}], "ScriptLocal": [], "ScriptLocalValue": [],
-                    "Animations": [], "Name": name, "Title": {"main": "", "sub": ""}}
+        doc = lambda name, *commands: script_doc(name, [command("Nop", label="Main"), *commands, command("Exit")])  # noqa: E731
         first = doc(name, command("Msg", texts=[MONSTERS]), command("Encount", ints=[party], texts=[name + "_after"]))
         first["SystemFlag"]["KeepPlayerPuppet"] = 1
         self.script(room, name + "_after", doc(name + "_after", command("FadeIn", ints=[255], floats=[.7]), command("TreasureBox", ints=[entity, 1])))
         return self.script(room, name, first, row=True)
+
+    def secret_doors(self, m):
+        """The shut doors an event opens, in a room drawn anew, as the remaster's: the cells of the door are walked on, an object
+        shuts them, and a script takes it away and swings the door's picture open (E.door_scripts finds that for the event)."""
+        bg1 = self.rooms.cells(m)[0]
+        for _pid, name, dx, dy in self.place[m]:
+            room = self.room(name)
+            for lay, _o, p, (x, y) in room.objects(REGION) if room.new else ():
+                if not (0 <= x - dx < SIZE and 0 <= y - dy < SIZE) or bg1[y - dy][x - dx] & 0x7F != E.SECRET_DOOR:
+                    continue
+                grid = room.grids()[lay.removesuffix("Object")]
+                room.touched.add("collision")
+                for at in ((x, y), (x, y + 1)):
+                    grid["data"][at[1] * grid["width"] + at[0]] = OPEN
+                shut = room.add(SPOT, (x, y + 1), dict(SHUT_DOOR), layer=lay, name="Shut", px=(x * CELL, (y + 2) * CELL, CELL, CELL, 2025))
+                script = f"sc_s_{room.name[4:]}_{shut['entity_id']}"
+                parts = [[command("Hide")], [command("PlayAnim")]]
+                body = [command("Nop", label="open"), *(command("SetPuppet", [k, who, 0]) for k, who in enumerate((shut["entity_id"], p["entity_id"]))),
+                        command("ExecPuppet"), command("Return")]
+                main = [command("Nop", label="Main"), command("PlaySE", [E.DOOR_SE, 1, 2]), command("Call", [4]), command("Exit")]
+                for k, part in enumerate(parts):
+                    body[1 + k]["operands"]["iValues"][2] = len(main) + len(body)
+                    body += [command("Nop", label=f"open_{k}"), *part, command("Exit")]
+                doc = script_doc(script, main, body)
+                doc["SystemFlag"].update(KeepPlayerPuppet=1, KeepBadStatusVisual=1)
+                self.script(room, script, doc, row=True)
+                self.stats["secret doors"] += 1
 
     def saves(self, m):
         """A save point on every tile that is one."""
@@ -886,6 +925,7 @@ class MapPort:
             if not first:
                 continue
             self.decorate(m, None if how == "build" else cells)
+            self.secret_doors(m)
             self.put_chests(m)
             self.saves(m)
         for room in [f for f in self.files.values() if not f.new]:
@@ -913,7 +953,9 @@ class MapPort:
             base = f"{RES}/{room.folder}/{room.name}"
             docs = {part: room.docs[part] for part in room.touched if part in room.docs}
             for name, doc in {**docs, **room.scripts}.items():
-                self.mm.asset(room.group, f"{base}/{name}.json", json.dumps(doc, ensure_ascii=False, separators=(",", ":")))
+                text, theirs = json.dumps(doc, ensure_ascii=False, separators=(",", ":")), os.path.join(room.source or "", name + ".json")
+                if room.new or not os.path.exists(theirs) or open(theirs, encoding="utf-8").read() != text:     # (never the game's own file)
+                    self.mm.asset(room.group, f"{base}/{name}.json", text)
             if not docs:
                 continue
             folder = folders[room.name] = os.path.join(shelf, room.name)

@@ -10,20 +10,18 @@ namespace PrKit
     // math on BG1 and BG2, not on the objects), as FF IV's event command F9 does. The PR's own ColorFade lays a color over
     // the whole picture, people too.
     //
-    // The people are drawn between the tile layers (their bodies at render queue 2455, the see-through tiles at 2456), so
-    // nothing laid over the picture leaves them out. The tiles' own textures give the color away instead: each layer's
-    // material gets a copy of its texture less the color, clamped at 0, made with the blend factors that the engine's own
-    // color shader has: inverted, the color added, inverted back. The pictures of doors and torches, which are sprites, take
-    // the nearest multiplied color. Where no layer has a texture of its own (a world map), three rectangles do the same to
-    // the whole view.
+    // The people are drawn between the tile layers: render queue 2450-2453 the ground, its water, shadows, doors and
+    // torches, 2455 the people's bodies, 2456 the tiles that hide them. So three rectangles over the whole view, drawn at
+    // 2454, take the color from all that lies under the people, clamped at 0, with the blend factors that the engine's own
+    // color shader has: inverted, the color added, inverted back. (One queue draws the near ones first: that is their
+    // order.) The layers above the people get a copy of their texture less the color, made the same way.
     //
     //   KIT:tint toggle <red> <green> <blue> <level 0-31> <frames a level>       a script command; it is done when the
     //       color is there. Colors: not 0 takes that color down. With a tint on, any toggle takes it off again.
     public static class FieldTint
     {
         public const string Command = "KIT:tint";
-        const int FirstQueue = 2470, Layer = 9;      // a layer the field's camera draws and the minimap's doesn't
-        const int ThingQueue = 2453;                 // where the engine draws a room's doors, chests and torches
+        const int Queue = 2454, PeopleQueue = 2455, Layer = 9;      // a layer the field's camera draws and the minimap's doesn't
 
         public sealed class Tint
         {
@@ -47,7 +45,6 @@ namespace PrKit
         static readonly Dictionary<IntPtr, Tiles> textures = new Dictionary<IntPtr, Tiles>();                 // by the game's texture
         static readonly Dictionary<IntPtr, (Material Of, Texture Was)> materials = new Dictionary<IntPtr, (Material, Texture)>();
         static readonly HashSet<IntPtr> ours = new HashSet<IntPtr>();        // the copies
-        static readonly Dictionary<IntPtr, (SpriteRenderer Of, Color Was)> things = new Dictionary<IntPtr, (SpriteRenderer, Color)>();
         static int sought = -1000;
         static (int, int) soughtOn;
 
@@ -130,13 +127,13 @@ namespace PrKit
                 var less = new Color(on && Now.Red ? c : 0, on && Now.Green ? c : 0, on && Now.Blue ? c : 0, 0);
                 if (on) { Seek(); Paint(less); }
                 else GiveBack();
-                bool over = on && materials.Count == 0;
-                if (root.activeSelf != over) root.SetActive(over);
-                if (on) Status = over ? $"over {camera.name}" : $"{materials.Count} layers on {textures.Count} textures, {things.Count} things";
-                if (!over) return;
+                if (root.activeSelf != on) root.SetActive(on);
+                if (!on) return;
+                Status = $"under the people of {camera.name}, {materials.Count} layers above them";
                 layers[1].material.SetColor("_Color", less);
-                var at = camera.transform.position;
-                root.transform.position = new Vector3(at.x, at.y, at.z + Mathf.Max(camera.nearClipPlane + 1, 10));
+                var at = camera.transform;
+                float near = camera.nearClipPlane, deep = camera.farClipPlane - near;
+                for (int i = 0; i < 3; i++) layers[i].transform.position = at.position + at.forward * (near + deep * Depths[i]);
             }
             catch (Exception e)
             {
@@ -147,6 +144,7 @@ namespace PrKit
             }
         }
 
+        static readonly float[] Depths = { 0.004f, 0.06f, 0.9f };      // (far enough apart to be told from each other)
         static int failures;
 
         // what the field's camera draws, by kind: how many, and how many of them give the color away
@@ -155,6 +153,7 @@ namespace PrKit
             if (camera == null) { cameraSought = -1000; camera = Find(); }
             if (camera == null) return "tint parts: no field camera";
             var kinds = new SortedDictionary<string, (int All, int Tinted)>(StringComparer.Ordinal);
+            bool on = root != null && root.activeSelf;
             foreach (var r in Object.FindObjectsOfType<Renderer>())
             {
                 if (r == null || !r.enabled || !r.isVisible || !Drawn(r)) continue;
@@ -162,15 +161,15 @@ namespace PrKit
                 var sprite = r.TryCast<SpriteRenderer>();
                 string name = r.name, tex = sprite != null ? "a sprite" : m != null && m.HasProperty("_MainTex") && m.mainTexture != null ? m.mainTexture.name : "-";
                 string color = sprite != null ? sprite.color.ToString() : m != null && m.HasProperty("_Color") ? m.color.ToString() : "-";
-                string kind = $"queue {m?.renderQueue ?? -1} {r.GetIl2CppType().Name} {new string(name.Where(c => !char.IsDigit(c)).ToArray())} | {m?.shader?.name} | {tex} | {color}";
-                bool tinted = m != null && materials.ContainsKey(m.Pointer) || sprite != null && things.ContainsKey(sprite.Pointer);
+                string kind = $"queue {m?.renderQueue ?? -1} order {r.sortingLayerID}/{r.sortingOrder} z {r.transform.position.z:0.#} {r.GetIl2CppType().Name} {new string(name.Where(c => !char.IsDigit(c)).ToArray())} | {m?.shader?.name} | {tex} | {color}";
+                bool tinted = m != null && (materials.ContainsKey(m.Pointer) || on && m.renderQueue < Queue);
                 kinds.TryGetValue(kind, out var n);
                 kinds[kind] = (n.All + 1, n.Tinted + (tinted ? 1 : 0));
             }
             return "tint parts:\n" + string.Join("\n", kinds.Select(k => $"  {k.Key}: {k.Value.All}, tinted {k.Value.Tinted}"));
         }
 
-        // the room's tile layers and its things that are no people, as they come
+        // the room's tile layers above the people, as they come
         static void Seek()
         {
             var map = (FieldMaps.Active?.MapId ?? -1, FieldMaps.Active?.Revision ?? -1);
@@ -181,14 +180,10 @@ namespace PrKit
             foreach (var t in textures.Values) t.Colors = null;             // (somebody may have painted the game's anew)
             foreach (var r in Object.FindObjectsOfType<MeshRenderer>())
             {
-                var m = r != null && Drawn(r) && (r.name.Contains("Layer_") || r.name == "VisualInstance") ? r.sharedMaterial : null;
-                if (m != null && !materials.ContainsKey(m.Pointer) && m.HasProperty("_MainTex") && m.mainTexture != null)
+                var m = r != null && Drawn(r) && r.name.Contains("Layer_") ? r.sharedMaterial : null;
+                if (m != null && m.renderQueue > PeopleQueue && !materials.ContainsKey(m.Pointer) && m.HasProperty("_MainTex") && m.mainTexture != null)
                     materials[m.Pointer] = (m, m.mainTexture);
             }
-            if (materials.Count == 0) return;
-            foreach (var s in Object.FindObjectsOfType<SpriteRenderer>())
-                if (s != null && s.name == "VisualInstance" && Drawn(s) && s.sharedMaterial?.renderQueue == ThingQueue && !things.ContainsKey(s.Pointer))
-                    things[s.Pointer] = (s, s.color);
         }
 
         static bool Drawn(Renderer r) => (camera.cullingMask >> r.gameObject.layer & 1) != 0;      // (not the minimap's)
@@ -219,8 +214,6 @@ namespace PrKit
                 for (int i = 0; i < 3; i++) Graphics.Blit(Texture2D.whiteTexture, t.Less, layers[i].material);
             }
             RenderTexture.active = target;
-            foreach (var (s, was) in things.Values)
-                if (s != null) s.color = new Color(was.r * (1 - less.r), was.g * (1 - less.g), was.b * (1 - less.b), was.a);
         }
 
         // the game's own textures and colors again
@@ -228,8 +221,6 @@ namespace PrKit
         {
             foreach (var (m, was) in materials.Values)
                 if (m != null && m.mainTexture is { } now && ours.Contains(now.Pointer)) m.mainTexture = was;
-            foreach (var (s, was) in things.Values)
-                if (s != null) s.color = was;
             foreach (var t in textures.Values)
                 if (t.Less != null) { t.Less.Release(); Object.Destroy(t.Less); }
             Forget();
@@ -239,7 +230,6 @@ namespace PrKit
         {
             materials.Clear();
             textures.Clear();
-            things.Clear();
             ours.Clear();
             soughtOn = (-1, -1);
         }
@@ -269,7 +259,7 @@ namespace PrKit
                 go.transform.localScale = new Vector3(4000, 4000, 1);
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = Sprite.Create(white, new Rect(0, 0, white.width, white.height), new Vector2(0.5f, 0.5f), white.width);
-                var m = new Material(shader) { renderQueue = FirstQueue + i, hideFlags = HideFlags.HideAndDontSave };
+                var m = new Material(shader) { renderQueue = Queue, hideFlags = HideFlags.HideAndDontSave };
                 m.SetInt("_ZTest", 8);                          // always
                 m.SetInt("_ZWrite", 0);
                 m.SetInt("_Cull", 0);

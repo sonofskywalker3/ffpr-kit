@@ -69,7 +69,8 @@ namespace PrKit
                 foreach (var ability in spells)
                     if (!known.Contains(ability) && !refused.Contains((c.characterStatusId, ability)))
                     {
-                        bool ok = new OwnedCharacterClient().LearningAbility(c.Id, ability);
+                        // (FF IV's own answer is no for a spell it has just added: the character's list tells)
+                        bool ok = new OwnedCharacterClient().LearningAbility(c.Id, ability) || HarnessFixture.Learned(c).Contains(ability);
                         if (!ok) refused.Add((c.characterStatusId, ability));
                         Kit.Info($"[kit] {Command}: character {c.characterStatusId} learns {ability}{(ok ? "" : ": the game won't have it")}");
                     }
