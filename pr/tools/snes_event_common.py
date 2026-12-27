@@ -650,14 +650,14 @@ class FrontEnd:
         w = layers[0]["width"] if layers else 1
         return frozenset((i % w, i // w) for i, v in enumerate(zip(*(lay["data"] for lay in layers))) if set(v) == {WALL})
 
-    def landing(self, rows, dest, x, y, added, facing=None, size=None):
+    def landing(self, rows, dest, x, y, added, facing=None, size=None, closed=False):
         """[PR map id, arrival point, SNES map] of a warp to SNES map `dest`'s cell (x, y), on that very cell: a scene
         goes on from where the party stands, so the game's nearest arrival point won't do. rows: the map's PR rooms (the
         package's room rows), the first that draws the cell taken; None where none does. A point of the room on the
         cell that faces the way the party arrives is used as it is, else one is added: added {(PR map id, room): [(point
         id, x, y, SNES map, direction or None)]} is the port's list for all its warps. A cell the PR closed beside an
-        open one is a doorstep it moved: the open one is taken (the player may go on from there). size: a room's
-        (width, height), where it isn't the game's."""
+        open one is a doorstep it moved: the open one is taken (the player may go on from there), unless nobody walks there
+        on the SNES either (closed: a scene puts the party there). size: a room's (width, height), where it isn't the game's."""
         for r in rows:
             at = row_cell(r, x, y)
             w, h = size or self.g.room_size(r["name"])
@@ -666,7 +666,7 @@ class FrontEnd:
             if at is None or not (0 <= at[0] < w and 0 <= at[1] < h):
                 continue
             pts, walls = self.points(r["name"]), () if size else self.walls(r["name"])
-            if at in walls:
+            if at in walls and not closed:
                 spots = {(q[1], q[2]) for q in pts}
                 near = [(abs(ax) + abs(ay), c not in spots, c) for ax in range(-DOORSTEP, DOORSTEP + 1)
                         for ay in range(-DOORSTEP, DOORSTEP + 1) if abs(ax) + abs(ay) <= DOORSTEP
