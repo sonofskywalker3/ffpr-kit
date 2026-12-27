@@ -30,7 +30,7 @@ import script_machine as M  # noqa: E402
 import snes_maps as SM  # noqa: E402
 from prkit import room_walk as W  # noqa: E402
 
-PARTY = -1001
+PARTY, CAMERA = -1001, 0
 PERSON, DOOR, TILE = 6, W.GOTO_MAP, 2
 JOINS, LEAVES, WAITS = "メンバー加入：", "メンバー離脱：", "控えに移動："
 VISITS = 768                        # the last quarter of the scenario flags: where one has been, what was heard
@@ -82,7 +82,8 @@ def _beat(steps):
 
 def moves(ms, entry):
     """What a puppet's instructions do with where it is: [("to" or "by", x or None, y or None), ("at", another's entity id,
-    None), ("layer", n, None)], and whether it is hidden in the end (None: as before)."""
+    None), ("column" or "row", an entity's id, how far from it), ("layer", n, None)], and whether it is hidden in the end
+    (None: as before)."""
     out, hidden = [], None
     for m in ms[entry + 1:]:
         mn, v = m["mnemonic"], m["operands"]["iValues"]
@@ -91,15 +92,18 @@ def moves(ms, entry):
         if mn == "Move":
             out.append(("by", STEP[v[0]][0] * v[1], STEP[v[0]][1] * v[1]))
         elif mn == "SetPos":
-            if v[3] == 1 and v[4]:
+            if v[3] == 1:
                 out.append(("at", v[4], None))
             out.append(("by" if v[3] == 1 else "to", v[0], v[1]))
-        elif mn == "Lerp":
+        elif mn in ("Lerp", "Route"):
             out.append(("to", v[0], v[1]))
-        elif mn == "MoveTo" and v[1] == 0:
+        elif mn == "MoveTo" and v[1]:
+            out.append(("row" if v[0] == 1 else "column", v[2], v[3]))
+        elif mn == "MoveTo":
             out.append(("to", None, v[2]) if v[0] == 1 else ("to", v[2], None))
-        if mn in ("SetPos", "Lerp") and v[2] and (mn == "Lerp" or v[3] == 0):
-            out.append(("layer", v[2] - 1, None))
+        layer = v[2] if mn in ("SetPos", "Lerp", "Route") else v[3] if mn == "MoveTo" and v[1] == 0 else 0
+        if layer:
+            out.append(("layer", layer - 1, None))
         if mn in ("Hide", "Show"):
             hidden = mn == "Hide"
     return out, hidden
@@ -228,7 +232,7 @@ class StoryWalk:
             at.people[iv[0]] = (cell, hidden, _beat(steps)) if iv[2] and steps else (steps[-1] if steps else cell, hidden, None)
 
         def where(entity):
-            if entity == PARTY:
+            if entity == PARTY or entity == CAMERA and CAMERA not in at.people:
                 return at.cell[1:]
             return at.people.get(entity, NOWHERE)[0] or next(
                 (W.cells(o)[0] for _, o, p in self.room(at.room, at.layers, {}).objects if p.get("entity_id") == entity), None)
@@ -240,7 +244,11 @@ class StoryWalk:
                 if how == "layer":
                     at.cell = (x, *at.cell[1:]) if entity == PARTY else at.cell
                 elif how == "at":
-                    cell = where(x)
+                    cell = cell if x == entity else where(x)
+                elif how in ("column", "row"):
+                    there = where(x)
+                    if cell and there:
+                        cell = (there[0] + y, cell[1]) if how == "column" else (cell[0], there[1] + y)
                 elif how == "to":
                     old = cell or (x, y)
                     cell = (old[0] if x is None else x, old[1] if y is None else y)
@@ -271,6 +279,7 @@ class StoryWalk:
         fights, other rooms, their own scripts. -> (At, [what was asked], [(room, script)])"""
         start = at if isinstance(at, At) else At(at, room, (1, 0, 0))
         at = start.copy()
+        at.people.pop(CAMERA, None)                             # (it follows the party again)
         answers, asked, played, before = list(answers), [], [], set()
         for _ in range(60):
             script = self.script(name, at.room) if name else None
