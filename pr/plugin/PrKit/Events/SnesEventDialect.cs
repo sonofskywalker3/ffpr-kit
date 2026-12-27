@@ -105,6 +105,9 @@ namespace PrKit.Events
         // whose bits an event sets while the party stands on it runs as that event ends (SnesEventRouter.EventDone).
         public bool CellAfterEvent;
 
+        // The view goes where the party's object goes, shown or hidden, in a scene too (no object of its own moves it).
+        public bool ViewFollows;
+
         public bool IsQueue(int op) => op >= QueueFirst && op <= QueueLast;
         // one of the party's own objects (its figure on the field, or a party slot)
         public bool IsParty(int obj) => PartyFirst >= 0 && obj >= PartyFirst && obj < PartyFirst + 4;
@@ -133,6 +136,7 @@ namespace PrKit.Events
                 BattleLostBit = Int(e, "battle_lost_bit", -1),
                 KeepSongBit = Int(e, "keep_song_bit", -1),
                 CellAfterEvent = Int(e, "cell_after_event", 0) != 0,
+                ViewFollows = Int(e, "view_follows_party", 0) != 0,
             };
             if (e.TryGetProperty("frame_rate", out var fr) && fr.ValueKind == JsonValueKind.Number) d.FrameRate = fr.GetDouble();
             if (e.TryGetProperty("step_clears", out var sc)) d.StepClears = sc.EnumerateArray().Select(v => v.GetInt32()).ToArray();

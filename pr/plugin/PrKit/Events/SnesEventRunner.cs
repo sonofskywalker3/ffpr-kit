@@ -155,7 +155,7 @@ namespace PrKit.Events
             WorldReturn.Start(h);
             ItemEvents.Enable(h, loaded);      // items whose field use runs an event (package "item_events")
             NativeStoryFlags.Enable(h);        // the remaster's scenario flags for scenes the VM plays (package "native_flags")
-            NamingWindow.Enable(h);            // the field takes no input behind the window that names a character
+            FieldInput.Hold(h, () => Busy || NamingWindow.IsOpen);     // the field takes no input under an event, as the SNES
             MissingActors.Enable(h, loaded);   // a translated scene's extra the room hasn't loaded is left out
 #if FF5_BUILD || FF6_BUILD
             FieldShops.Enable(h, loaded);
@@ -317,6 +317,25 @@ namespace PrKit.Events
             var dest = fc.ConvertCellPositionToWorldPosition(new UnityEngine.Vector3(x - o.X, y - o.Y, 0));
             dest.z = who.transform.position.z;
             return fc.IsCanMoveToDestPosition(who, ref dest);
+        }
+
+        // is it one step from a tilemap cell to its neighbour, by the room's walls on the floor the player is on? (the
+        // game's own route search, that a tap on the field walks by; Walkable knows people and objects only)
+        public static bool OneStep(Last.Map.FieldController fc, (int X, int Y) from, (int X, int Y) to)
+        {
+            var o = Origin(fc);
+            var field = fc.Cast<Last.Map.IMapAccessor>();
+            float z = MapRouteSearcher.EntityWorldPositionToCellPosition(field, fc.player).z;
+            var way = MapRouteSearcher.Search(field, new UnityEngine.Vector3(from.X - o.X, from.Y - o.Y, z), new UnityEngine.Vector3(to.X - o.X, to.Y - o.Y, z), true);
+            return way != null && way.Count is 1 or 2;
+        }
+
+        internal static string Steps(int x, int y)
+        {
+            var fc = FieldMaps.Controller;
+            if (fc?.player == null) return "error: not on the field";
+            string Way(string name, int dx, int dy) => $"{name} {(OneStep(fc, (x + dx, y + dy), (x, y)) ? "open" : "shut")}";
+            return $"steps onto {x},{y}: from {Way("above", 0, -1)}, {Way("below", 0, 1)}, {Way("left", -1, 0)}, {Way("right", 1, 0)}";
         }
 
         internal static string WalkGrid(int x, int y, int r)
@@ -558,6 +577,8 @@ namespace PrKit.Events
                         return State == null ? "state: none" : "state " + State.Serialize();
                     case "walkable":
                         return a.Length < 3 ? "error: snesev walkable <x> <y> [radius]" : WalkGrid(int.Parse(a[1]), int.Parse(a[2]), a.Length > 3 ? int.Parse(a[3]) : 3);
+                    case "steps":
+                        return a.Length < 3 ? "error: snesev steps <x> <y>" : Steps(int.Parse(a[1]), int.Parse(a[2]));
                     case "floor":
                         return Floors(a.Length > 1 ? a[1] : null);
                     case "positions":

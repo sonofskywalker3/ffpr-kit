@@ -52,11 +52,13 @@ namespace PrKit.Events
             {
                 if (Time.frameCount - playedFrame < 2 || MapScripts.MainCoreAlive(integ)) return;
                 playing = false;
+                Watch(false);
                 if (startedInPlayer) FieldMaps.EndEventState();
             }
             if (script.Empty || integ == null || MapScripts.Busy) return;
             try { BeforeScript?.Invoke(script); }
             catch (Exception e) { Log?.Invoke($"error: {e.Message}"); }
+            ViewBack();
             string json;
             try { json = script.ToJson(); }
             catch (Exception e) { Log?.Invoke($"error building the PR script: {e.Message}"); script.Clear(); return; }
@@ -70,8 +72,29 @@ namespace PrKit.Events
             startedInPlayer = FieldMaps.MainGameState == SubSceneManagerMainGame.State.Player;
             integ.SetScriptName($"{ScriptName}_{Scripts}");
             integ.Execute(json, cb, true);
+            Watch(true);
             playing = true;
             playedFrame = Time.frameCount;
+        }
+
+        // The game's own scenes point the camera at the scripts' entity 0 and back at the player when they end
+        // (EventActionScript.RunScript, End). The interpreter puts that entity where the player stands as a script starts.
+        static void Watch(bool scene)
+        {
+            var fc = FieldMaps.Controller;
+            if (SnesEventRunner.Dialect?.ViewFollows != true || fc?.player == null || fc.cameraFollowing == null || fc.scrollDummy == null) return;
+            if (scene) fc.scrollDummy.SetEntityOffset(fc.player);
+            fc.cameraFollowing.TargetEntity = scene ? fc.scrollDummy : fc.player;
+        }
+
+        // A battle's start (Misc.CallEncount) puts the player where that entity stands, and the party is there again after
+        // the fight. Between scripts it stands where the last one began.
+        static void ViewHere()
+        {
+            var fc = FieldMaps.Controller;
+            if (fc?.player == null || fc.scrollDummy == null) return;
+            fc.scrollDummy.transform.localPosition = fc.player.transform.localPosition;
+            fc.scrollDummy.gameObject.layer = fc.player.gameObject.layer;
         }
 
         public void Reset()
@@ -81,7 +104,9 @@ namespace PrKit.Events
             afterWarp.Clear();
             Landing = null;
             HandedOver = false;
+            if (playing) Watch(false);
             playing = false;
+            Together();
             battleError = null;
             nameKept = null;
         }
@@ -359,6 +384,7 @@ namespace PrKit.Events
         void Arrive(SnesEventVm vm, SnesEventInstr ins, (int PrMap, int Point, int SnesMap) warp)
         {
             Room = vm.Package.ByPrMap(warp.PrMap, warp.SnesMap)?.Pr;
+            Together();
             SnesEventRouter.Arrived(warp.PrMap, warp.SnesMap);
             SnesEventRouter.Settle();
             Landing = SnesEventRunner.PlayerCell() is { } cell ? (warp.SnesMap, ins.Arg("x"), ins.Arg("y"), cell) : null;
@@ -392,7 +418,8 @@ namespace PrKit.Events
 
         void PlaceParty(int x, int y) =>
             script.Puppet(-1001, new List<PrScriptBuilder.Op> { PrScriptBuilder.Make("SetPos", new object[] { x, y }) },
-                true, $"SNES party to ({x},{y})");
+                true, $"SNES party to ({x},{y})", SnesEventRunner.Dialect?.ViewFollows == true
+                    ? new List<PrScriptBuilder.Op> { PrScriptBuilder.Make("SetPos", new object[] { x, y }) } : null);
 
         internal SnesEventPackage.StartInfo OpeningMap;
 
@@ -559,8 +586,67 @@ namespace PrKit.Events
                 }
                 // poses, speeds, jumps: later
             }
-            script.Puppet(e, body, ins.Wait, $"SNES object {ins.Object:X2}");
+            bool party = vm.Dialect.IsParty(ins.Object);
+            var view = party && vm.Dialect.ViewFollows && body.Exists(o => o.Mnemonic == "Move")
+                ? body.Where(o => o.Mnemonic is "Move" or "Wait").Select(o => PrScriptBuilder.Make(o.Mnemonic, o.I, o.S, o.R)).ToList() : null;
+            Apart(party, e, body, seen, dx, dy);
+            script.Puppet(e, body, ins.Wait, $"SNES object {ins.Object:X2}", view);
         }
+
+        // The SNES can hide the party and play whoever walks for it with an object of the room (somebody who stays, bows or
+        // falls while the view goes on): two things there, one figure to the remaster, which took both's steps and left the
+        // party cells away. While both are out, the figure takes the object's steps and the party's only move the view; when
+        // the party shows again, the figure stands where the party's own steps led.
+        // Walker: who walks for the party while a scene plays (PR character id, 0: nobody). Set where the SNES's party is an
+        // object of its own; elsewhere the characters' objects are the party, and nothing is apart.
+        internal static Func<int> Walker = null;
+        bool partyHid, walkerOut;       // the party's object is hidden; the walker's own one shows
+        (int X, int Y) apart, shown;    // the hidden party's cell from the figure's: now, and where the last script left the view
+        int apartDir;                   // the way the hidden party faces
+
+        void Apart(bool party, int e, List<PrScriptBuilder.Op> body, string seen, int dx, int dy)
+        {
+            if (Walker == null || !party && (e >= 0 || e != -Walker())) return;
+            void Drop(string mnemonic) => body.RemoveAll(o => o.Mnemonic == mnemonic);
+            if (!party)
+            {
+                if (seen == "show") walkerOut = true;
+                if (partyHid && walkerOut) apart = (apart.X - dx, apart.Y - dy);
+                if (seen == "hide" && walkerOut)
+                {
+                    walkerOut = false;
+                    if (!partyHid) Drop("Hide");        // the party shows by now: the figure is its own
+                }
+                return;
+            }
+            if (seen == "hide")
+            {
+                (partyHid, apart, apartDir) = (true, (0, 0), 2);
+                if (walkerOut) Drop("Hide");
+                return;
+            }
+            if (!partyHid) return;
+            foreach (var o in body)
+                if (o.Mnemonic is "Move" or "LookAt") apartDir = Convert.ToInt32(o.I[0]);
+            if (walkerOut)
+            {
+                apart = (apart.X + dx, apart.Y + dy);
+                body.RemoveAll(o => o.Mnemonic != "Show");
+            }
+            if (seen != "show") return;
+            if (apart != (0, 0)) body.Insert(0, PrScriptBuilder.Make("SetPos", new object[] { apart.X, apart.Y, apartDir, 1, e }));
+            (partyHid, apart) = (false, (0, 0));
+        }
+
+        // Before a script: the view starts at the figure, so while the party is apart from it, back to where the last one left it
+        void ViewBack()
+        {
+            if (shown != (0, 0))
+                script.First(PrScriptBuilder.View, new List<PrScriptBuilder.Op> { PrScriptBuilder.Make("SetPos", new object[] { shown.X, shown.Y, 0, 1, -1001 }) });
+            shown = apart;
+        }
+
+        void Together() { partyHid = walkerOut = false; apart = shown = (0, 0); }
 
         // how far an object's actions move it
         static (int Dx, int Dy) Steps(SnesEventVm vm, SnesEventAction[] actions)
@@ -620,6 +706,7 @@ namespace PrKit.Events
                         Pump();
                         if (!Idle || MapScripts.Busy) return false;
                         from = Spot.Now();
+                        ViewHere();
                         if (PositionMarks) vm.Trace.Add("pos", "battle " + SnesEventRunner.Positions());
                         var r = Harness.StartBattle(party);
                         if (r.StartsWith("error")) { battleError = r; Log?.Invoke($"battle {party}: {r}"); return frame > 600; }
@@ -656,8 +743,8 @@ namespace PrKit.Events
             return w;
         }
 
-        // Where the party stood as an event's battle began. The game builds the field anew after a battle and puts the party
-        // where its last step by hand had ended, so what the event walked it before the fight was lost.
+        // Where the party stood as an event's battle began. The game builds the field anew after a battle: the party is put
+        // back there, facing as before, when it stands elsewhere.
         struct Spot
         {
             int map;

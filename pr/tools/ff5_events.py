@@ -334,6 +334,7 @@ def dialect(ext=None):
         "frame_rate": FRAME_RATE,
         "keep_song_bit": KEEP_SONG_BIT,
         "cell_after_event": 1,        # the field looks at the cell the party rests on every turn (C0/0147 -> C0/061A)
+        "view_follows_party": 1,      # the party's object is what the view follows, also while it is hidden
         "queue": {"first": -1, "last": -1, "party_first": PARTY, "camera": -1, "npc_first": 0},
         "actions": {"dirs": DIRS},
         "byte_actions": {"first": 0x00, "last": 0x6F, "obj_shift": 8, "action_mask": 0xFF, "obj_add": PARTY,
