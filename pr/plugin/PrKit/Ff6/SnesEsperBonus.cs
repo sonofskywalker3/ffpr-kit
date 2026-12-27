@@ -9,11 +9,10 @@ namespace PrKit.Ff6
     // A randomizer's esper level-up bonuses (SNES esper byte 10: 0-16, 0xFF none; tools/seed_info.py
     // esper_bonus: vanilla's and the seed's by PR magicite content id). The PR builds its bonuses in code
     // (Serial.FF6.Management.MagicStoneData: type, value, text by magicite content id), so an esper whose
-    // bonus changed answers as a vanilla esper with that bonus does (its "donor"). Four codes no vanilla
-    // esper has: Speed +2 (Speed +1's, doubled), HP +100% (HP +10%'s, x10), and a mod's LV -1
-    // and LV +50% (half of the next level's EXP requirement). No bonus: an esper without one. The PR gives two
-    // espers a bonus of its own that the SNES left without any (PrOnly): with a seed they have none either, as in
-    // its ROM. Written for a mod
+    // bonus isn't the PR's own answers as a PR esper with that bonus does (its "donor"). Three codes no esper
+    // has: HP +100% (HP +10%'s, x10), and a mod's LV -1 and LV +50% (half of the next level's EXP requirement).
+    // No bonus: an esper without one. Four espers have another bonus in the PR than on the SNES (PrOwn): with a
+    // seed they have the SNES's, unless the seed changes it. Written for a mod
     // (its -ebs/-ebr seed flags), in the kit
     // since 2026-11-20 for a second mod.
     public static class SnesEsperBonus
@@ -26,11 +25,14 @@ namespace PrKit.Ff6
         static bool useExtendedLevels = true;
         [ThreadStatic] static bool busy;
 
-        // Quetzalli (Speed +1) and Alexander (Strength +2) by magicite content id: 0xFF on the SNES, a bonus in the PR
-        // ("esperlevels game" lists what the game's own espers add)
-        static readonly HashSet<int> PrOnly = new HashSet<int> { 77, 82 };
+        const int Hp10 = 0, Hp100 = 6, LevelMinus1 = 7, Level50 = 8, Strength2 = 10, Speed1 = 11, Speed2 = 12, None = 0xFF;
 
-        const int Hp10 = 0, Hp100 = 6, LevelMinus1 = 7, Level50 = 8, Speed1 = 11, Speed2 = 12, None = 0xFF;
+        // the PR's own bonus where it isn't the SNES's, by magicite content id: Quetzalli (none on the SNES), Alexander
+        // (none), Odin (Speed +1), Raiden (Strength +2). "esperlevels game" lists what the game's own espers add
+        static readonly Dictionary<int, int> PrOwn = new Dictionary<int, int>
+            { [77] = Speed1, [82] = Strength2, [84] = Speed2, [88] = Speed2 };
+
+        static int Own(int contentId, int snes) => PrOwn.TryGetValue(contentId, out int code) ? code : snes;
 
         public static void Patch(Harmony h) => Patch(h, extendedLevels: true);
 
@@ -60,24 +62,27 @@ namespace PrKit.Ff6
             }
         }
 
-        // (donor content id, scale) for an esper whose bonus the seed changed; null = the PR's own
+        // (donor content id, scale) for an esper whose bonus with the seed isn't the PR's own; null = it is
         public static (int Donor, int Scale, int Code)? Donor(int contentId)
         {
             var seed = Seed();
             var vanilla = Vanilla();
             if (seed == null || vanilla == null) return null;
+            bool known = vanilla.TryGetValue(contentId, out int snes);
             if (!seed.TryGetValue(contentId, out int code))
             {
-                if (!PrOnly.Contains(contentId) || !vanilla.TryGetValue(contentId, out code) || code != None) return null;
+                if (!known) return null;
+                code = snes;
             }
+            if (known && Own(contentId, snes) == code) return null;
             int scale = 1, want = code;
-            bool HasCode(int c) { foreach (var v in vanilla.Values) if (v == c) return true; return false; }
+            bool HasCode(int c) { foreach (var kv in vanilla) if (Own(kv.Key, kv.Value) == c) return true; return false; }
             if (code == Speed2 && !HasCode(Speed2)) { want = Speed1; scale = 2; }
             else if (code == Hp100 && !HasCode(Hp100)) { want = Hp10; scale = 10; }
             else if (useExtendedLevels && (code == LevelMinus1 || code == Level50)) want = None;
             else if (code > 16) want = None;
             foreach (var kv in vanilla)
-                if (kv.Value == want && !(want == None && PrOnly.Contains(kv.Key))) return (kv.Key, scale, code);
+                if (Own(kv.Key, kv.Value) == want) return (kv.Key, scale, code);
             return null;
         }
 
