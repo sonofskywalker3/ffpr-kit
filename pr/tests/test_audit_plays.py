@@ -175,7 +175,9 @@ class Skipped(Audit):
             json.dump({"accepted": dict(accepted)}, f)
         profile = gate.Profile("made-up", __file__, self.tmp, [{"name": "port"}], None, lambda d: self.seed, {"snes": lambda seed: self.audit()})
         profile.baseline = base
-        with mock.patch.object(gate, "seeds", lambda *a, **k: [folder]), contextlib.redirect_stdout(io.StringIO()) as out:
+        # (one at a time: the made-up audit is in this process only, and a process of its own is started where memory allows)
+        with mock.patch.object(gate, "seeds", lambda *a, **k: [folder]), mock.patch.object(gate, "at_once", lambda *a: 1), \
+                contextlib.redirect_stdout(io.StringIO()) as out:
             return gate.run(profile), out.getvalue()
 
     def test_a_newly_skipped_event_fails(self):

@@ -46,8 +46,9 @@ class Profile:
     fixed_spell_heals = {}  # SNES effect id -> HP per point of spell power, for spells with the healing flag
     # the porter takes the ROM's battle bits the templates used to decide: True for a mod whose bytes all mean vanilla's
     # (check them cell by cell), or only the parts that do (ROM_BATTLE_BITS); off keeps the templates'. A mod that rewrote
-    # the effects names its own for "spell_effects" (effect_routines) and keeps the templates' for "specials" and
-    # "sketch": taken from one's ROM as vanilla's, its Siren got Mind Blast's program, and one ability filled its sketches
+    # the effects names its own for "spell_effects" (effect_routines) and keeps the templates' for "sketch": taken from
+    # one's ROM as vanilla's, its Siren got Mind Blast's program, and one ability filled its sketches. "specials" stand
+    # apart from both (byte 31, C2/3302): without them a monster whose slot has no special in the PR only Fights
     rom_battle_bits = False
     # what the mod's own battle code does for a spell's special effect byte where it rewrote vanilla's routine: {effect:
     # description} in snes_spell_effects' words ({} when it only moved or kept them all). With "spell_effects" in

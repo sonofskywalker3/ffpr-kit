@@ -65,6 +65,7 @@ import prdata as P  # noqa: E402
 import pr_script as S  # noqa: E402
 import snes_events as E  # noqa: E402
 import snes_stage as ST  # noqa: E402
+import snes_tints as TI  # noqa: E402
 
 DATA = os.path.join(P.ROOT, "data")
 MAPS_FILE = P.data_file("snes_event_maps.json")
@@ -182,9 +183,8 @@ def in_facing_routine(rom, off):
     return False
 
 
-TINTS = {0: (0, 0, 0), 1: (255, 0, 0), 2: (0, 255, 0), 3: (255, 255, 0), 4: (0, 0, 255), 5: (255, 0, 255),
-         6: (0, 255, 255), 7: (255, 255, 255)}
 FRAME = 1 / 60
+WAIT_FRAMES = {"wait_15": 15, "wait_30": 30, "wait_45": 45, "wait_60": 60, "wait_120": 120}
 VOLUME_TIME = 0.035       # seconds per unit of an F6 fade: CB/2125 (14, to 32) and sc_e_0347 (0.7 s, to 0.2)
 LOOP_SLOT = 1             # the environment sound slot of a scene's looping sound: a room's own ambience plays in 0
 # the PR Move's speed index (0 as it walks, 1 half, 2 double, 3 a quarter, 4 four times, -1 the entity's own) for the
@@ -1062,6 +1062,7 @@ class Translator:
         self._dk = None
         self.sub_case = {}                       # called routine -> the case word it leaves (None: the caller's)
         self._exits = None                       # the case word at each return of the routine being translated
+        self.colors = TI.OWN_COLORS              # what the scene has made of the room's colors so far (snes_tints)
         self.guests = {}                         # guest slot (0E, 0F) -> the properties this script gave it (40)
         self.stage_from = self._stages = None    # (address, mode) this script starts at; snes_stage.stages of it
         self.start_tiles = {}                    # SNES object -> the PR tile it stands on when this script starts
@@ -1192,12 +1193,13 @@ class Translator:
     party_lookup = None  # a port's own parties: formation -> PR party, None (no party yet) or False (party_for's own)
 
     def npc_entity(self, n):
-        """SNES NPC n of this map -> an entity a builder added for it (`created`), else npc_object's; or None."""
+        """SNES NPC n of this map -> an entity a builder added for it (`created`), else npc_object's; or None. A thing the
+        PR's scripts never name has the id -1 in its room, which in a script is Terra."""
         e = self.created.get((self.pr_map, self.snes_map, n)) if self.created and self.snes_map is not None else None
         if e is not None:
             return e
         found = self.npc_object(n)
-        return found and found[0]
+        return found[0] if found and found[0] > 0 else None
 
     def npc_object(self, n):
         """SNES NPC n of this map -> (entity id, x, y, asset id) of the PR entity standing on its
@@ -1289,6 +1291,7 @@ class Translator:
     # --- assembly --------------------------------------------------------------------------------
     def translate(self, entry, mode="field", preamble=(), returns=()):
         """The script; `preamble`: ops to run first (a test entry: flags set, an entity layer)."""
+        self.colors = TI.OWN_COLORS
         main = [lab("Main")] + list(preamble)
         main += self.body(entry, mode, sub=False, returns=returns)
         script = self.assemble(self.name, main + [op("Exit")], self.blocks)
@@ -1352,13 +1355,14 @@ class Translator:
         first_run = (entry, mode, returns)
         runs, todo, emitted = {}, [first_run], set()
         targets = self._targets(entry, mode)
-        case_at = {first_run: (self.case_kind, self.cmp_state)}    # the case word where each run starts
+        # the case word and the room's colors where each run starts
+        case_at = {first_run: (self.case_kind, self.cmp_state, self.colors)}
         resumable = self.battle_continuations is not None and not sub and mode == "field"
         while todo:
             off, md, stack = run = todo.pop(0)
             if run in emitted:
                 continue
-            self.case_kind, self.cmp_state = case_at[run]
+            self.case_kind, self.cmp_state, self.colors = case_at[run]
             out = runs[run] = [lab(self.flow_label(off, stack))]
             last = None
             while True:
@@ -1404,7 +1408,7 @@ class Translator:
                 for kind, t in ins.targets:
                     if kind in ("cond", "choice", "switch", "random"):
                         todo.append((t, md, stack))
-                        case_at.setdefault((t, md, stack), (self.case_kind, self.cmp_state))
+                        case_at.setdefault((t, md, stack), (self.case_kind, self.cmp_state, self.colors))
                 if not cont or ins.flow in ("end", "choice") or off in prog.dead or off in prog.map_ends:
                     if off in prog.dead or (off in prog.map_ends and ins.flow != "end"):
                         out.append(op("Exit" if not sub else "Return"))
@@ -1565,7 +1569,7 @@ class Translator:
         return self.grafted[key]
 
     def sub_label(self, t, mode="field"):
-        before = (self.case_kind, self.cmp_state)
+        before, colors = (self.case_kind, self.cmp_state), self.colors
         if t not in self.subs:
             label = f"S_{t:06X}"
             self.subs[t] = label
@@ -1577,6 +1581,7 @@ class Translator:
             # start, such as a menu looping back to itself, lands there too (it was a missing target, ending the script)
             self.blocks.append((label, [lab(label)] + block + [op("Return")]))
         self.case_kind, self.cmp_state = self.sub_case.get(t) or before
+        self.colors = TI.after_routine(self.prog.code, t, colors, mode)
         return f"@{self.subs[t]}"
 
     # --- one instruction -------------------------------------------------------------------------
@@ -1717,10 +1722,7 @@ class Translator:
         if n == "repeat_end":
             return ok([], "repeat end")
         if cls == "wait":
-            secs = {"wait_15": 15, "wait_30": 30, "wait_45": 45, "wait_60": 60, "wait_120": 120}.get(n)
-            if secs is None:
-                secs = a.get("frames", 0) if n == "wait_frames" else a.get("quarters", 0) * 15
-            return ok([op("Wait", r=[round(secs * FRAME, 3)])])
+            return ok([op("Wait", r=[round(self.wait_length(ins) * FRAME, 3)])])
         if n in ("fade_in", "fade_out", "fade_in_speed", "fade_out_speed"):
             speed = a.get("speed", 4)
             secs = round(min(2.0, max(0.2, 256 / max(speed, 1) / 60)), 2) if "speed" in a else 0.7
@@ -1734,7 +1736,11 @@ class Translator:
         if n == "shake":
             return ok([op("Shake", i=[1 if a["mode"] & 0x03 else 0, 1])])
         if n == "flash":
-            return ok([op("Flash", i=[255, 255, 255, 255], r=[0.2])])
+            # 55 v: red, green, blue (bits 5-7) at full strength, gone again in 31 frames (C0/A795)
+            r, g, b = (255 * on for on in TI.flags(a["color"]))
+            if not r | g | b:
+                return ok([], "flash of no color")
+            return ok([op("Flash", i=[r, g, b, 255 if r & g & b else 200], r=[0.2])])
         if n in ("song", "song_volume", "song_fade_in") or n in self.song_commands:
             song = a["song"] & 0x7F if n == "song" else a["song"]    # F0: bit 7 picks a play mode
             if n == "song" and song == 0:
@@ -1798,14 +1804,16 @@ class Translator:
             return ok([op("RemoveGil", i=[a["gil"]])])
         if n == "party_char" and self.party_command:
             return self.party_change(ins)
-        if n in ("tint_bg", "tint_sprites", "tint_bg_range", "tint_sprite_range", "color_add", "color_sub",
-                 "color_range"):
-            v = a.get("tint", a.get("v", a.get("color", 0)))
-            r, g, b = TINTS[v >> 5 & 7]
-            alpha = min(255, 40 + (v & 0x1F) * 7)
-            return ok([op("ColorFade", i=[r, g, b, alpha], r=[0.35], comment=f"SNES {n} {v:02X}")], "approx")
-        if n == "colors_reset":
-            return ok([op("ColorFade", r=[0.35])], "approx")
+        if n in TI.PEOPLE:
+            return ok([], "the people's colors: PR actors keep their own")
+        if n == "bg_palette":
+            ops = self.tint([ins], 0)              # (the colors it put another palette over may be back)
+            return self.left(ins, NO_PR_FORM[n])[0] + ops, True
+        if n in TI.COMMANDS:
+            # 56 and 57 go on by themselves while the event does (a time below 0: ColorFade doesn't wait)
+            seconds = -TI.light_seconds(a["v"]) if n in ("color_add", "color_sub") else 0
+            ops = self.tint([ins], seconds)
+            return ok(ops, "the room's colors -> an overlay" if ops else "a few of the room's colors: not shown")
         if n == "name_menu" and a["char"] < len(PR_NAMES):
             return ok([op("SysCall", s=[NAMING + PR_NAMES[a["char"]]])])
         if n == "party_set" and self.party_command:
@@ -2578,6 +2586,41 @@ class Translator:
         out += [o for n in range(len(tests)) for o in term(n, False, "@" + skip)]
         return out + [op("Jump", i=[t]), lab(skip)]
 
+    @staticmethod
+    def wait_length(ins):
+        """The frames a wait command (91-95, B4, B5) takes."""
+        if ins.name in WAIT_FRAMES:
+            return WAIT_FRAMES[ins.name]
+        return ins.args.get("frames", 0) if ins.name == "wait_frames" else ins.args.get("quarters", 0) * 15
+
+    def tint(self, commands, seconds):
+        """The PR's ColorFade for color commands: one color over the room, the closest to what they make of its palettes
+        (snes_tints). Nothing where it is the one the room has already."""
+        was = self.colors.overlay()
+        for ins in commands:
+            self.colors = self.colors.after(ins)
+        now = self.colors.overlay()
+        if now == was and not any(TI.restores(ins) for ins in commands):
+            return []
+        what = " ".join(ins.raw.hex(" ").upper() for ins in commands[:3])
+        return [op("ColorFade", i=list(now), r=[round(seconds, 3)], comment=f"SNES {what}")]
+
+    def tint_loop(self, body, count):
+        """A loop of color commands and waits: the one fade it is, as long as the SNES takes for it (a frame for each
+        color command); None for a loop of anything else, or one whose colors go to and fro."""
+        if not all(b.name in TI.COMMANDS and b.name != "bg_palette" or b.cls == "wait" for b in body) \
+                or not any(b.name in TI.COMMANDS for b in body):
+            return None
+        colors, shown = self.colors, [self.colors.overlay()]
+        for b in body * count:
+            colors = colors.after(b)
+            shown.append(colors.overlay())
+        if not TI.steady(shown):
+            return None
+        frames = count * sum(self.wait_length(b) if b.cls == "wait" else b.name in TI.ENDS_THE_FRAME for b in body)
+        seconds = round(frames * FRAME, 3)
+        return self.tint(body * count, seconds) or [op("Wait", r=[seconds])]
+
     def repeat(self, ins, sub):
         """B0 n ... B1: the loop body (straight-line, up to the B1) unrolled n times (up to 32)."""
         body, off = [], ins.off + ins.size
@@ -2591,14 +2634,8 @@ class Translator:
         if i is None or i.name != "repeat_end" or not body:
             return self.left(ins, "repeat")
         count = min(ins.args["count"], 32)
-        if count > 1 and len(body) == 1 and body[0].name == "tint_sprite_range":
-            # The SNES reapplies the same palette each frame. The PR approximation
-            # is already a timed fade, so restarting it once per frame stalls the scene.
-            ops, _ = self.instr(body[0], sub, None)
-            for fade in ops:
-                if fade["mnemonic"] == "ColorFade":
-                    fade["operands"]["rValues"][0] = count / 60
-        else:
+        ops = self.tint_loop(body, ins.args["count"])
+        if ops is None:
             ops = []
             for _ in range(count):
                 for b in body:
