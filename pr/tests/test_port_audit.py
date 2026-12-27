@@ -676,6 +676,15 @@ class RoomRows(unittest.TestCase):
         self.assertEqual(C.row_cell(apart, 15, 46, anyway=True), (-17, 98))
         self.assertEqual(native.Rooms.ours(None, row), {4, 6})
 
+    def test_who_waits_off_the_room(self):
+        from audit import native
+        obj = lambda t, x, **props: {"type": t, "x": x, "y": 4, "props": props}        # noqa: E731
+        # a snake that comes at the party once it is in; one who would only talk; a step trigger a scene uses
+        self.assertEqual(native.acts(obj(native.NPC, -1, script_id=7)), ("script", 7))
+        self.assertIsNone(native.acts(obj(native.NPC, -1, message_key="hello")))
+        self.assertIsNone(native.acts(obj(5, -1, script_id=7)))
+        self.assertEqual(native.acts(obj(5, 3, script_id=7)), ("script", 7))
+
 
 class Weight(Tmp):
     """What a remaster script does to a player who meets it where the mod has something else (prscript.weight)."""
