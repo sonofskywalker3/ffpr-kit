@@ -389,9 +389,9 @@ def port_item_effects(van, mod, tables, sp):
 
 def port_item_use(van, mod, tables):
     """Where a mod's consumable can be used, from byte 0 (bit 5 battle, bit 6 menu) where the mod took a use away.
-    port_item_effects sets it only on the fixed heals it rebuilds, so the rest kept the PR row's functions: Brave New
-    World makes X-Potion, X-Ether and Elixir battle only and Scrap (a Sleeping Bag's slot) usable nowhere, and the
-    port still let them heal from the menu (Scrap restored the whole party in the field). The row loses that side's
+    port_item_effects sets it only on the fixed heals it rebuilds, so the rest kept the PR row's functions: a mod
+    that makes X-Potion, X-Ether and Elixir battle only and Scrap (a Sleeping Bag's slot) usable nowhere still
+    let them heal from the menu (Scrap restored the whole party in the field). The row loses that side's
     function group and range, as vanilla's battle-only Megalixir has none (its renge_id is the side left). A use the
     mod adds is only logged: it needs a function the row lacks."""
     ch = set()
