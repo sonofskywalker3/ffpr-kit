@@ -434,7 +434,8 @@ namespace PrKit.Events
             if (fight && !inFight && phase >= Phase.Act) fights++;
             if (fight && !inFight) fightSince = now;
             inFight = fight;
-            if (fight && ownFights) return;       // the request fights it (autobattle, its own steps); the case waits
+            // the request fights it (autobattle, its own steps); the case waits, and what follows gets its whole time
+            if (fight && ownFights) { since = now; return; }
             if (fight && !Harness.BattleOpening() && frames % 45 == 0)
             {
                 if (now - fightSince > 20f) { if (!lines.Contains("held battle")) lines.Add("held battle"); EndHard(); }

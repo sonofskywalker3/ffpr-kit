@@ -32,7 +32,7 @@ from audit import compare, walker                                        # noqa:
 from audit.events import Events                                          # noqa: E402
 from audit.model import finding                                          # noqa: E402
 
-SECONDS = 240       # real seconds the walker gives a case's event, its battle included
+SECONDS = 240       # real seconds the walker gives each part of a case, its battle not counted
 GONE = 3.0          # game seconds a living monster may go undrawn or off the picture (a form changing, a move's own fade)
 TURNS = 6           # batches a port's fights get: one the game doesn't come back from takes the rest of its launch with it
 SLOTS = range(1, 10)
