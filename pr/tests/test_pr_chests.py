@@ -117,7 +117,15 @@ class BoxGround(unittest.TestCase):
         paintings = {r["id"] for r in self.P.Table("battle_background_asset")}
         self.assertLessEqual(set(grounds.values()) - {None}, paintings)
         self.assertLessEqual(sum(g is None for g in grounds.values()), 6)
-        self.assertEqual(grounds["Map_20101_3"], "27")      # no battles of its own: the SNES map's, not its peaceful twin's
+        self.assertEqual(grounds["Map_20340"], "6")     # Mobliz in ruins, no battles of its own: its SNES map's, not the peaceful town's
+
+    def test_a_map_a_seed_gives_a_background_keeps_it(self):
+        """Doma Castle is peaceful in the game (entry 0, the plains); a randomizer writes the castle's own entry there."""
+        import port_backdrops as B
+        real = B._map_byte
+        self.assertEqual(self.C.room_ground(self.rom, "Map_20101_5"), "1")
+        with mock.patch.object(B, "_map_byte", lambda rom, m: 26 if m == 123 else real(rom, m)):
+            self.assertEqual(self.C.room_ground(self.rom, "Map_20101_5"), "27")
 
     def test_a_box_fights_in_its_room(self):
         import port_encounters as E

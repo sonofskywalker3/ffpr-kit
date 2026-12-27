@@ -148,6 +148,22 @@ class Events:
         return frozenset(seen)
 
     @lru_cache(maxsize=None)
+    def within(self, e):
+        """Event e and every event that runs as a part of it (calls without the timers' events)."""
+        seen, todo = set(), [e]
+        while todo:
+            x = todo.pop()
+            if x not in seen and 0 < x < len(self.seed.events):
+                seen.add(x)
+                todo.extend(self.arg(c, "event") or 0 for c in self.cmds(x) if self.prim(c) == "call")
+        return frozenset(seen)
+
+    def timers(self, e):
+        """The events that event e leaves to a timer."""
+        return sorted({t for x in self.within(e) for c in self.cmds(x) if self.prim(c) != "call" and (t := self.arg(c, "event"))
+                       and 0 < t < len(self.seed.events)})
+
+    @lru_cache(maxsize=None)
     def effects(self, e):
         out = Effects()
         out.events = set(self.calls(e))

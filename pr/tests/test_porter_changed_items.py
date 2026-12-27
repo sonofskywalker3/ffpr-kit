@@ -181,6 +181,21 @@ class ChangedSlots(unittest.TestCase):
         self.assertNotIn(self.CARD, bytes(base.data[self.I.SHOPS:self.I.SHOPS + 9 * self.I.SHOP_COUNT])[1::9])
         self.assertEqual(M.item(self.DIRK), M.default_item(self.DIRK))
 
+    def test_the_slots_are_the_games_own(self):
+        armor = P.Table("armor")
+        for it in S.items(self.van):
+            row = M.default_item(it.id)
+            if it.type in self.I.PARTS and row and row[0] == "armor":
+                self.assertEqual(armor[row[1]]["parts_group_id"], self.I.PARTS[it.type], (it.id, it.type))
+
+    def test_a_weapon_made_a_hat_or_armor_goes_on_the_head_or_the_body(self):
+        for kind, slot in ((4, "4"), (2, "3")):
+            _, _, slots, tables, _ = self.prepare(self.rom((S.ITEMS, self.DIRK, 0, kind)))
+            (own,) = [s for s in slots if s.how != "pr"]
+            self.assertEqual((own.table, own.how), ("armor", "new row"))
+            self.assertEqual(tables["armor"][own.pr_id]["parts_group_id"], slot)
+            self.tearDown()
+
     def test_a_usable_twin(self):
         armor, content = P.Table("armor"), P.Table("content")
         rows, crossbow = len(armor.rows), M.item_content(170)
@@ -260,6 +275,10 @@ class GuestGear(unittest.TestCase):
         data[base + size * 18 + 15] = 2          # a Moogle's weapon: the Guardian
         data[base + size * 18 + 17] = 0xFF       # and no hat
         data[base + size * 16 + 19] = 222        # a Ghost's relic: the Moogle Charm
+        data[base + size * 21 + 17] = 2          # for a hat a weapon,
+        data[base + size * 21 + 18] = 222        # for armor a relic,
+        data[base + size * 21 + 20] = 232        # and for a relic a Tonic: the slots don't take them
+        data[base + size * 21 + 16] = 90         # (a shield in the other hand they do)
         mod.data = bytes(data)
         tables = {n: P.Table(n) for n in ("character_status", "growth_curve")}
         port.port_characters(van, mod, tables)
@@ -278,6 +297,8 @@ class GuestGear(unittest.TestCase):
         self.assertEqual(rows[19]["content_id1"], str(M.item_content(2)))
         self.assertEqual(rows[19]["content_id4"], str(port.PR_EMPTY_SLOT[4]))
         self.assertEqual(rows[17]["content_id5"], str(M.item_content(222)))
+        self.assertEqual([rows[22][f"content_id{k}"] for k in (2, 3, 4, 6)],
+                         [str(c) for c in (M.item_content(90), *(port.PR_EMPTY_SLOT[k] for k in (3, 4, 6)))])
         self.assertEqual(rows[20], van[20])
         self.assertEqual(self.port(False)[1][19], van[19])
 

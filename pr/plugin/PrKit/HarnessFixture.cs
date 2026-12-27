@@ -29,6 +29,8 @@ namespace PrKit
     //   fixture mount NAME                   onto a vehicle (the event call GetOn<NAME>, without its animation if it has one)
     //   fixture dismount                     off a chocobo or ship (the event call with no animation)
     //   fixture heal                         the party's HP and MP full
+    //   fixture cure ID|party [CONDITION..]  their lasting conditions off (all, or these ConditionTypes: 607 Magitek armor), as the
+    //                                        scripts' RemoveCondition does
     //   fixture saves LIST                   the mod's current save list gets that list's saves (ModSaves; a sandbox only)
     // Test runs only (a test run never saves); nothing calls it in a player's game.
     public static class HarnessFixture
@@ -42,13 +44,12 @@ namespace PrKit
             Harness.Register("pace", Pace, "pace [KEY1 KEY2 [frames [seconds]]]: walk back and forth (up/down, 24 frames each way) " +
                 "until the place's own random encounter starts or the time is up (90 s)");
             Harness.Register("fixture", Run,"fixture [join|leave ID.. | level ID|party LV | give CONTENT COUNT.. | gil N | name ID NAME | optimize ID|party | " +
-                "job ID JOB | spells | learn ID ABILITY.. | abilities ID|party | flags CAT:I=V.. | heal | hurt [HP] | items CONTENT.. | vehicles | mount NAME | dismount | saves LIST]: put the game at a story point through its own calls " +
+                "job ID JOB | spells | learn ID ABILITY.. | abilities ID|party | flags CAT:I=V.. | heal | hurt [HP] | cure ID|party [CONDITION..] | items CONTENT.. | vehicles | mount NAME | dismount | saves LIST]: put the game at a story point through its own calls " +
                 "(party, levels by experience, items, Optimize, jobs, flags); items: how many of each content the party holds, " +
                 "and its gil (read only; gil N sets it); vehicles: the save's vehicles as the game stores them (read only); no argument: the party");
         }
 
-        static List<Last.Data.User.OwnedCharacterData> Owned() =>
-            UserDataManager.Instance()?.OwnedCharacterList?.ToArray().Where(c => c != null).ToList() ?? new List<Last.Data.User.OwnedCharacterData>();
+        static List<Last.Data.User.OwnedCharacterData> Owned() => PartyRecords.Met();
 
         internal static List<Last.Data.User.OwnedCharacterData> Party()
         {
@@ -71,6 +72,14 @@ namespace PrKit
             var list = new List<int>();
             var l = c?.LearningAbilitys;
             if (l != null) for (int i = 0; i < l.Count; i++) list.Add(l[i]);
+            return list;
+        }
+
+        static List<int> Conditions(Last.Data.User.OwnedCharacterData c)
+        {
+            var list = new List<int>();
+            var l = c?.Parameter?.CurrentConditionList;
+            if (l != null) foreach (var x in l) if (x != null) list.Add(x.ConditionType);
             return list;
         }
 
@@ -105,9 +114,60 @@ namespace PrKit
 #if FF6_BUILD
             Last.Interpreter.Instructions.SystemCall.Current.SecedeCharacter(status, false);
 #else
-            Last.Interpreter.Instructions.SystemCall.Current.SecededCharacter(status, true);
+            Last.Interpreter.Instructions.SystemCall.Current.SecededCharacter(status, false);
 #endif
         }
+
+        // a game's own way to put a party together (characters a plain join doesn't bring, places of their own); false: not
+        // this one, the plain way
+        internal static Func<IReadOnlyList<int>, bool> Arranging;
+
+        // The party is these, in this order, and nobody else; all well
+        internal static void Arrange(IReadOnlyList<int> want)
+        {
+            if (Arranging?.Invoke(want) != true) Put(want);
+            Cure();
+        }
+
+        internal static void Put(IReadOnlyList<int> want)
+        {
+            foreach (int who in Party().Select(c => c.characterStatusId).Except(want).ToList()) Leave(who);
+#if FF5_BUILD
+            // the remaster keeps who walks for the party by their place, and its calls want somebody there
+            if (Last.Map.SaveMapManager.Instance?.SaveData is { } map) map.PlayableCharacterCorpsId = 0;
+#endif
+            var places = PartyRecords.Places();
+            foreach (int who in want.Except(places).ToList()) Join(who);
+            var corps = Last.Management.CorpsClient.Instance();
+            for (int i = 0; i < places.Count; i++)
+                if (i < want.Count) corps.Set(i, Owned().Find(o => o.characterStatusId == want[i]).Id, Last.Defaine.User.CorpsId.Front);
+                else corps.Remove(i);
+        }
+
+        // everybody well: no condition, HP and MP full
+        static void Cure()
+        {
+            var chars = new OwnedCharacterClient();
+            foreach (var c in Party())
+            {
+                foreach (var k in c.Parameter?.CurrentConditionList?.ToArray() ?? Array.Empty<Last.Data.Master.Condition>())
+                    if (k != null) chars.RemoveCondition(c.Id, k.Id);
+                chars.AddHp(c.Id, 99999);
+                chars.AddMp(c.Id, 9999);
+            }
+        }
+
+        // knocked out, as a fight or a script leaves one (the scripts' condition 5 takes the HP too)
+        internal static void KnockOut(int status)
+        {
+            if (Party().Find(c => c.characterStatusId == status) is { } c)
+                Last.Interpreter.Instructions.External.Character.AddCondition(c.Id, (int)Last.Defaine.ConditionType.UnableFight);
+        }
+
+#if FF5_BUILD
+        // the one who walks for the party on the field (the player's own choice in the menu)
+        internal static void Lead(int status) => Last.Interpreter.Instructions.SystemCall.Current.ChangePlayableCharacterCommon(status);
+#endif
 
         // a level at a time through the battle result's own provider (the one a won battle runs: its level-ups grow HP,
         // MP and stats and teach what a level teaches); AddExp alone only adds experience
@@ -376,8 +436,23 @@ namespace PrKit
                         if (c.Parameter != null) c.Parameter.CurrentHP = Math.Min(c.Parameter.CurrentHP, hp);
                     return Describe();
                 }
+                case "cure":
+                {
+                    var who = a.Length > 1 ? Pick(a[1]) : null;
+                    if (who == null || who.Count == 0) return "error: fixture cure ID|party [CONDITION ...]";
+                    var remove = HarmonyLib.AccessTools.Method(Hooks.TypeByName("Last.Interpreter.Instructions.External+Character"), "RemoveCondition");
+                    if (remove == null) return $"error: {Game.Current} has no RemoveCondition";
+                    var asked = a.Skip(2).Where(x => int.TryParse(x, out _)).Select(int.Parse).ToList();
+                    return "fixture cure: " + string.Join("; ", who.Select(c =>
+                    {
+                        var before = Conditions(c);
+                        foreach (int t in before.Where(t => asked.Count == 0 || asked.Contains(t)))
+                            remove.Invoke(null, new object[] { c.characterStatusId, t, null });
+                        return $"{c.characterStatusId} [{string.Join(",", before)}] -> [{string.Join(",", Conditions(c))}]";
+                    }));
+                }
             }
-            return "error: fixture [join|leave|level|give|gil|name|optimize|job|spells|learn|flags|heal|hurt]";
+            return "error: fixture [join|leave|level|give|gil|name|optimize|job|spells|learn|flags|heal|hurt|cure]";
         }
     }
 }

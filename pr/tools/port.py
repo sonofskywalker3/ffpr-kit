@@ -87,15 +87,22 @@ SNES_CMD = {0: 1, 1: 3, 2: 7, 3: 9, 4: 9, 5: 10, 6: 11, 7: 12, 8: 13, 9: 14, 10:
             27: 28, 28: 29, 29: 26}
 
 
-def port_starting_gear(cv, cb, row, changed):
-    """The slots of a character's starting equipment the mod changed."""
+def port_starting_gear(cv, cb, row, changed, armor):
+    """The slots of a character's starting equipment the mod changed. `armor`: the armor rows as ported."""
     # SNES order rhand, lhand, head, body, relic, relic; the PR's content_id1-6 is rhand, lhand,
     # body, head, relic, relic, and an empty slot is its own "empty" item (93 hands, 198 body,
     # 199 head, 200 relics), not 0
     for k, (iv, ib) in enumerate(zip(cv.equip, cb.equip)):
         if iv != ib:
-            slot = PR_EQUIP_SLOT[k]
-            setv(row, f"content_id{slot}", M.item_content(ib) if ib != 0xff else PR_EMPTY_SLOT[slot], changed)
+            # (something the slot doesn't take: nothing. The SNES wears whatever byte is there, so mods have guests with
+            # a Potion in a hand, or a randomizer's with a sword for a hat; the remaster leaves such a character
+            # without the slot, and its own lookups throw)
+            slot, (table, i) = PR_EQUIP_SLOT[k], M.item(ib) or ("", 0)
+            part = "1" if table == "weapon" else armor.rows[i]["parts_group_id"] if table == "armor" else None
+            fits = part in PR_SLOT_PARTS[slot]
+            if ib != 0xff and not fits:
+                log(f"  character {cb.id} starts with item {ib} in slot {slot}, which doesn't take it: left empty")
+            setv(row, f"content_id{slot}", M.item_content(ib) if fits else PR_EMPTY_SLOT[slot], changed)
 
 
 def pr_commands(snes, vanilla_pr, unknown):
@@ -119,8 +126,28 @@ def pr_commands(snes, vanilla_pr, unknown):
     return (out + [0] * 6)[:6]
 
 
+def natural_commands(mod, tables, naturals):
+    """Magic in the command list of whoever learns it by level. The SNES gives everybody the command and hides it from
+    who knows no spell; the remaster's rows have it for Terra and Celes only, and anyone else gets it with an esper. So a
+    character a mod teaches natural magic had spells and nothing to cast them with. -> the changed rows."""
+    cs, commands, changed = tables["character_status"], {c.id: c.commands for c in S.characters(mod)}, set()
+    for who in sorted(naturals):
+        row = cs.rows.get(M.character(who))
+        if row is None or 2 not in commands.get(who, ()):
+            continue
+        cmds = [int(row[f"command_id{k}"]) for k in range(1, 7)]
+        used = [c for c in cmds if c]
+        if 7 in used or len(used) == 6:
+            continue
+        used.insert(used.index(3) if 3 in used else len(used), 7)       # before Items
+        for k, cid in enumerate((used + [0] * 6)[:6], 1):
+            setv(row, f"command_id{k}", cid, changed)
+        log(f"  character {who} learns magic by level: Magic in the command list {used}")
+    return changed
+
+
 def port_characters(van, mod, tables, messages=None):
-    cs = tables["character_status"]
+    cs, armor = tables["character_status"], tables.get("armor") or P.Table("armor")
     changed = set()
     hp_v, mp_v = van.b(GROWTH_HP, 98), van.b(GROWTH_MP, 98)
     hp_b, mp_b = mod.b(GROWTH_HP, 98), mod.b(GROWTH_MP, 98)
@@ -129,7 +156,10 @@ def port_characters(van, mod, tables, messages=None):
     seed = seed_rules.now()
     start_level = seed.first_level or (mod.data[0x9FC6] if seed.start_level and 1 <= mod.data[0x9FC6] <= 99 else None)
     exp_at = {int(r["lv"]): int(r["total_exp"]) for r in P.Table("exp_table") if r["group_id"] == "1"}
-    for cv, cb in zip(S.characters(van)[:16], S.characters(mod)[:16]):
+    # profile.guest_stats: the guests' own numbers and gear too (SNES 16-27, PR rows 17-28: vanilla's rows hold the
+    # SNES's values, but for the second Ghost's)
+    guests = getattr(PROFILE, "guest_stats", False)
+    for cv, cb in zip(S.characters(van)[:28 if guests else 16], S.characters(mod)):
         row = cs[M.character(cb.id)]
         if start_level and cb.id < 14 and int(row["lv"]) != start_level:
             setv(row, "lv", start_level, changed)
@@ -146,7 +176,9 @@ def port_characters(van, mod, tables, messages=None):
         setv(row, "magic_evasion_rate", cb.mblock, changed)
         setv(row, "hp", cb.hp + sum(hp_b[:lv - 1]), changed)
         setv(row, "mp", cb.mp + sum(mp_b[:lv - 1]), changed)
-        port_starting_gear(cv, cb, row, changed)
+        port_starting_gear(cv, cb, row, changed, armor)
+        if cb.id >= 16:
+            continue   # their commands: guest_commands below
         if cv.commands != cb.commands:
             unknown = Counter()
             vpr = [int(row[f"command_id{k}"]) for k in range(1, 7)]
@@ -164,7 +196,7 @@ def port_characters(van, mod, tables, messages=None):
         for cv, cb in zip(S.characters(van)[16:28], S.characters(mod)[16:28]):
             row = cs.rows.get(M.character(cb.id))
             if row is not None and guest_gear:
-                port_starting_gear(cv, cb, row, changed)
+                port_starting_gear(cv, cb, row, changed, armor)
             if row is None or not guest_commands or cv.commands == cb.commands:
                 continue
             unknown = Counter()
@@ -399,6 +431,70 @@ def port_item_effects(van, mod, tables, sp):
     return {"item": ch} if ch else {}
 
 
+ITEM_TARGETS = 0x0E   # a consumable record's targeting byte, as a spell's byte 0
+
+
+class _Targets:
+    def __init__(self, targets):
+        self.targets = targets
+
+
+def port_item_targets(van, mod, tables, sp):
+    """Who a mod's consumable can be used on, from its targeting byte (byte 14) where the mod changed it. The rows
+    kept the PR's own range: a mod that makes every consumable but Dried Meat one-side-only ($03, the readme:
+    items "hard-coded not to work on enemies") still let a Potion or Phoenix Down aim at a monster
+    (range 7, as vanilla's $01). The byte goes through the spells' learned byte -> range table (vanilla's Antdot,
+    Remedy and Regen are $03: one ally); the menu range follows the battle one where the row is usable there."""
+    ch = set()
+    for iv, ib in zip(S.items(van), S.items(mod)):
+        if (ib.id < 0xE8 or ib.type != "item" or iv.raw[ITEM_TARGETS] == ib.raw[ITEM_TARGETS]
+                or not (ib.raw[0] & (ITEM_BATTLE | ITEM_MENU))):   # unusable (a mod's Scrap): its row stays
+            continue
+        m = M.item(ib.id)
+        if not m or m[0] != "item" or m[1] not in tables["item"].rows:
+            continue
+        row, t = tables["item"][m[1]], _Targets(ib.raw[ITEM_TARGETS])
+        was = (row["renge_id"], row["battle_renge_id"], row["menu_renge_id"])
+        for col in ("renge_id", "battle_renge_id"):
+            if row[col] != "0":
+                setv(row, col, sp.range_for(col, t, row[col]), ch)
+        if row["menu_renge_id"] != "0" and row["battle_renge_id"] != "0":
+            setv(row, "menu_renge_id", row["battle_renge_id"], ch)
+        now = (row["renge_id"], row["battle_renge_id"], row["menu_renge_id"])
+        if now != was:
+            log(f"item {m[1]} ({ib.name.strip()}): targets ${iv.raw[ITEM_TARGETS]:02X} -> ${ib.raw[ITEM_TARGETS]:02X}, "
+                f"ranges {'/'.join(was)} -> {'/'.join(now)}")
+    return {"item": ch} if ch else {}
+
+
+def port_item_use(van, mod, tables):
+    """Where a mod's consumable can be used, from byte 0 (bit 5 battle, bit 6 menu) where the mod took a use away.
+    port_item_effects sets it only on the fixed heals it rebuilds, so the rest kept the PR row's functions: a mod
+    that makes X-Potion, X-Ether and Elixir battle only and Scrap (a Sleeping Bag's slot) usable nowhere still
+    let them heal from the menu (Scrap restored the whole party in the field). The row loses that side's
+    function group and range, as vanilla's battle-only Megalixir has none (its renge_id is the side left). A use the
+    mod adds is only logged: it needs a function the row lacks."""
+    ch = set()
+    for iv, ib in zip(S.items(van), S.items(mod)):
+        if ib.id < 0xE8 or ib.type != "item":
+            continue
+        m = M.item(ib.id)
+        if not m or m[0] != "item" or m[1] not in tables["item"].rows:
+            continue
+        row = tables["item"][m[1]]
+        for kind, flag in (("battle", ITEM_BATTLE), ("menu", ITEM_MENU)):
+            if ib.raw[0] & flag or row[f"{kind}_function_group_id"] == "0":
+                if ib.raw[0] & flag and not iv.raw[0] & flag and row[f"{kind}_function_group_id"] == "0":
+                    log(f"item {m[1]} ({ib.name.strip()}): usable in {kind} in the mod, not ported (the row has "
+                        f"no {kind} function)")
+                continue
+            setv(row, f"{kind}_function_group_id", 0, ch)
+            setv(row, f"{kind}_renge_id", 0, ch)
+            other = "menu" if kind == "battle" else "battle"   # renge_id is the side left (Megalixir's, a Tent's)
+            setv(row, "renge_id", row[f"{other}_renge_id"] if row[f"{other}_function_group_id"] != "0" else 0, ch)
+            log(f"item {m[1]} ({ib.name.strip()}): not usable in {kind} (byte 0 ${ib.raw[0]:02X})")
+    return {"item": ch} if ch else {}
+
 def drop_fields(items):
     rs, cs, rd, cd = items
 
@@ -427,6 +523,7 @@ def set_drop_slots(row, items, ch):
 
 PR_EQUIP_SLOT = (1, 2, 4, 3, 5, 6)             # SNES equip index -> character_status content_idN
 PR_EMPTY_SLOT = {1: 93, 2: 93, 3: 198, 4: 199, 5: 200, 6: 200}
+PR_SLOT_PARTS = {1: ("1", "2"), 2: ("1", "2"), 3: ("3",), 4: ("4",), 5: ("5",), 6: ("5",)}  # parts_group_id: 1 weapon, 2 shield
 
 UNDEAD_FLAG = 2   # MonsterFragType.Undead (monster_flag_group's monster_flag_id)
 LIBRA_FLAG, LIBRA_HIDE_HP_FLAG = 1, 14   # MonsterFragType.ResistLibra (Scan fails), ResistLibraHideHp (no HP line)
@@ -789,7 +886,7 @@ def port_shops(van, mod, tables):
     template = next(iter(pr))
     for s, g in pairs:
         new = items(mod, s)
-        if new == items(van, s):
+        if new == items(van, s) and s not in getattr(van, "lost_stock", ()):   # (item_identity.baseline_image)
             continue
         ids = sorted(groups[g])
         for n, cid in enumerate(new):
@@ -1340,7 +1437,9 @@ def _main(profile):
 
     sp = PS.SpellPorter(van, mod, tables, messages, log, profile)
     sp.port()
-    PS.LearningPorter(van, mod, sp, log).port()
+    learning = PS.LearningPorter(van, mod, sp, log)
+    learning.port()
+    changed["character_status"] |= natural_commands(mod, tables, learning.naturals)
     port_item_text(van, mod, messages)
     if getattr(PROFILE, "character_names", False):   # opt-in: the mod's character names (port_names.py)
         import port_names
@@ -1600,7 +1699,10 @@ def _main(profile):
     # porter's ids move (a mod's Red Bull and Slim Jim, 2026-11-25)
     cures = port_item_cures(mod, tables, sp, getattr(profile, "item_status_cures", ()))
     changed.setdefault("item", set()).update(cures)
-    for name, ids in list(port_item_effects(van, mod, tables, sp).items()) + list(sp.changed.items()):
+    for name, ids in (list(port_item_effects(van, mod, tables, sp).items())
+                      + list(port_item_targets(van, mod, tables, sp).items()) + list(sp.changed.items())):
+        changed.setdefault(name, set()).update(ids)
+    for name, ids in port_item_use(van, mod, tables).items():
         changed.setdefault(name, set()).update(ids)
     # spells' element sets no vanilla spell has: after every other attribute group, so those keep their ids
     for name, ids in sp.add_element_groups().items():

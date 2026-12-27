@@ -8,8 +8,21 @@ NAMES = {0xF0: "random", 0xF1: "target", 0xF2: "formation", 0xF3: "message", 0xF
          0xFA: "animate", 0xFB: "misc", 0xFC: "if", 0xFD: "wait", 0xFE: "endif", 0xFF: "end"}
 
 
+_parsed = {}      # {(id of a ROM's bytes, start): (the bytes, kept so that the id stays theirs; main, counter)}
+
+
 def parse(data, start):
-    """Return (main, counter): lists of (name, args) with args a tuple of ints."""
+    """Return (main, counter): lists of (name, args) with args a tuple of ints. A whole ROM's scripts are read many times
+    over in a port: kept, as long as its bytes can't change."""
+    if type(data) is not bytes or len(data) < 0x100000:
+        return _parse(data, start)
+    got = _parsed.get((id(data), start))
+    if got is None:
+        got = _parsed[id(data), start] = (data, *_parse(data, start))
+    return list(got[1]), list(got[2])
+
+
+def _parse(data, start):
     sections, i = [], start
     for _ in range(2):
         ops = []

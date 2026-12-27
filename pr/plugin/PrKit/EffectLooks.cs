@@ -27,8 +27,12 @@ namespace PrKit
     // "ramp" gives a layer other colors and keeps its light and dark (ColorRamp, EffectRamps): for an attack that is one
     // of the game's in another palette. tools/port_attack_looks.py makes these from an SNES ROM. "grade" does the same by a
     // ColorGrade: for colors that change by their hue and not by how light they are.
+    // What the effect does to its target is a reaction, not a layer: "reactions": { "DamageColor": { "hide": true } } leaves
+    // out the flash of a hit (for an effect that does no harm), "*" every one. The names are the game's
+    // (EffectReactionInspector.ReactitonType); `effectlooks` lists the effect's.
     public sealed class EffectLook
     {
+        public Dictionary<string, ReactionLook> Reactions { get; set; }
         public Dictionary<string, LayerLook> Layers { get; set; }
         public List<AddedEffect> Add { get; set; }
 
@@ -41,6 +45,11 @@ namespace PrKit
             public float Size { get; set; } = 1;                    // times the game's
             public string Image { get; set; }                       // a PNG in the looks' folder, drawn unfiltered
             public Dictionary<string, string> Material { get; set; }   // the material's own colours (shader property: colour)
+        }
+
+        public sealed class ReactionLook
+        {
+            public bool Hide { get; set; }
         }
 
         public sealed class AddedEffect
@@ -218,6 +227,7 @@ namespace PrKit
             var copy = Object.Instantiate(prefab, shelf.transform);
             copy.name = prefab.name;
             int changed = Dress(copy, load.Look.Layers, parts);
+            string reactions = React(copy, load.Look.Reactions);
             int added = 0;
             foreach (var (part, loader) in load.Added)
             {
@@ -234,7 +244,7 @@ namespace PrKit
             Built++;
             var names = new List<string>();
             foreach (var ps in copy.GetComponentsInChildren<ParticleSystem>(true)) names.Add(ps.gameObject.name);
-            Last = $"effect {load.Id}: {changed} layers changed, {added} of other effects; layers {string.Join(" ", names)}";
+            Last = $"effect {load.Id}: {changed} layers changed, {added} of other effects; layers {string.Join(" ", names)}{reactions}";
             Hooks.NoteOnce($"effectlooks-{load.Id}", () => $"[effect looks] {Last}");
             if (TestRun.Running) Harness.Note($"[effect looks] {Last}");
             return copy;
@@ -281,6 +291,20 @@ namespace PrKit
         {
             if (!grades.TryGetValue(text, out var g)) grades[text] = g = ColorGrade.Parse(text);
             return g;
+        }
+
+        // the look's reactions left out (effects without any play as well: Cure has none); the effect's, for the harness
+        static string React(GameObject root, Dictionary<string, EffectLook.ReactionLook> reactions)
+        {
+            var names = new List<string>();
+            foreach (var reaction in root.GetComponentsInChildren<Last.Battle.Effect.EffectReactionInspector>(true))
+            {
+                var name = reaction.currentType.ToString();
+                bool hide = reactions != null && EffectLook.Named(reactions, name)?.Hide == true;
+                names.Add(hide ? $"{name} (hidden)" : name);
+                if (hide) Object.DestroyImmediate(reaction);
+            }
+            return names.Count == 0 ? "" : $"; reactions {string.Join(" ", names)}";
         }
 
         static Texture2D Image(string name)

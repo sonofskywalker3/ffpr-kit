@@ -8,12 +8,15 @@ the PR's tables in vanilla/, a mod / a mod test ROMs).
 import glob
 import os
 import sys
+import types
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
 import ff6snes as S  # noqa: E402
 import idmap as M  # noqa: E402
+import port  # noqa: E402
 import port_effects as E  # noqa: E402
 import port_resist as R  # noqa: E402
 import port_spells as PS  # noqa: E402
@@ -87,6 +90,36 @@ class EvadeMBlock(unittest.TestCase):
         for it in S.items(van):
             if it.type == "weapon":
                 self.assertEqual(ep.weapon_target(it.raw, E.VANILLA_SPECIALS)["evasion_rate"], str(it.evade))
+
+
+@unittest.skipUnless(os.path.exists(P.VANILLA_ROM) and HAVE_TABLES, "no US ROM / PR tables")
+class GearParry(unittest.TestCase):
+    """The PR's own parry (condition 64) on four weapons: the SNES has no such roll, so no port keeps it, and nothing
+    else about the weapons changes (bug: Celes's Falchion canceled a quarter of Locke's Healing Shiv heals)."""
+
+    def test_only_these_weapons_have_it(self):
+        self.assertEqual(P.Table("condition")[E.GEAR_PARRY]["condition_type"], "629")
+        groups = {r["group_id"] for r in P.Table("condition_group") if r["condition_id"] == str(E.GEAR_PARRY)}
+        have = {(t, i) for t in ("weapon", "armor") for i, r in P.Table(t).rows.items() if r["wear_condition_group_id"] in groups}
+        self.assertEqual(have, {("weapon", i) for i in (4, 9, 23, 49)})
+
+    def test_the_port_drops_it(self):
+        van, tables = S.Rom(P.VANILLA_ROM), {n: P.Table(n) for n in ("weapon", "armor")}
+        ep = E.EffectPorter(van, van, tables, lambda m: None)
+        ep.port()
+        for t in ("weapon", "armor"):
+            for i, r in P.Table(t).rows.items():
+                want = dict(r, wear_condition_group_id="0") if t == "weapon" and i in (4, 9, 23, 49) else r
+                self.assertEqual(tables[t].rows[i], want, (t, i))
+
+    def test_worn_statuses_do_not_bring_it_back(self):
+        # a mod's Falchion that also wears Regen (byte 8 bit 1): that status alone
+        van, tables = S.Rom(P.VANILLA_ROM), {n: P.Table(n) for n in ("weapon", "armor")}
+        rp = R.ResistPorter(van, van, tables, lambda m: None)
+        iv = next(it for it in S.items(van) if M.item(it.id) == ("weapon", 23))
+        ib = S.Item(iv.id, iv.name, iv.raw[:8] + bytes([2]) + iv.raw[9:])
+        self.assertTrue(rp.wear("weapon", 23, iv, ib))
+        self.assertEqual(rp.cg.members(int(tables["weapon"][23]["wear_condition_group_id"])), R.worn(ib.raw))
 
 
 class WornStatuses(unittest.TestCase):
@@ -185,6 +218,20 @@ class NaturalLearners(unittest.TestCase):
         log = []
         self.assertEqual(self.learners(rom, log.append), {"terra": 0, "celes": 6})
         self.assertIn("vanilla's learners kept", log[0])
+
+    def test_command_for_a_natural_caster(self):
+        # Magic (7) goes before Items (3); not twice, not for who has no Magic on the SNES, not over a full list
+        rows = {M.character(who): {"id": str(M.character(who)), **{f"command_id{k}": str(c) for k, c in enumerate(cmds, 1)}}
+                for who, cmds in {1: [1, 5, 3, 0, 0, 0], 2: [1, 7, 3, 0, 0, 0], 3: [1, 3, 0, 0, 0, 0],
+                                  4: [1, 5, 8, 9, 10, 3], 5: [1, 5, 3, 0, 0, 0]}.items()}
+        snes = [types.SimpleNamespace(id=who, commands=[0, 5, 2, 1]) for who in (1, 2, 4, 5)]
+        snes.append(types.SimpleNamespace(id=3, commands=[0, 255, 255, 1]))
+        with mock.patch.object(port.S, "characters", return_value=snes):
+            changed = port.natural_commands(None, {"character_status": types.SimpleNamespace(rows=rows)}, {1, 2, 3, 4})
+        got = {who: [int(rows[M.character(who)][f"command_id{k}"]) for k in range(1, 7)] for who in range(1, 6)}
+        self.assertEqual(got, {1: [1, 5, 7, 3, 0, 0], 2: [1, 7, 3, 0, 0, 0], 3: [1, 3, 0, 0, 0, 0],
+                               4: [1, 5, 8, 9, 10, 3], 5: [1, 5, 3, 0, 0, 0]})
+        self.assertTrue(changed)
 
     @unittest.skipUnless(os.path.exists(P.VANILLA_ROM), "no US ROM")
     def test_real_roms(self):
@@ -350,6 +397,49 @@ class VeldtFlags(unittest.TestCase):
         self.assertEqual(kept, [5, 6, 8, 9])
         self.assertEqual(dropped, [0, 1, 2, 3, 4, 7])
 
+    def test_veldt_keeps_every_rage(self):
+        """port_veldt.with_every_rage: a Rage whose formations all fall past the limit gets one of them back."""
+        import port_veldt as V
+        teaches = {0: [10], 1: [10], 2: [11], 3: [12], 4: [12, 13]}
+        rages = sorted(teaches)
+        self.assertEqual(V.cap_formations(rages, [], 4, rages, [1])[0], [0, 1, 2, 3])     # without 4, the only one with 13
+        required = V.with_every_rage(rages, [], rages, [1], teaches.get, limit=4)
+        self.assertEqual(required, [1, 4])
+        self.assertEqual(V.cap_formations(rages, [], 4, rages, required)[0], [0, 1, 2, 4])
+        self.assertEqual(V.with_every_rage(rages, [], rages, [], teaches.get, limit=5), [])
+
+
+class ItemTables(unittest.TestCase):
+    """The effects FF6 keys on ids in its code (port_item_tables)."""
+
+    @staticmethod
+    def item(name, kind, row, **raw):
+        data = [0] * 30
+        for key, value in raw.items():
+            data[int(key[1:])] = value
+        return types.SimpleNamespace(name=name, raw=data), kind, row
+
+    def test_a_mod_moves_an_effect(self):
+        import port_item_tables as T
+        # one item of the original game for each effect it looks for
+        game = [self.item(f"g{i}", "weapon" if e[0] == "special" else "armor", 100 + i,
+                          **({"b27": e[1] << 4} if e[0] == "special" else {f"b{e[1]}": 1 << e[2]}))
+                for i, e in enumerate(dict.fromkeys(t[6] for t in T.TABLES))]
+        mod = [self.item("staff", "weapon", 60, b27=12 << 4), self.item("katana", "weapon", 53, b27=15 << 4, b9=1),
+               self.item("ring", "armor", 7, b9=1), self.item("horn", "armor", 8, b12=1 << 7)]
+        content = {(k, r): 1000 + r for _, k, r in game + mod}
+        out = {(t["member"], t.get("key")): t for t in
+               T.tables(game, mod, {"multi_jump": ("bit", 12, 7), "hp_drain_cap": None}, content)}
+        names = lambda member, key=None: [i["name"] for i in out[member, key]["mod"]]
+        self.assertEqual(["staff"], names("NormalAttackHeal"))
+        self.assertEqual(1060, out["NormalAttackHeal", None]["mod"][0]["content_id"])
+        self.assertEqual(["ring"], names("PhysicalCorrectionAccessoryIds", 2))    # accessories only: not the katana
+        self.assertEqual(["horn"], names("ArmorIdHornOfDragon"))                  # the mod's own bit
+        self.assertEqual([], names("bloodSwordId"))
+        self.assertTrue(all(t["game"] for t in out.values()))
+        with self.assertRaises(ValueError):
+            T.tables(game, mod, {"no such effect": None}, content)
+
 
 class ItemIdentity(unittest.TestCase):
     def test_the_baseline_holds_a_mods_slots_past_255(self):
@@ -365,6 +455,23 @@ class ItemIdentity(unittest.TestCase):
         base.data = I.baseline_image(van, [I.Slot(257, "relic", "armor", 100, template=5, occupant=5)])
         got = S.items(base)
         self.assertEqual((len(got), got[257].type, got[257].power), (258, "relic", 7))
+
+    def test_an_item_no_byte_names_any_more_differs_from_an_emptied_slot(self):
+        # a starting hat whose row is slot 267 now, and a mod that starts the character without a hat: not "unchanged"
+        import item_identity as I
+        at = I.CHAR_INIT[0] + 22 * 6 + 15
+        van = S.Rom.__new__(S.Rom)
+        data = bytearray(b"\xff" * 0x300000)
+        data[at:at + 3] = bytes((3, 106, 106))
+        van.data = bytes(data)
+        mod = bytearray(b"\xff" * 0x300000)
+        mod[at + 2] = 0xFE
+        img = I.baseline_image(van, [I.Slot(4, "weapon", "weapon", 5, template=3, occupant=3),
+                                     I.Slot(267, "relic", "armor", 21, template=106, occupant=106)], mod)
+        self.assertEqual(4, img[at])                       # renumbered
+        self.assertNotIn(img[at + 1], (mod[at + 1], 106))  # the slot the mod emptied
+        self.assertNotEqual(img[at + 2], mod[at + 2])
+        self.assertEqual(0xFF, img[at + 3])
 
 
 if __name__ == "__main__":

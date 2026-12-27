@@ -20,6 +20,7 @@ namespace PrKit.Events
         static bool finishing;
 
         public static bool Busy => Vm != null && (Vm.Running || finishing);
+        public static event Action<int> EventBegan;   // an event of the package begins, by its number (SnesEventVm.Began)
 
         static int updated = -1;
 
@@ -42,12 +43,20 @@ namespace PrKit.Events
                 else if (finishing && Host.Idle)
                 {
                     finishing = false;
+                    SnesEventPrHost.AfterEvent?.Invoke();
                     if (Host.PositionMarks) Vm.Trace.Add("pos", "end " + Positions());
                     Kit.Info($"[snesev] done: {Vm.Steps} instructions, {Host.Scripts} PR scripts" + (Vm.Error != null ? $", error {Vm.Error}" : ""));
                     if (Vm.Error == null) SnesEventRouter.EventDone(Host.Landing);
                 }
             }
-            catch (Exception e) { Kit.Warn($"[snesev] {e}"); Vm.Stop("exception"); finishing = false; }
+            catch (Exception e)
+            {
+                Kit.Warn($"[snesev] {e}");
+                Vm.Stop("exception");
+                finishing = false;
+                try { SnesEventPrHost.AfterEvent?.Invoke(); }
+                catch (Exception e2) { Kit.Warn($"[snesev] {e2.Message}"); }
+            }
         }
 
         static string Resolve(string path) => Path.IsPathRooted(path) ? path : Path.Combine(Game.BepInExDir, path);
@@ -143,6 +152,7 @@ namespace PrKit.Events
             Func<bool> loaded = () => Package != null;
             FieldTimers.Enable(h, loaded);
             FieldTimers.Starters["snesev"] = TimerEvent;
+            WorldReturn.Start(h);
             ItemEvents.Enable(h, loaded);      // items whose field use runs an event (package "item_events")
             NativeStoryFlags.Enable(h);        // the remaster's scenario flags for scenes the VM plays (package "native_flags")
             NamingWindow.Enable(h);            // the field takes no input behind the window that names a character
@@ -296,6 +306,7 @@ namespace PrKit.Events
             SaveSidecars.Add(h, "snesev", () => State?.Serialize(),
                 text =>
                 {
+                    WorldReturn.Loaded();
                     if (Dialect == null) { pendingSave = text; return; }
                     Leave();
                     State = Fresh();
@@ -303,7 +314,7 @@ namespace PrKit.Events
                     if (!State.Deserialize(text)) { Kit.Warn("[snesev] a save's event state didn't read: fresh"); State = Fresh(); }
                     else Initial(State, "a save's");
                 },
-                () => { if (Dialect != null) { Leave(); State = Fresh(); } else pendingSave = null; });
+                () => { WorldReturn.Loaded(); if (Dialect != null) { Leave(); State = Fresh(); } else pendingSave = null; });
         }
 
         // another game is loaded or begun: an event of the one before (a game over's, which never ends) goes with it
@@ -340,13 +351,22 @@ namespace PrKit.Events
 #endif
             Host.Room = room;
             if (room == null && (SnesEventRouter.Current() ?? Package.ByPrMap(MapScripts.MapId)) is { } hit && hit.SnesMap == snesMap) Host.Room = hit.Pr;
-            Vm = new SnesEventVm(Dialect, Package, State, Host) { SnesMap = snesMap, Rng = Host.Rng };
+            Vm = new SnesEventVm(Dialect, Package, State, Host) { SnesMap = snesMap, Rng = Host.Rng, Rewarded = PortTrack.Give, Said = PortTrack.Hear };
             foreach (var a in answers) Vm.Answers.Enqueue(a);
             Vm.Trace.Echo = l => Kit.Info("[snesev] " + l);
+            Vm.Began = Began;
             Vm.Start(addr);
+            if (!Package.Entries.ContainsKey(addr))     // an event run by its own address, not from a trigger's case list
+                foreach (var id in Package.Events.Where(e => e.Value == addr).Select(e => e.Key).ToArray()) Began(id);
             if (Host.PositionMarks) Vm.Trace.Add("pos", "start " + Positions());
             finishing = true;
             return $"event {addr:X6} started on SNES map {snesMap}";
+        }
+
+        static void Began(int ev)
+        {
+            try { EventBegan?.Invoke(ev); }
+            catch (Exception e) { Hooks.WarnOnce("snesev-began", e); }
         }
 
         // end the VM's event (a test's hung scene): the VM stops, what gathered is dropped and its PR script ended
@@ -443,6 +463,8 @@ namespace PrKit.Events
                             if (a.Length > 2) State.SetBit(bit, a[2] != "0");
                             return $"bit {bit:X3} {(State.Bit(bit) ? 1 : 0)}";
                         }
+                    case "quantity":        // what a case list's state compare reads now (riding, gil, vehicle_x:5, fit:1 ...)
+                        return a.Length < 2 ? "error: snesev quantity <name>" : $"quantity {a[1]} {Host.Quantity(null, a[1])?.ToString() ?? "none"}";
                     case "answer":
                         if (Dialect == null) return "error: snesev load first";
                         Vm ??= new SnesEventVm(Dialect, Package, State, Host) { Rng = Host.Rng };
