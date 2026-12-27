@@ -8,11 +8,11 @@ namespace PrKit.Ff6
 {
     // SOS equipment the PR has no condition function for. The SNES (C2/0A4A-0A90) casts a spell on a character
     // who falls to Near Fatal while wearing a relic with item byte 13 bit 0 (Shell), bit 1 (Safe) or bit 2
-    // (vanilla Rflect, which no vanilla item sets; Brave New World's Zephyr Cape: Haste), once until the wearer
+    // (vanilla Rflect, which no vanilla item sets; a mod's Zephyr Cape: Haste), once until the wearer
     // is KO'd (C2/4603: $3205 bit 1 re-arms). The PR builds the first two from wear conditions
     // (ShellDying/ProteusDying, port_effects.CONDITION_BITS; SnesSosRelics re-arms them) and has none for bit 2,
     // so a mod's Zephyr Cape did nothing at low HP. A mod gives Rules: PR armor id -> the conditions its spell
-    // sets (BNW: Zephyr Cape -> Haste); after each action, a party member who is Dying, wears one and is armed
+    // sets (Zephyr Cape -> Haste); after each action, a party member who is Dying, wears one and is armed
     // gets them (Slow lifted with Haste, as the SNES's Haste does), and is armed again once KO'd. No spell
     // animation: the statuses only.
     public static class SnesSosConditions
