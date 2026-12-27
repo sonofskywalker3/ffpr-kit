@@ -15,7 +15,8 @@ how to build on them.
 | Tests | `tools/prkit/headless.py`, `plugin/PrKit/TestRun.cs`, `Harness.cs` | headless runs (no window, no sound, no saves), commands over TCP |
 | Plugin library | `plugin/PrKit/*.cs` (+ `PrKit.props`) | safe hooks, switchable features, master data/text, live data, gamepad fix |
 | Start a mod | `tools/prkit/scaffold.py` | plugin + example feature + data script + test + manifest entry |
-| Seeds in game (randomizers) | `plugin/PrKit/Seeds` (opt-in `<PrKitSeeds>`), `tools/seed_live.py`, `seed_info.py` | a randomizer's flags screen, its generator run in the background, seeds applied live and kept per save (Worlds Collide, Beyond Chaos) |
+| Seeds in game (randomizers) | `plugin/PrKit/Seeds` (opt-in `<PrKitSeeds>`), `tools/seed_live.py`, `seed_info.py` | a randomizer's flags screen, its generator run in the background, seeds applied live and kept per save (Worlds Collide, Beyond Chaos), a run timer with splits, LiveSplit, tracker and races (`docs/hooks.md`, "Seed runs") |
+| Multiworld rooms (Archipelago) | `plugin/PrKit/Multiworld` (opt-in `<PrKitMultiworld>`) | a randomizer joins an Archipelago room: `ApClient` (the server's protocol), `ApWebRoom` (a room link: its players, port and patch files), `ApSession` (checks kept until sent, items given in order and counted in the save, the goal, reconnecting: a mod says what its game knows), `ApSlotReader` (what a slot holds, for a generator that has no patch file), `ApJoin` (from a room link or an address to that slot, for a seed screen), `PortRoom` (an FF V port's `room.json`: its places by the port's own checks, its items as script commands), `ApTestServer` (a room to test against, offline or in the game harness). Game-free (Worlds Collide, Career Day) |
 
 Everything is behind one command: `.venv/Scripts/python tools/kit.py <command>` (from `pr/`).
 
@@ -51,6 +52,8 @@ None but FF6 is installed on this PC (2026-11-11). With one installed through St
 
 The first `kit.py deploy` of a mod to the Deck sends BepInEx there and sets that game's Proton
 prefix to load BepInEx's `winhttp.dll` (`tools/deck_winhttp_override.py <appid> <process>`).
+A PC that must never push to a Deck keeps a note in `~/.prkit/no-deck-installs`: `kit.py deploy` and
+`tools/deploy.sh` then install on the PC only, and `--deck` stops with the note's text.
 
 ## Game data (Magicite)
 
@@ -255,9 +258,9 @@ through one table instead of each tool working out its own offsets:
 
 ```python
 import snes_maps
-snes_maps.to_pr(126, 55, 5)          # ('Map_20451_2', 55, 8): SNES map 126 (55, 5) on the PR
+snes_maps.to_pr(126, 55, 5)          # ('Map_30851_2', 55, 8): SNES map 126 (55, 5) on the PR
 snes_maps.pr_maps(126)               # every PR map (room) of SNES map 126, with dx, dy, how and walk
-snes_maps.snes_maps("Map_20451_2")   # the other way
+snes_maps.snes_maps("Map_30851_2")   # the other way
 snes_maps.map_data(rom, m)           # a map's properties, NPCs, event tiles, exits, chests
 snes_maps.layout(rom, m), snes_maps.tile_props(rom, m), snes_maps.tileset(rom, ts)
 ```
@@ -1110,6 +1113,7 @@ animation, the SNES's event tile edits (doors, entrance changes), BG3, the world
   can add layers of another effect. Timing, place and sound stay the game's, and rows that share the prefab keep
   their look. Harness: `effectlooks` lists the layers of the last effect built.
   A layer's `ramp` (`tools/color_grade.py`) gives its picture a palette's colors by how light each pixel is.
+  `reactions` with `hide` leaves out what the effect does to its target, such as `DamageColor`, the flash of a hit.
 - **Spells and attacks in a mod's colors** (FF VI: `tools/port_attack_looks.py`, `attack_looks` in a profile): each of the
   mod's attacks takes the effect of the original attack it is animated as, in ramps of its own palettes where they
   differ; `likes` and `layers` in the profile settle what the tables can't. To see one: `tools/snes_attack_film.py`
