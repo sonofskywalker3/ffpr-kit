@@ -26,13 +26,16 @@ namespace PrKit.Events
         public int[] Statuses = Array.Empty<int>();   // status: the PR condition of each bit of the mask, lowest first (0: none)
         public int Bits;              // cond: how many bit words
         public bool Any;              // cond: any of them (else all)
+        public int NoAfter = -1, NoFrom;   // ask: "no" goes on past the next byte of this value, looked for NoFrom bytes after the command
+        public bool LostEnds;         // skip_if: the event ends here when its last battle was lost
         public override string ToString() => $"{Code:X2} {Name}";
     }
 
     // How one operand is read when it isn't simply the next byte(s): a set byte and bit field, a constant added, bits of
     // other bytes that add to it, and adjustments by the map the script runs on (a game whose maps come in banks numbers
     // its battles, NPCs and map texts per bank). All optional; a dialect row's third element: {"at", "mask", "shift",
-    // "mul", "mul_if": [mask, factor] (another factor when the operand has that bit), "add", "plus": [[at, mask, add]], "map_bank": [first map, add], "map_shift": n (adds map << n), "npc_list": true
+    // "mul", "mul_if": [mask, factor] (another factor when the operand has that bit), "add", "plus": [[at, mask, add]], "map_bank": [first map, add], "map_set": [name, add] (on the maps of
+    // the package's map_sets[name]; SnesEventVm.SetMap), "means": {"value": number} (a value with a meaning of its own, taken as it is), "map_shift": n (adds map << n), "whole_if": [at, first] (all of the byte when the one at `at` is `first` or more), "npc_list": true
     // (the byte indexes the talking NPC's own list, SnesEventVm.NpcList)}.
     public sealed class SnesEventArg
     {
@@ -40,6 +43,9 @@ namespace PrKit.Events
         public int MulIfMask, MulIf = 1;
         public int Signed;      // a field this many bits wide, two's complement (a relative step: 4 bits, -8..7)
         public bool NpcList;
+        public string MapSet; public int MapSetAdd;
+        public int WholeAt = -1, WholeFrom;
+        public Dictionary<int, int> Means;
         public (int At, int Mask, int Add)[] Plus = Array.Empty<(int, int, int)>();
 
         public static SnesEventArg Parse(JsonElement o)
@@ -49,6 +55,10 @@ namespace PrKit.Events
             a.NpcList = o.TryGetProperty("npc_list", out var nl) && nl.ValueKind == JsonValueKind.True;
             if (o.TryGetProperty("mul_if", out var mi) && mi.ValueKind == JsonValueKind.Array) { a.MulIfMask = mi[0].GetInt32(); a.MulIf = mi[1].GetInt32(); }
             if (o.TryGetProperty("map_bank", out var mb) && mb.ValueKind == JsonValueKind.Array) { a.MapBankFirst = mb[0].GetInt32(); a.MapBankAdd = mb[1].GetInt32(); }
+            if (o.TryGetProperty("map_set", out var ms) && ms.ValueKind == JsonValueKind.Array) { a.MapSet = ms[0].GetString(); a.MapSetAdd = ms[1].GetInt32(); }
+            if (o.TryGetProperty("whole_if", out var wh) && wh.ValueKind == JsonValueKind.Array) { a.WholeAt = wh[0].GetInt32(); a.WholeFrom = wh[1].GetInt32(); }
+            if (o.TryGetProperty("means", out var me) && me.ValueKind == JsonValueKind.Object)
+                a.Means = me.EnumerateObject().ToDictionary(x => int.Parse(x.Name), x => x.Value.GetInt32());
             if (o.TryGetProperty("plus", out var pl) && pl.ValueKind == JsonValueKind.Array)
             {
                 var l = new List<(int, int, int)>();
@@ -105,6 +115,14 @@ namespace PrKit.Events
         // one of the party's own objects (its figure on the field, or a party slot)
         public bool IsParty(int obj) => PartyFirst >= 0 && obj >= PartyFirst && obj < PartyFirst + 4;
 
+        // Maps that keep the map before them for "map_set" operands (a world map whose room properties stay the last room's)
+        public int[] MapSetKeeps = Array.Empty<int>();
+
+        // An event whose warp left the party on a step trigger's cell starts that trigger's event. True ("trigger_rearms"):
+        // not when a step trigger started the event itself: the game's triggers wait until the party has walked off the last
+        // one (a talk's event is followed by the trigger it warps to all the same).
+        public bool TriggerRearms;
+
         // A map that loads plays its own song (the package's Room.Song) unless this bit is set: the one that plays goes on.
         public int KeepSongBit = -1;
 
@@ -130,6 +148,8 @@ namespace PrKit.Events
                 KeepSongBit = Int(e, "keep_song_bit", -1),
             };
             if (e.TryGetProperty("frame_rate", out var fr) && fr.ValueKind == JsonValueKind.Number) d.FrameRate = fr.GetDouble();
+            if (e.TryGetProperty("map_set_keeps", out var mk)) d.MapSetKeeps = mk.EnumerateArray().Select(v => v.GetInt32()).ToArray();
+            d.TriggerRearms = e.TryGetProperty("trigger_rearms", out var ta) && ta.ValueKind == JsonValueKind.True;
             if (e.TryGetProperty("step_clears", out var sc)) d.StepClears = sc.EnumerateArray().Select(v => v.GetInt32()).ToArray();
             if (e.TryGetProperty("load_clears", out var lc)) d.LoadClears = lc.EnumerateArray().Select(v => v.GetInt32()).ToArray();
             if (e.TryGetProperty("queue", out var q))
@@ -167,6 +187,9 @@ namespace PrKit.Events
                     Bits = Int(o, "bits", 0),
                     Stride = Int(o, "stride", 0),
                     Any = o.TryGetProperty("any", out var any) && any.ValueKind == JsonValueKind.True,
+                    NoAfter = Int(o, "no_after", -1),
+                    NoFrom = Int(o, "no_from", 0),
+                    LostEnds = o.TryGetProperty("lost_ends", out var le) && le.ValueKind == JsonValueKind.True,
                 };
                 if (o.TryGetProperty("characters", out var who)) op.Characters = who.EnumerateArray().Select(x => x.EnumerateArray().Select(v => v.GetInt32()).ToArray()).ToArray();
                 if (o.TryGetProperty("statuses", out var states)) op.Statuses = states.EnumerateArray().Select(v => v.GetInt32()).ToArray();

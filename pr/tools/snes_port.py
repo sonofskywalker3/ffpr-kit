@@ -173,6 +173,80 @@ class SnesPort:
         self.mm = magicite.MagiciteMod(self.out, self.gd, keys_name=name.lower())
         self.report = {"mod": name, "game": game, "tables": {}, "skipped": [], "fits": {}, "text": {}}
 
+    # --- what the event package adds to the rooms ---------------------------------------------------
+    def added_npcs(self, added):
+        """The NPC objects the event package adds to rooms (snes_event_common.AddedPeople): written into each room's
+        entity_default (the port's own copy of it when an earlier stage edited it). They talk through the event VM's
+        router (no PR script); the kit shows them only while the room stands for their SNES map."""
+        import snes_event_common as SC
+        for rows in added.values():
+            rname = rows[0]["room"]
+            f = os.path.join(self.gd.root, *self._room_rel(rname), "entity_default.json")
+            group, rel = self._group_path(f)
+            have = self.mm.assets.get((group, rel))
+            doc = json.loads(have[1]) if have else json.load(open(f, encoding="utf-8"))
+            layer = next(l for l in doc["layers"] if l.get("type") == "objectgroup" or "objects" in l)
+            for r in rows:
+                o = SC.npc_object(r["x"], r["y"], r["entity"], r["look"], 4, 0,
+                                  f"PrKitNpc_{r['snes_map']}_{r['npc']}")
+                scene_actor = r["show_bit"] < 0
+                for prop in o["properties"]:
+                    if prop["name"] == "action_id" and not scene_actor:
+                        prop["value"] = 2      # talks: the router answers it (the SNES NPC's event)
+                    elif prop["name"] == "collision" and scene_actor:
+                        prop["value"] = False
+                layer["objects"] = [x for x in layer.get("objects", []) if x.get("id") != r["entity"]] + [o]
+            self.mm.asset(group, rel, doc)
+            self.log(f"room {rname}: {len(rows)} NPC objects added")
+
+    def added_points(self, added):
+        """The arrival points the event package adds to the rooms (a warp lands on its own cell, facing its way): a copy
+        of the room's first arrival point (PointIn) at each cell, written into entity_default."""
+        for rows in added.values():
+            rname = rows[0]["room"]
+            f = os.path.join(self.gd.root, *self._room_rel(rname), "entity_default.json")
+            group, rel = self._group_path(f)
+            have = self.mm.assets.get((group, rel))
+            doc = json.loads(have[1]) if have else json.load(open(f, encoding="utf-8"))
+            layer, like = None, None
+            for l in doc["layers"]:
+                for o in l.get("objects", []):
+                    if {x["name"]: x["value"] for x in o.get("properties", [])}.get("object_type") == 0:
+                        layer, like = l, o
+                        break
+                if like:
+                    break
+            if like is None:
+                self.log(f"room {rname}: no arrival point to copy: {len(rows)} points not added")
+                continue
+            top = max([o.get("id", 0) for l in doc["layers"] for o in l.get("objects", [])] + [0])
+            for k, r in enumerate(rows):
+                o = json.loads(json.dumps(like))
+                o["id"] = top + 1 + k
+                o["name"] = f"PrKitPoint_{r['point']}"
+                o["x"] = r["x"] * 16
+                o["y"] = (r["y"] + ("gid" in o)) * 16
+                for prop in o["properties"]:
+                    if prop["name"] == "object_id":
+                        prop["value"] = r["point"]
+                    elif prop["name"] == "entity_id":
+                        prop["value"] = self.ADDED_POINT_ENTITY_FIRST + r["point"]
+                    elif prop["name"] == "direction" and "direction" in r:
+                        prop["value"] = r["direction"]
+                layer["objects"].append(o)
+            self.mm.asset(group, rel, doc)
+            self.log(f"room {rname}: {len(rows)} arrival points added")
+
+    def _room_rel(self, rname):
+        """(group, path parts...) of a PR room's folder in the extracted data."""
+        place = "_".join(rname.split("_")[:2])
+        return (place.lower(), "Assets", "GameAssets", "Serial", "Res", "Map", place, rname)
+
+    def _group_path(self, f):
+        rel = os.path.relpath(f, self.gd.root).replace("\\", "/")
+        group, path = rel.split("/", 1)
+        return group, path
+
     def set_start(self, start):
         """A port's own New Game start (its event package's "start"): the game's initialize_data rows put a new game on
         that PR map and arrival point instead of the PR's opening (the kit's PortStart runs the start event there).
