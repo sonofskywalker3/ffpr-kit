@@ -40,7 +40,8 @@ why).
 `columns` and `native` report candidates: a porter or a mod may leave something on purpose. `compare` reports facts
 about the SNES game (it found that FF V's `gil_add` gives ten times its operand).
 
-`lint` also reports a script's fight (`Encount`) whose party has no row in `monster_party.csv`.
+`lint` also reports a script's fight (`Encount`) whose party has no row in `monster_party.csv`, a payment (`RemoveGil`,
+`SetGilTag`) whose product group no row of `product.csv` is in, and an item no `content.csv` row has.
 
 And three things of the tables that a player meets as a dead command or an empty room: `gear` (a character starts with
 something its slot doesn't take, so the slot is missing and its lookups throw in the first fight), `learns` (a character
