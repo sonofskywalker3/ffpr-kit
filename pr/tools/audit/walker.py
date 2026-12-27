@@ -788,8 +788,8 @@ def run_batch(workshop, path, machine, wait=480, zip_path=None):
     # --stale 2: a test game still up in this lane when this runner holds the machine is a walk that was stopped
     cmd = [sys.executable, os.path.join(workshop, "tools", "remote_batch.py"), "--machine", machine, "--no-reuse",
            "--wait", str(wait), "--stale", "2", path]
-    if zip_path:        # (its lane: the machine's own for this mod)
-        cmd = [sys.executable, os.path.join(workshop, "tools", "test_batch.py"), "--machines", machine.partition("+")[0],
+    if zip_path:        # (name the lane, "laptop+cd": a walk's batch says no mod, and a runner that finds no lane takes the whole machine)
+        cmd = [sys.executable, os.path.join(workshop, "tools", "test_batch.py"), "--machines", machine,
                "--zip", zip_path, "--no-reuse", "--wait", str(wait), path]
     r = subprocess.run(cmd, cwd=workshop, capture_output=True, text=True, encoding="utf-8", errors="replace")
     tail = (r.stdout + r.stderr)[-1200:]
