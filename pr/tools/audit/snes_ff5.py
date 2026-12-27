@@ -385,8 +385,6 @@ class Facts:
         """image: the seed's SNES ROM (its maps' permissions), or None."""
         EV = _kit()
         self.EV, self.seed, self.events, self.image = EV, seed, Events(seed), image
-        self.join = {EV.PARTY_JOIN + n: i for i, n in enumerate(EV.PARTY_NAMES)}
-        self.leave = {EV.PARTY_LEAVE + n: i for i, n in enumerate(EV.PARTY_NAMES)}
         self.row = {t: v for v, rows in EV.VEHICLE_ROWS.items() for t in rows}
         self.board = {name: self.row[t] for t, name in EV.BOARD.items()}
         self.worlds = {}                 # PR map id: (the world map it is, dx, dy)
@@ -440,10 +438,8 @@ class Facts:
     def op(self, st, name, i, s, r):
         if name == "SysCall":
             call = s[0] if s else ""
-            if call in self.join:
-                st["party"] = st["party"] | {self.join[call]}
-            elif call in self.leave:
-                st["party"] = st["party"] - {self.leave[call]}
+            if (member := self.EV.party_call(call)) is not None:
+                st["party"] = self.EV.party_after(st["party"], member)
             elif call in self.board:
                 st["riding"] = self.board[call]
                 st["vehicles"].pop(st["riding"], None)

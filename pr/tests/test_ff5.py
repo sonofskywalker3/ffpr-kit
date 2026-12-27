@@ -1326,17 +1326,21 @@ class HostCommandsTest(unittest.TestCase):
         self.assertEqual(SEC.FrontEnd.world_arrivals(fe, maps, added), {"0": [[10, 6, 1, 1], [20, 30, 1, 50]]})
 
     def test_party_and_sound(self):
-        """B7 (a character joins or leaves) -> the PR's named party SysCalls; D0 (the sound driver's interrupts) ->
+        """B7 (a character joins or leaves) -> the kit's own SysCall (PartyPlaces.cs); D0 (the sound driver's interrupts) ->
         per-track volume in the event host, and PR StopBGM / StopSE commands."""
         import ff5_events as EV
         import port_ff5
         mn = port_ff5.script_op
-        self.assertEqual(EV.party_ops(bytes([0x0B]), mn)[0]["operands"]["sValues"][0], "パーティ加入：ファリス")
-        self.assertEqual(EV.party_ops(bytes([0x80]), mn)[0]["operands"]["sValues"][0], "パーティ離脱：バッツ")
-        # Krile stands in Galuf's place: she takes it
-        self.assertEqual([o["operands"]["sValues"][0] for o in EV.party_ops(bytes([0x0C]), mn)],
-                         ["パーティ離脱：ガラフ", "パーティ加入：クルル"])
+        self.assertEqual(EV.party_ops(bytes([0x0B]), mn)[0]["operands"]["sValues"][0], "KIT:member +4")
+        self.assertEqual(EV.party_ops(bytes([0x80]), mn)[0]["operands"]["sValues"][0], "KIT:member -1")
+        self.assertEqual(EV.party_ops(bytes([0x0C]), mn)[0]["operands"]["sValues"][0], "KIT:member +5")
         self.assertIsNone(EV.party_ops(bytes([0x07]), mn))
+        self.assertEqual([EV.party_call(t) for t in ("KIT:member +4", "KIT:member -5", "KIT:learn 3")], [3, 0x84, None])
+        full, krile = frozenset((0, 1, 2, 3)), frozenset((0, 1, 4, 3))
+        self.assertEqual(EV.party_after(full, 0x0C), krile)                    # she takes Galuf's place
+        self.assertEqual(EV.party_after(krile, 0x02), krile)                   # and is still the one there
+        self.assertEqual(EV.party_after(full, 0x84), frozenset((0, 1, 3)))      # either name takes out who is there
+        self.assertEqual(EV.party_after(frozenset((0,)), 0x02), frozenset((0, 2)))
         self.assertEqual(EV.dialect()["ops"]["D0"]["prim"], "sound_driver")
         self.assertEqual(EV.spc_ops(bytes([0x81, 0x80]), mn), {"ops": [], "bgm_fade": [0.0, 2.1298]})
         self.assertEqual(EV.spc_ops(bytes([0x80, 0x1F]), mn), {"ops": [], "bgm_fade": [1.0, 0.2662], "se_fade": [1.0, 0.2662]})

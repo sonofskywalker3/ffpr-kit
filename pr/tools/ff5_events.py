@@ -1065,24 +1065,34 @@ def ride_off(mn):
 
 
 # B7 (add/remove character: bit 7 removes, bits 0-2 the character; bit 3 is the character byte's own flag, kept as the
-# handler ORs it in) -> the PR's own named SysCalls, one per character (Last.Interpreter.Instructions.SystemCall.Current
-# JoinButz ... SecededKrile): Bartz, Lenna, Galuf, Faris, Krile
+# handler ORs it in): Bartz, Lenna, Galuf, Faris, Krile, by the names of the PR's own SysCalls
 PARTY_NAMES = ["バッツ", "レナ", "ガラフ", "ファリス", "クルル"]
-PARTY_JOIN, PARTY_LEAVE = "パーティ加入：", "パーティ離脱："
-GALUF, KRILE = 2, 4
+MEMBER = "KIT:member"         # PrKit/Ff5/PartyPlaces.cs
+ONE_RECORD = frozenset((2, 4))      # Galuf and Krile: B7 looks for the slot that holds either of them (C0/C164)
 
 
 def party_ops(b, mn):
-    """B7 <char> -> [SysCall "パーティ加入：<name>"] or, with bit 7, "パーティ離脱：<name>"; None for no character. Krile shares
-    Galuf's slot: B7 04 and B7 84 look for the one that holds either of them (C0/C164) and write her in or take whoever is
-    there out. So he leaves with both: before she joins (the remaster's join finds no room in a full party), and when the
-    mod sends "Krile" away in a scene where he is still the one there (its Fork Tower)."""
+    """B7 <char> -> the kit's own party command, "KIT:member +<character status id>" or, with bit 7, "-<id>"; None for no
+    character. Not the remaster's joins and departures: those know Galuf and Krile as two members (on the SNES she takes
+    his place in the party, with everything he has), and they heal."""
     if not b or (b[0] & 7) >= len(PARTY_NAMES):
         return None
-    calls = [(PARTY_LEAVE if b[0] & 0x80 else PARTY_JOIN) + PARTY_NAMES[b[0] & 7]]
-    if b[0] & 7 == KRILE:
-        calls.insert(0, PARTY_LEAVE + PARTY_NAMES[GALUF])
-    return [mn("SysCall", s=[c], comment=f"SNES B7 {b[0]:02X}") for c in calls]
+    return [mn("SysCall", s=[f"{MEMBER} {'-' if b[0] & 0x80 else '+'}{(b[0] & 7) + 1}"], comment=f"SNES B7 {b[0]:02X}")]
+
+
+def party_call(text):
+    """party_ops's SysCall -> B7's operand, or None for any other call."""
+    way, who = text[len(MEMBER) + 1:][:1], text[len(MEMBER) + 2:]
+    return (0x80 if way == "-" else 0) | int(who) - 1 if text.startswith(MEMBER + " ") else None
+
+
+def party_after(party, b):
+    """The characters with the party (a set of the SNES's numbers) after B7 <b>: "Krile joins" puts her where Galuf was,
+    either name takes out whoever of the two is there."""
+    who = b & 7
+    same = ONE_RECORD if who in ONE_RECORD else frozenset((who,))
+    there = same & party
+    return frozenset(party - same) | (frozenset() if b & 0x80 else frozenset((who,)) if who == max(ONE_RECORD) or not there else there)
 
 
 GAME_OVER = "コンティニュー画面を表示"
