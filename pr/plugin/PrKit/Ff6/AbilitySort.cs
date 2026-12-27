@@ -276,6 +276,14 @@ namespace PrKit.Ff6
             kept[command] = on;
         }
 
+        // the kit's own additions to a character's lists (StartSkills.Teach), which don't pass the game's method
+        public static void KeepingOrder(OwnedCharacterData c, Action add)
+        {
+            Keep_Prefix(c, out var arranged);
+            add();
+            Keep_Postfix(c, arranged);
+        }
+
         // the kept commands' lists that aren't in order before the game adds to them: the player's own arrangement
         public static void Keep_Prefix(OwnedCharacterData __0, out HashSet<int> __state)
         {
