@@ -6,7 +6,7 @@ namespace PrKit.Ff6
     // Runic and Retort end at the holder's next turn. The SNES clears both stances when a character's turn comes up
     // (C2/032B: $3E4C AND #$FA, bit 2 Runic, bit 0 Retort), so one that nothing triggered is gone by the time the
     // character picks a command again. The PR's Runic (MagicSealSword) ends only on an absorb and outlasts the
-    // holder's next act (bnw-runic, 2026-11-29: "Ready after her Attack with Runic on"); Retort is its Sky stance
+    // holder's next act (a mod's Runic report, 2026-11-29: "Ready after her Attack with Runic on"); Retort is its Sky stance
     // (SpSwordSky). Here both come off when the character joins the queue of those waiting for a command
     // (BattleProgressATB.PrePlayerOrder: the PR's counterpart of the SNES's battle-menu slot, taken when a gauge fills).
     // Off unless a mod turns it on (a vanilla rule: any FF6 mod may).
