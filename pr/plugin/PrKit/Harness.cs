@@ -515,6 +515,8 @@ namespace PrKit
                     "started; answers once the title window is gone (100 s at most)");
             AddTick("title", Title, "title: back to the title screen (MainGame.GotoTitle, the game's own way back; time scale 1); " +
                     "answers once the title window is up (60 s at most). Not in battle");
+            Add("extras", Extras, "extras sound|bestiary|gallery: that page of the title's Extras, by the title's own way there (the title " +
+                "takes no `press` before its menu is up). `title` or `press cancel` goes back");
             Add("fast", Fast, "fast on|off: a test run's quick game: Active battles, the fastest battle speed and battle " +
                 "messages, no frame-rate cap; off puts the earlier values back (nothing is saved: a test run blocks saves)");
             Add("idle", a =>
@@ -572,6 +574,13 @@ namespace PrKit
                 "party, as EncountBoss (FF VI: the opening forced, not rolled); answers once the " +
                 "battle's own script (sc_b_...) runs, or an error if none does (the game would call that battle won at once)");
             Add("encount", Encount, "encount <party>: a random-encounter style battle");
+            Add("randomfights", a =>
+            {
+                var cheats = UserDataManager.Instance()?.CheatSettingsData;
+                if (cheats == null) return "error: no game loaded";
+                if (a.Length == 1) cheats.IsEnableEncount = a[0] == "on";
+                return $"randomfights: {(cheats.IsEnableEncount ? "on" : "off")}";
+            }, "randomfights [on|off]: the game's own switch for random battles (its Boost menu), for a case that walks to a scene; a loaded save brings its own");
             Add("log", _ => TakeLog(), "log: battle actions since the last log");
             Add("keepalive", KeepAlive, "keepalive [on|fit|off]: every living party member's HP and MP held at full in every battle; fit: the " +
                 "fallen stand up again too, and what stops a member acting is cured, so a fight takes as long as the monsters' own HP does " +
@@ -820,6 +829,20 @@ namespace PrKit
             }
             if (now - titleAsked > 60f) return "error: no title window 60 s after the field's GotoTitle";
             return null;
+        }
+
+        static string Extras(string[] a)
+        {
+            var go = Object.FindObjectOfType<Last.UI.KeyInput.TitleWindowController>()?.TitleAccessor;
+            if (go == null) return "error: no title window";
+            switch (a.Length == 1 ? a[0] : "")
+            {
+                case "sound": go.GotoSoundPlayer(); break;
+                case "bestiary": go.GotoPictureBook(); break;
+                case "gallery": go.GotoGallery(); break;
+                default: return "error: extras sound|bestiary|gallery";
+            }
+            return $"extras: {a[0]}";
         }
 
         static string Slots()
