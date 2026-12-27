@@ -44,6 +44,7 @@ class Port(SnesPort):
         self.mod = F4.Game(mod_data, font=font)
         self.added_items = {}            # SNES item -> the SNES item its new PR row was copied from
         self.added_parties = set()
+        self.added_monsters = {}         # SNES monster slot without a PR row -> the row the port made for it
         self._layout_report()
         if read_font and not font:
             self._font_names()
@@ -362,6 +363,20 @@ class Port(SnesPort):
                     n += 1
         self.report["text"]["monster names"] = n
         self.log(f"monster: {len(t.changed)} rows, {n} names")
+
+    def monster_row(self, slot):
+        """The PR monster id of an SNES monster slot, None when it has none."""
+        return self.added_monsters.get(slot) or self.idm.monster(slot)
+
+    def port_art(self):
+        """The mod's own monster pictures (tools/ff4_art.py): their rows here, the files in <port>/art (write_art), served
+        by the kit's ArtSwap."""
+        import ff4_art
+        self.pictures = ff4_art.port(self)
+
+    def write_art(self):
+        import ff4_art
+        ff4_art.write(self, getattr(self, "pictures", None))
 
     def port_formations(self):
         van, mod = self.van.formations(), self.mod.formations()
@@ -727,9 +742,9 @@ class Port(SnesPort):
                  f"calculation point yet")
 
     # --- all ------------------------------------------------------------------------------------
-    STAGES = ("add_items", "port_items", "port_spells", "port_monsters", "port_formations", "port_encounters",
+    STAGES = ("add_items", "port_items", "port_spells", "port_monsters", "port_art", "port_formations", "port_encounters",
               "port_shops", "port_characters", "port_learning", "port_levels", "port_names", "port_dialogue", "port_ai")
-    WRITE_STAGES = ("port_events", "port_maps", "port_engine", "write_ai")
+    WRITE_STAGES = ("port_events", "port_maps", "port_engine", "write_ai", "write_art")
     vanilla_rom_path = staticmethod(F4.vanilla_rom_path)
 
     def write_ai(self):
