@@ -22,6 +22,9 @@ namespace PrKit.Ff5
     //   - nobody is healed or cured (the remaster's joins and departures do both);
     //   - whoever walks for the party (the player picks them) can be the one who leaves: the first one there stands in until
     //     they are back;
+    //   - in a scene with the members' own figures, or one that changes the party, the first one there walks (the SNES's
+    //     party is Bartz: event command B1 02), and the player's pick again after it. To the remaster "the party" and the own
+    //     figure of whoever walks are one figure: a scene that sent Lenna aside took the party with her;
     //   - joining when present and leaving when absent do nothing (the remaster throws for somebody it never met).
     public static class PartyPlaces
     {
@@ -33,12 +36,15 @@ namespace PrKit.Ff5
         // (0: nobody). Kept beside the save: a game can be saved in between.
         static readonly Dictionary<int, int> left = new();
         static int walked, standIn;
+        static bool scene;          // a scene plays: the first one there walks
 
         public static void Enable(Harmony h)
         {
             if (!Game.Require(PrGame.FF5)) return;
             HarnessFixture.Arranging = Arranging;
             SysCalls.Register(h, Command, (args, _) => { Answer(args); return 0; });
+            Events.SnesEventPrHost.BeforeScript = Scene;
+            Events.SnesEventPrHost.AfterEvent = SceneOver;
             SaveSidecars.Add(h, "party", () => Events.SnesEventRunner.State == null ? null : Write(), Read, Fresh);
         }
 
@@ -59,7 +65,28 @@ namespace PrKit.Ff5
             for (int i = 2; i + 1 < n.Length; i += 2) left[n[i]] = n[i + 1];
         }
 
-        static void Fresh() { left.Clear(); walked = standIn = 0; }
+        static void Fresh() { left.Clear(); walked = standIn = 0; scene = false; }
+
+        // Before a script of a port's event. Between two scripts the party's figure stands where the last one left it, so
+        // whoever walks then can change; within one the remaster goes on with the figure it began with.
+        static void Scene(Events.PrScriptBuilder script)
+        {
+            if (scene) return;
+            var places = PartyRecords.Places();
+            int walks = Walks(places);
+            bool own = walks != 0 && walks != places.Find(who => who != 0) && script.Puppets.Contains(-walks);
+            if (!own && !script.Calls(Command)) return;
+            scene = true;
+            if (Walk(walks, places) is { Length: > 0 } did) Kit.Info($"[kit] {Command}: a scene, {walks} walked{did}");
+        }
+
+        static void SceneOver()
+        {
+            if (!scene) return;
+            scene = false;
+            var places = PartyRecords.Places();
+            if (Walk(Walks(places), places) is { Length: > 0 } did) Kit.Info($"[kit] {Command}: the scene is over{did}");
+        }
 
         static string Run(string[] args)
         {
@@ -83,8 +110,8 @@ namespace PrKit.Ff5
         static string Walk(int was, List<int> now)
         {
             if (was != 0 && was != standIn) walked = was;           // the player's own pick
-            int walks = Walks(now), next = now.Find(who => who != 0 && Same(who, walked));
-            if (next == 0) next = walks;
+            int walks = Walks(now), next = scene ? 0 : now.Find(who => who != 0 && Same(who, walked));
+            if (next == 0 && !scene) next = walks;
             if (next == 0) next = now.Find(who => who != 0);
             if (next == 0) return "";                               // everybody left: whoever comes next
             standIn = Same(next, walked) ? 0 : next;

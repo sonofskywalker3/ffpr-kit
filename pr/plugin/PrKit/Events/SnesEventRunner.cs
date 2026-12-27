@@ -42,12 +42,20 @@ namespace PrKit.Events
                 else if (finishing && Host.Idle)
                 {
                     finishing = false;
+                    SnesEventPrHost.AfterEvent?.Invoke();
                     if (Host.PositionMarks) Vm.Trace.Add("pos", "end " + Positions());
                     Kit.Info($"[snesev] done: {Vm.Steps} instructions, {Host.Scripts} PR scripts" + (Vm.Error != null ? $", error {Vm.Error}" : ""));
                     if (Vm.Error == null) SnesEventRouter.EventDone(Host.Landing);
                 }
             }
-            catch (Exception e) { Kit.Warn($"[snesev] {e}"); Vm.Stop("exception"); finishing = false; }
+            catch (Exception e)
+            {
+                Kit.Warn($"[snesev] {e}");
+                Vm.Stop("exception");
+                finishing = false;
+                try { SnesEventPrHost.AfterEvent?.Invoke(); }
+                catch (Exception e2) { Kit.Warn($"[snesev] {e2.Message}"); }
+            }
         }
 
         static string Resolve(string path) => Path.IsPathRooted(path) ? path : Path.Combine(Game.BepInExDir, path);
