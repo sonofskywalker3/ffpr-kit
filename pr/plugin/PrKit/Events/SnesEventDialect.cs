@@ -125,6 +125,8 @@ namespace PrKit.Events
         // not when a step trigger started the event itself: the game's triggers wait until the party has walked off the last
         // one (a talk's event is followed by the trigger it warps to all the same).
         public bool TriggerRearms;
+        // who was talked to looks the way they did before, once their event is over ("talk_turns_back")
+        public bool TalkTurnsBack;
 
         // The game reads the NPC switches only when a map loads ("npc_switches_at_load"): one an event sets or clears changes
         // nobody on the map the party is on; the event shows and hides them itself.
@@ -176,6 +178,7 @@ namespace PrKit.Events
             d.EventState = e.TryGetProperty("event_state", out var es) && es.ValueKind == JsonValueKind.True;
             d.PartyStaysHidden = e.TryGetProperty("party_stays_hidden", out var ph) && ph.ValueKind == JsonValueKind.True;
             d.TriggerRearms = e.TryGetProperty("trigger_rearms", out var ta) && ta.ValueKind == JsonValueKind.True;
+            d.TalkTurnsBack = e.TryGetProperty("talk_turns_back", out var tb) && tb.ValueKind == JsonValueKind.True;
             if (e.TryGetProperty("step_clears", out var sc)) d.StepClears = sc.EnumerateArray().Select(v => v.GetInt32()).ToArray();
             if (e.TryGetProperty("load_clears", out var lc)) d.LoadClears = lc.EnumerateArray().Select(v => v.GetInt32()).ToArray();
             if (e.TryGetProperty("queue", out var q))

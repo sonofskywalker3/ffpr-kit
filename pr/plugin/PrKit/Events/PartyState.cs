@@ -96,6 +96,17 @@ namespace PrKit.Events
 
         public static string Name(int character) => Character(character)?.Name;
 
+        // a script's way to give characters a name: "KIT:rename <character>,<character>... <name>"
+        public const string RenameCommand = "KIT:rename";
+        public static void EnableRename(HarmonyLib.Harmony h, System.Func<bool> active) =>
+            SysCalls.Register(h, RenameCommand, (args, mc) =>
+            {
+                if (args.Length > 1 && (mc == null || mc.IsFirstClock()))
+                    foreach (string who in args[0].Split(','))
+                        if (int.TryParse(who, out int id)) Rename(id, string.Join(" ", args, 1, args.Length - 1));
+                return 0;
+            }, active);
+
         public static void Rename(int character, string name)
         {
             if (Character(character) is { } m && !string.IsNullOrEmpty(name)) m.Name = name;

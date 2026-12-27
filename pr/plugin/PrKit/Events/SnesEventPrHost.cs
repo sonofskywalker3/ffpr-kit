@@ -16,7 +16,7 @@ namespace PrKit.Events
     // is read back from the interpreter), a battle (started as EncountBoss once the script before it has played),
     // and the end of the event. Each game's numbers come from the package (dialogue keys, items, songs, sounds,
     // monster parties, a map's actors) and the dialect (which objects are characters, party slots, the camera).
-    public sealed class SnesEventPrHost : ISnesEventHost, ISnesEventMirror, ISnesEventQuantities
+    public sealed partial class SnesEventPrHost : ISnesEventHost, ISnesEventMirror, ISnesEventQuantities, ISnesEventScenes
     {
         public SnesEventPackage.PrRoom Room;                 // the PR room the event runs in (its actors), when known
         const string ScriptName = "snes_event_vm";
@@ -135,6 +135,8 @@ namespace PrKit.Events
             raised = false;
             shaking = false;
             lineNumber = -1;
+            away = null;
+            SnesEventRouter.Offstage = false;
         }
 
         // the script it plays, ended with the game it belongs to: the interpreter outlives the title screen, and the rest of
@@ -148,6 +150,7 @@ namespace PrKit.Events
         {
             var p = vm.Package;
             string n = ins.Name;
+            if (Unseen(vm, ins)) return null;
             switch (ins.Prim)
             {
                 case "message":
@@ -470,12 +473,15 @@ namespace PrKit.Events
         // the package's PR ops for this command, if it has some
         bool Splice(SnesEventVm vm, SnesEventInstr ins)
         {
-            if (!vm.Package.TryOps(ins.Addr, Room?.Id ?? -1, out var ops)) return false;
-            foreach (var (bit, set) in ops.When)
-                if (vm.State.Bit(bit) != set) { vm.Trace.Add("when", $"{ins.Name} {ins.Addr:X6}: {bit:X3} isn't {(set ? "set" : "clear")}"); return true; }
+            if (!vm.Package.TryOps(ins.Addr, Room?.Id ?? -1, out var row)) return false;
+            if (row.For(vm.State) is not { } ops)
+            {
+                var (bit, set) = row.When.Find(w => vm.State.Bit(w.Bit) != w.Set);
+                vm.Trace.Add("when", $"{ins.Name} {ins.Addr:X6}: {bit:X3} isn't {(set ? "set" : "clear")}");
+                return true;
+            }
             if (ops.AfterWarp >= 0) afterWarp[ops.AfterWarp] = ops;
-            else if (ops.Main.Count > 0 || ops.Blocks.Count > 0)
-                script.AddRaw(ops.Main, ops.Blocks, $"SNES {ins.Name} {ins.Addr:X6}");
+            else if (ops.Main.Count > 0 || ops.Blocks.Count > 0) Raw(vm, ops, $"SNES {ins.Name} {ins.Addr:X6}");
             Write(vm, ops.Bits);
             if (ops.Ends)
             {
@@ -518,16 +524,36 @@ namespace PrKit.Events
             SnesRoomSong.Entered(warp.SnesMap, true);
             if (shaking) script.Add("Shake", new object[] { 1, 1 });         // (the next room shakes too)
             // the warp's own ops (the vehicle it says the party arrives on), then those another command keeps for the arrival
-            if (vm.Package.TryOps(ins.Addr, -1, out var own)) script.AddRaw(own.Main, own.Blocks, $"SNES {ins.Name} {ins.Addr:X6}");
-            if (afterWarp.Remove(ins.Addr, out var ops))
-                script.AddRaw(ops.Main, ops.Blocks, $"SNES arrival {ins.Addr:X6}");
+            if (OwnRow(vm, ins) is { } own)
+            {
+                if (own.Ride > 0 && SnesEventRunner.PlayerCell() is { } at) Board(vm, own.Ride, warp.PrMap, at);
+                Raw(vm, own, $"SNES {ins.Name} {ins.Addr:X6}");
+            }
+            if (afterWarp.Remove(ins.Addr, out var ops)) Raw(vm, ops, $"SNES arrival {ins.Addr:X6}");
         }
+
+        // a command's row whatever room it runs in, as the story is now
+        static SnesEventPackage.Ops OwnRow(SnesEventVm vm, SnesEventInstr ins) => vm.Package.TryOps(ins.Addr, -1, out var row) ? row.For(vm.State) : null;
+
+        // the party on a transportation of its own, on a cell
+        void Board(SnesEventVm vm, int row, int prMap, (int X, int Y) at)
+        {
+            row = vm.Package.Vehicle(vm.State, row);
+            script.Add("SetVehicle", new object[] { row, prMap, at.X, at.Y, 2, 3 });
+            if (vm.Package.VehicleCalls.TryGetValue(row, out var call)) script.Add("SysCall", s: new[] { call });
+            vm.Trace.Add("ride", row.ToString());
+        }
+
+        // a row's ops, each vehicle as the story fits it out
+        void Raw(SnesEventVm vm, SnesEventPackage.Ops ops, string why) =>
+            script.AddRaw(vm.Package.VehicleRows.Count == 0 ? ops.Main : ops.Main.Select(o => vm.Package.Meant(vm.State, o)).ToList(), ops.Blocks, why);
 
         // story state the VM keeps that the PR's own systems read too: a learned flag tie, a character joining or leaving,
         // an event word the PR keeps (the package's ops); an NPC's show bit shows or hides its actor in this room
         public bool Mirror(SnesEventVm vm, SnesEventInstr ins)
         {
             bool done = Splice(vm, ins);
+            if (ins.Prim == "event_bit") VehicleRows.Written(vm.Package, vm.State, ins.Arg("bit"));
             if (ins.Prim == "event_bit" && !vm.Dialect.NpcSwitchesAtLoad && Room != null && vm.SnesMap >= 0 && vm.Package.Maps.TryGetValue(vm.SnesMap, out var m))
             {
                 int bit = ins.Arg("bit");
@@ -565,7 +591,14 @@ namespace PrKit.Events
             }
             left = null;
             steppedOff = null;
-            return ToMap(vm, w, $"SNES {ins.Name} {ins.Addr:X6}", ins.Arg("parent") == 0, () => Arrive(vm, ins, w));
+            if (OwnRow(vm, ins)?.Left == true && vm.State.Left is { } was && was.SnesMap == w.SnesMap && vm.Package.WorldArrival(was.SnesMap, was.X, was.Y) is { } there)
+                w = (there.PrMap, there.Point, w.SnesMap);
+            if (OwnRow(vm, ins) is { } row && (row.Ahead || row.Scenes.Count > 0))
+            {
+                Later(vm, ins, w);
+                return row.Scenes.Count > 0 ? Play(vm, ins, row) : null;
+            }
+            return ToMap(vm, w, $"SNES {ins.Name} {ins.Addr:X6}", ins.Arg("parent") == 0, () => { Arrive(vm, ins, w); Onstage(vm); });
         }
 
         // the PR map change to a package's arrival, once what gathered has played; then arrived() in the new room.
@@ -588,7 +621,7 @@ namespace PrKit.Events
                         if (!off && Quantity(vm, "riding") is int ridden && ridden > 0 && vm.Package.RideOff.TryGetValue(ridden, out var down))
                         {
                             off = true;
-                            script.AddRaw(down.Main, down.Blocks, $"{why}: off vehicle {ridden}");
+                            Raw(vm, down, $"{why}: off vehicle {ridden}");
                             return false;
                         }
                         var ep = Object.FindObjectOfType<MainGame>()?.eventProcedure;
@@ -623,6 +656,17 @@ namespace PrKit.Events
         // there. -> whether nothing is left to do
         public bool Returned(SnesEventVm vm)
         {
+            if (returning == null && away != null)
+            {
+                var back = Back(vm);
+                bool there = false;
+                returning = new SnesEventWait(() =>
+                {
+                    if (!there) { there = back.Poll(); return false; }
+                    Pump();
+                    return Idle;
+                });
+            }
             if (returning == null)
             {
                 if (left is not { } at || steppedOff == null || !steppedOff.TryGetValue(at.SnesMap, out var to)) return true;

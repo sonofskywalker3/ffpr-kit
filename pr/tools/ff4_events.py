@@ -229,7 +229,7 @@ def dialect(ext=None):
     return {
         "game": "ff4", "version": VERSION,
         "address_bank": 0, "dialog_mask": 0xFFFFFF,
-        "bit_count": NPC_BIT + 512,
+        "bit_count": NPC_BIT + 512 + 0x20,         # (the last: the port's own, ff4_cinematics)
         "case_first_bit": -1, "word_count": 1, "battle_lost_bit": -1,
         "frame_rate": 60.0988,
         # no object queues; the party is object 12 (C0-CF), NPC slots 0-11
@@ -238,7 +238,7 @@ def dialect(ext=None):
         "map_set_keeps": [WORLD_MAP],
         # a trigger fires once the party has stood on a cell without one since the last ($D6): an event a step started
         # doesn't start the trigger its warp lands on, a talk's does
-        "trigger_rearms": True, "npc_switches_at_load": True, "party_stays_hidden": True,
+        "trigger_rearms": True, "talk_turns_back": True, "npc_switches_at_load": True, "party_stays_hidden": True,
         # the remaster's own events play in the field's Event state (no minimap, menu hint or talk bubble)
         "event_state": True,
         # a map an event loads doesn't start its song
@@ -917,7 +917,7 @@ def line_play(text):
 
 def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key=None, texts=None, parties=None,
             items=None, songs=None, sounds=None, ambience=None, spells=None, spell_lists=None, shops=None, people=None,
-            walkers=None):
+            walkers=None, scenes=None):
     """The VM package (a dict) for FF IV ROM bytes `data`.
     vanilla: the vanilla ROM's bytes (owned maps = those the mod changed; own="all" owns every map and the new game, a list
     owns those);
@@ -927,7 +927,8 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     ambience: {SNES song: the PR SE its place's ambient channel plays}; spells: fn(spell list, SNES spell) -> PR ability, spell_lists:
     {spell list: the PR characters it is}, shops: {SNES shop: PR product group};
     people: ff4_people.People: the port's rooms have none of the remaster's people, and every NPC gets an object of its own;
-    walkers: {a character's number in the party commands (E7, DD): the PR characters it can be, the likeliest first}."""
+    walkers: {a character's number in the party commands (E7, DD): the PR characters it can be, the likeliest first};
+    scenes: ff4_cinematics.Scenes: the pictures and vehicles of the port's rooms."""
     rom = Rom(data, vanilla)
     dl, tally = rom.dl, Counter()
     # dialogue
@@ -1026,6 +1027,8 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
             if nm:
                 ops[str(pos)] = {"ops": [_op("SysCall", s=[nm + ("加入" if op == 0xE7 else "離脱")],
                                              comment=f"SNES party {'add' if op == 0xE7 else 'remove'} {c}")]}
+    if scenes:
+        tally["pictures"] = scenes.rows(ops, sounds)
     second = rom.second_bank()
     extra = {"map_sets": {"second_bank": sorted(second), "second_bank_kept": sorted(m for m, p in enumerate(rom.map_props()) if p[10] & 0x80)},
              "init_bits": {"first": 0, "hex": rom.init_bits().hex()}}
@@ -1037,6 +1040,10 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
         extra["added_points"] = C.points_document(added_points)
     extra["world_arrivals"] = FE.world_arrivals(maps, extra.get("added_points", {}))
     extra["native_flags"] = [[0, flag, switch] for switch, flag in (*ff4_worlds.STORY.values(), *ff4_worlds.BOOK.values())]
+    if scenes:
+        told = scenes.extra()
+        extra["native_flags"] += told.pop("native_flags")
+        extra.update(told)
     if added:
         extra["added"] = added.document()
     if people:

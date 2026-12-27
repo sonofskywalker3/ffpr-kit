@@ -428,8 +428,9 @@ def differences(seed, e, rec, vm, slots):
     only_s = {n: d for n, d in s["bits"].items() if v["bits"].get(n) != d}
     only_v = {n: d for n, d in v["bits"].items() if s["bits"].get(n) != d}
     # a flag the event leaves as it found it is no difference: the VM traces every write, the SNES shows what changed
+    # (nor is one only the port has, past the SNES's own)
     start = bytes.fromhex(rec["start_bits"])
-    only_v = {n: d for n, d in only_v.items() if bool(start[n >> 3] & (1 << (n & 7))) != (d > 0) or n in s["bits"]}
+    only_v = {n: d for n, d in only_v.items() if n >> 3 < len(start) and bool(start[n >> 3] & (1 << (n & 7))) != (d > 0) or n in s["bits"]}
     if only_s or only_v:
         f = lambda d: ", ".join(f"{'+' if x > 0 else '-'}{n:03X}" for n, x in sorted(d.items())[:10])   # noqa: E731
         why = f" (the VM has no primitive for: {', '.join(sorted(set(v['gaps'])))})" if v["gaps"] else ""

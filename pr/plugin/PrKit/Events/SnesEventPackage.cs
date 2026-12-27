@@ -200,11 +200,56 @@ namespace PrKit.Events
             public List<PrScriptBuilder.Op> Main = new List<PrScriptBuilder.Op>();
             public List<(string Label, List<PrScriptBuilder.Op> Ops)> Blocks = new List<(string, List<PrScriptBuilder.Op>)>();
             public List<(int Bit, bool On)> Bits = new List<(int, bool)>();
+            // "else": what the command does instead while `when` isn't so
+            public Ops Else;
+            // "scenes": what the remaster shows for the command first, one after the other: scripts of the remaster's (the
+            // porter's cuts of them), each on its own map (SnesEventScenes.cs)
+            public List<Scene> Scenes = new List<Scene>();
+            public bool Lit;            // "lit": the last of them ends with the picture on
+            // "ahead": a warp whose next picture is a scene's: its room is loaded only when the event goes on there
+            public bool Ahead;
+            public bool Skip;           // "skip": one of the scenes before it shows this too
+            // "ride": a warp the party comes on this transportation with; "left": to where it left that world from
+            public int Ride;
+            public bool Left;
+            public int Fight = -1;      // "fight": the command begins with this battle pack's fight
+            // this row, or the one that holds instead by the story state (null: none does)
+            public Ops For(SnesEventState state)
+            {
+                for (var ops = this; ops != null; ops = ops.Else)
+                    if (ops.When.TrueForAll(w => state.Bit(w.Bit) == w.Set)) return ops;
+                return null;
+            }
         }
+
+        // A scene of a command's: the PR map and the point it opens on (-1: where the party is), and the script that plays it
+        // ("{riding}" in its name: the transportation the party rode). Lands: that script leaves the party there, on this SNES
+        // map, and the event goes on from it (-1: the party is where it was).
+        public sealed class Scene { public int Map = -1, Point, Lands = -1; public string Script; }
 
         // A yes/no line with a price (an inn's): "no" ends the event; "yes" with too little gil says Poor and ends it;
         // else Paid is said, the price paid (not when Free: the event charges it itself) and the event goes on
         public sealed class Offer { public int Price, Ask = -1, Paid = -1, Poor = -1, Refused = -1; public bool Free; }
+
+        // the transportation a vehicle's first one is now (VehicleRows)
+        public int Vehicle(SnesEventState s, int row)
+        {
+            int now = row;
+            foreach (var (first, bit, then) in VehicleRows)
+                if (first == row && s.Bit(bit)) now = then;
+            return now;
+        }
+
+        // an op that names a vehicle, with the transportation it is now; any other as it is
+        public PrScriptBuilder.Op Meant(SnesEventState s, PrScriptBuilder.Op op)
+        {
+            if (op.Mnemonic is not ("SetVehicle" or "LoseVehicle" or "OnTheVehicle") || op.I.Length == 0 || op.I[0] is not int row) return op;
+            int now = Vehicle(s, row);
+            if (now == row) return op;
+            var ints = (object[])op.I.Clone();
+            ints[0] = now;
+            return PrScriptBuilder.Make(op.Mnemonic, ints, op.S, op.R, op.Kind, op.Label, op.Comment);
+        }
 
         // On these SNES maps a step trigger answers only while the party rides one of these transportations (0: on foot);
         // a cell may take more ("step_riding": {"maps", "riding", "cells": [[map, x, y, [transportation, ...]]]})
@@ -238,6 +283,15 @@ namespace PrKit.Events
         public readonly Dictionary<int, Ops> PrOps = new Dictionary<int, Ops>(); // command address -> PR ops
         // "ride_off": the transportation the party rides as an event warps it -> the PR ops that take it off first
         public readonly Dictionary<int, Ops> RideOff = new Dictionary<int, Ops>();
+        // "vehicle_calls": {transportation: the game's own SysCall that puts the party on it, from the cell they share}
+        public readonly Dictionary<int, string> VehicleCalls = new Dictionary<int, string>();
+        // "vehicles_stay": the transportations that wait where the party left them, though the game has them go
+        public readonly HashSet<int> VehiclesStay = new HashSet<int>();
+        // "scene_back": a PR map -> a point of it, where the party's room is loaded again after a scene on another map
+        public readonly Dictionary<int, int> SceneBack = new Dictionary<int, int>();
+        // "vehicle_rows": [[transportation, story bit, the transportation it is once that is set], ...]: one vehicle of the
+        // SNES's that the remaster has several of, as the story fits it out (VehicleRows). The last that holds counts.
+        public readonly List<(int Row, int Bit, int Then)> VehicleRows = new List<(int, int, int)>();
         // command address -> a bit-case entry (bit_cases): a mod's own command whose whole effect is "by these
         // conditions, set or clear these bits" (the VM runs the entry's first holding case's sets, then goes on)
         public readonly Dictionary<int, int> BitCases = new Dictionary<int, int>();
@@ -613,6 +667,14 @@ namespace PrKit.Events
             }
             if (e.TryGetProperty("ride_off", out var ro) && ro.ValueKind == JsonValueKind.Object)
                 foreach (var x in ro.EnumerateObject()) p.RideOff[int.Parse(x.Name)] = ReadOps(x.Value);
+            if (e.TryGetProperty("scene_back", out var sb) && sb.ValueKind == JsonValueKind.Object)
+                foreach (var x in sb.EnumerateObject()) p.SceneBack[int.Parse(x.Name)] = x.Value.GetInt32();
+            if (e.TryGetProperty("vehicle_calls", out var vc) && vc.ValueKind == JsonValueKind.Object)
+                foreach (var x in vc.EnumerateObject()) p.VehicleCalls[int.Parse(x.Name)] = x.Value.GetString();
+            if (e.TryGetProperty("vehicles_stay", out var vs) && vs.ValueKind == JsonValueKind.Array)
+                foreach (var x in vs.EnumerateArray()) p.VehiclesStay.Add(x.GetInt32());
+            if (e.TryGetProperty("vehicle_rows", out var vr) && vr.ValueKind == JsonValueKind.Array)
+                foreach (var x in vr.EnumerateArray()) p.VehicleRows.Add((x[0].GetInt32(), x[1].GetInt32(), x[2].GetInt32()));
             if (e.TryGetProperty("bit_cases", out var bc))
                 foreach (var x in bc.EnumerateObject()) p.BitCases[int.Parse(x.Name)] = x.Value.GetInt32();
             if (e.TryGetProperty("pr_ops", out var po))
@@ -635,7 +697,8 @@ namespace PrKit.Events
                 ? ((float)f[0].GetDouble(), (float)f[1].GetDouble()) : null;
             ops.BgmFade = Fade("bgm_fade");
             ops.SeFade = Fade("se_fade");
-            foreach (var o in v.GetProperty("ops").EnumerateArray()) ops.Main.Add(ReadOp(o));
+            if (v.TryGetProperty("ops", out var own))
+                foreach (var o in own.EnumerateArray()) ops.Main.Add(ReadOp(o));
             if (v.TryGetProperty("blocks", out var bl))
                 foreach (var b in bl.EnumerateArray())
                 {
@@ -660,6 +723,20 @@ namespace PrKit.Events
                 };
             ops.Ends = v.TryGetProperty("ends", out var ends) && ends.ValueKind == JsonValueKind.True;
             if (v.TryGetProperty("name", out var name)) ops.Name = (name[0].GetInt32(), name[1].GetString() ?? "");
+            bool Is(string key) => v.TryGetProperty(key, out var b) && b.ValueKind == JsonValueKind.True;
+            ops.Lit = Is("lit");
+            ops.Ahead = Is("ahead");
+            ops.Skip = Is("skip");
+            ops.Left = Is("left");
+            if (v.TryGetProperty("ride", out var ride)) ops.Ride = ride.GetInt32();
+            if (v.TryGetProperty("fight", out var fight)) ops.Fight = fight.GetInt32();
+            if (v.TryGetProperty("else", out var other)) ops.Else = ReadOps(other);
+            if (v.TryGetProperty("scenes", out var scenes))
+                foreach (var s in scenes.EnumerateArray())
+                {
+                    int Of(string key, int none) => s.TryGetProperty(key, out var n) ? n.GetInt32() : none;
+                    ops.Scenes.Add(new Scene { Map = Of("map", -1), Point = Of("point", 1), Lands = Of("lands", -1), Script = s.GetProperty("script").GetString() });
+                }
             return ops;
         }
 

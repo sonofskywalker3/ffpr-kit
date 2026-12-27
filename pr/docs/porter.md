@@ -234,6 +234,56 @@ changes nothing (`tests/test_ff4_rooms.py`).
 The bestiary's map (`tools/ff4_habitats.py`, a stage of the monsters', last of all) takes its places from the same ways in and its
 points out on the worlds from the remaster's own, with one more for each stretch of land the mod built.
 
+## FF IV's people and scenes (`tools/ff4_people.py`, `tools/ff4_cinematics.py`, 2026-12-27)
+
+A mod's events run on the kit's event VM (`PrKit/Events`), and it owns every map: no person, line or story layer of the
+remaster's is left in a room.
+
+**People.** `ff4_people.clear` empties a room of the remaster's story (chests, doors, torches and moving tiles stay; a load script
+keeps only what marks the place as visited). `People.place` then puts in one object for each NPC of the SNES map, in each PR room
+the map is drawn as: its look by its sprite and palette (`ff4_sprites.py` finds the remaster's figure; a picture the remaster has
+none of comes from the mod's ROM through `art.json`), its facing, whether it turns to who talks to it, and its walk.
+
+- A wanderer gets its ground cell by cell (`added` rows' `Ground`): the cells one can walk to on the SNES from where it stands.
+- An NPC that looks like whoever is away (FF II's rows of friends) has a body for each; the story picks one as the room loads.
+- Show switches (F4/F5) count at the next map load, as on the SNES (`npc_switches_at_load`).
+- `snesev people` in a test run compares the room with the package: who is there, where, with a picture ("faults 0").
+
+**Actors.** An action byte is a person (or the party, C0 on) and one of sixteen actions (`ff4_events.NPC_ACTIONS`, `PARTY_ACTIONS`).
+`SnesActorPlan` gathers what an event does until it has to wait and keeps the ROM's frames (an NPC's action by its pace, a party's
+step 16 frames, 8 after D7); `SnesActors` plays the plan through the SysCall `KIT:actors`. Poses are the remaster's animations by
+name (`ACTORS["poses"]`). Who was talked to looks the way they did before once their event is over (`talk_turns_back`).
+
+**Pictures.** The FD commands run code of the game's own: an airship's flight, a hole that opens, a town that burns. The remaster has
+scripts for nearly all of them, on maps of their own, with its story in them. `ff4_cinematics.Scenes` makes cuts of these (`PICTURES`
+says which): story flags, items, lines, songs and its party's figures are taken out, what a scene leaves on (a tremor, a sound that
+goes round) is ended. The package's row for the command names them, and `PrKit/Events/SnesEventScenes.cs` plays them:
+
+| Row key | What it says |
+|---|---|
+| `scenes` | `[{map, point, script, lands}]`, one after the other; no `map`: in the party's room; `lands`: the script leaves the party there; `{riding}` and `{y}` in a name: the vehicle, the party's row |
+| `lit` | the last one ends with the picture on |
+| `when`, `else` | the row holds while these story bits are so; else the other row |
+| `bits` | story bits written after it |
+| `ahead` | a warp that nobody sees before the next scene: its room is loaded when the event needs it |
+| `skip` | a scene before shows this command too |
+| `fight` | the command begins with this fight |
+| `ride`, `left` | the party comes with this vehicle; to where it left that world |
+
+The party's room is loaded again when the next command needs it, with everyone where the event had them. Commands that play in the
+party's room use effects of the remaster's that the port parks there out of sight (`Scenes.effects`). The ship's passages, which the
+remaster has no script for, are made from the event's own steps (`passages`).
+
+**Vehicles.** The remaster has a transportation for each state of an airship (with a hook, with a drill), the SNES one record.
+`vehicle_rows` says from which story bit on it is which (`PrKit/Events/VehicleRows.cs`), and an event's ops name the first. Where an
+FD command's code puts a vehicle is read from the ROM (`Scenes.vehicle_writes`); a chocobo waits where the party got down if the mod
+changed the code that has it leave (`stays`, `PrKit/Ff4/Vehicles.cs`). The whale's button and the tunnels at Agart start scripts of
+the port's that run the SNES's own events (`KIT:snesev_run`). The worlds' layers (the tunnels, the dwarves' tanks, the tower's glow,
+the ship at Fabul, the Enterprise down below) are loaded by story flags the package answers with the SNES's switches.
+
+Tests: `tests/test_ff4_people.py`, `test_ff4_cinematics.py`, `plugin/PrKit.Tests` (`PeopleChecks`, `ActorChecks`, `SceneChecks`); in the
+offline audit `tools/audit/snes_ff4.py` compares what each event leaves (party, vehicles, people, picture) with the SNES.
+
 ## Maps (`tools/mod_maps.py`, 2026-12-09)
 
 A `--rom X --name Y` port ends with the map step (`port.port_maps`, `profile.port_maps`; `--no-maps` skips it).

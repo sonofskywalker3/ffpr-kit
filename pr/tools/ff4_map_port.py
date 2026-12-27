@@ -1002,6 +1002,9 @@ class MapPort:
         self.menu = MapMenu(self, self.log)
         self.menu.run()
         FP.clear(self)              # (the remaster's people and story: ff4_events puts the mod's in)
+        import ff4_cinematics
+        self.scenes = ff4_cinematics.Scenes(self)
+        self.scenes.write()         # (its pictures and vehicles, as the mod's events use them)
         self.write()
         for line in self.notes:
             self.log("  rooms: " + line)

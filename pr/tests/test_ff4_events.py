@@ -64,6 +64,27 @@ class WalkTest(unittest.TestCase):
         self.assertEqual((EV.SONG_FADE, EV.SCENE_FADE), (158, 2.63))
 
 
+class ActorTest(unittest.TestCase):
+    """The figures' actions: a byte is a person (or the party, C0 on) and one of sixteen actions."""
+
+    def test_the_dialect_names_them(self):
+        d = EV.dialect()
+        self.assertEqual(d["actors"], EV.ACTORS)
+        self.assertEqual((len(EV.NPC_ACTIONS), len(EV.PARTY_ACTIONS)), (16, 16))
+        self.assertEqual([a[0] for a in EV.PARTY_ACTIONS[8:10]], ["hide", "show"])
+        poses = {str(a[1]) for a in [*EV.NPC_ACTIONS, *EV.PARTY_ACTIONS] if a[0] == "pose"}
+        self.assertEqual(poses, set(EV.ACTORS["poses"]))
+        self.assertTrue(d["talk_turns_back"] and d["npc_switches_at_load"])
+
+    def test_who_the_party_shows(self):
+        """A character's figure for the party: the slot it joins with first, then the others of its name."""
+        w = EV.walkers([(1, 11), (11, 12), (2, 13), (4, 14)])
+        self.assertEqual(w[1], [11, 12])            # Cecil the dark knight, or the one he becomes
+        self.assertEqual(w[11], [12, 11])
+        self.assertEqual(w[15], [13])               # who comes back under another number
+        self.assertEqual(w[6], [])
+
+
 class SceneList(unittest.TestCase):
     def test_a_list_filled_from_the_rom(self):
         # LDX #0 / LDA 00:8010,X / STA $15F0,X / INX / CPX #24 / BNE: list 6 (0x1560 + 6 * 24)

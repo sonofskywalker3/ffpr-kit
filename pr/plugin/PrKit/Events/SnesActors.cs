@@ -75,6 +75,18 @@ namespace PrKit.Events
             foreach (int id in facings.Where(f => f.Value < 4).Select(f => f.Key).ToList()) facings.Remove(id);
         }
 
+        // The way someone looks, for a talk to give back once its event is over (SnesEventRouter.EventDone); null: not here,
+        // or one that turns to the party: the game itself turns them back (FieldNonPlayerController keeps their direction)
+        public static int? Looks(int id) =>
+            Body(id) is { } e && !(e.TryCast<FieldNonPlayer>()?.EyeContact ?? false) ? Facing(id, e) : null;
+
+        public static void LookBack(int id, int facing)
+        {
+            if (Body(id) is not { } e || Facing(id, e) == facing) return;
+            if (facing < 4) facings.Remove(id); else facings[id] = facing;
+            Look(id, e, facing);
+        }
+
         // each frame while an event runs
         public static void Update()
         {

@@ -38,6 +38,7 @@ SPELLS = (0x1560, 13, 24)
 GIL = 0x16A0
 PARTY, SLOTS, SLOT = 0x1000, 5, 0x40                # a member's record: who (low 5 bits), +3 the statuses, +7 HP, +9 most, +B MP, +D most
 VEHICLES = {1: 0x170F, 2: 0x1712, 3: 0x1718, 4: 0x171C, 5: 0x1720, 6: 0x1724, 7: 0x1728}    # shown, x, y, (world)
+FLIES = (3, 4, 5, 6)                                # those that get to other worlds: their record has one byte more, which
 RIDING = 0x1704
 BRIGHT, TINT, HIDDEN, CONTROL = 0x0680, 0x0681, 0x06D3, 0x06D5         # (the field's direct page is $0600)
 COMMAND, POINTER = 0x0A16, 0x09D3
@@ -169,6 +170,13 @@ class Base:
         for place, code in self.stubs():
             rom[place:place + len(code)] = code
         return rom
+
+    def scene_fight(self, which):
+        """The formation an FD command's code begins a fight with (LDA #n / STA $1800), or None."""
+        fd = self.table[0xFD]
+        table = _word(self.rom, self.rom.index(b"\xBD", fd) + 1) & 0x7FFF
+        at = _word(self.rom, table + 2 * which) & 0x7FFF
+        return self.rom[at + 1] if self.rom[at] == 0xA9 and self.rom[at + 2:at + 5] == b"\x8D\x00\x18" else None
 
     def end_at(self):
         """Where ExecEvent goes once the script's next byte is FF (LDA $1703 / STZ $3D)."""
@@ -344,6 +352,9 @@ def record(rom, event, m, x, y, budget=BUDGET, answers=(), gil=None, draw=None, 
             game.press("start" if op == 0xFD and still > 3600 else "a") if frames // 4 % 2 else game.release()
             game.run(1)
             frames += 1
+            if op == 0xFD and fought != pc and (pack := base.scene_fight(image[code_at + pc - at - 1])) is not None:
+                fought = pc
+                trace.append(f"battle {pack}")
             if op == 0xEC and fought != pc:
                 fought = pc
                 trace.append(f"battle {image[code_at + pc - at - 1] | (where(game.ram)[0] >= 256 and where(game.ram)[0] != WORLDS) << 8}")
@@ -418,8 +429,9 @@ def state(text):
     w = window(text)
     place = {}
     for v, a in VEHICLES.items():
-        if w[a] and v != w[RIDING]:
-            place[v] = (w[a + 1], w[a + 2])
+        rides = v == w[RIDING] and w[MAP_TYPE] < 3          # (in a room the byte keeps what the party came with)
+        if w[a] and not rides and (w[a + 1] or w[a + 2]):   # (0, 0: one the record's story never put anywhere)
+            place[v] = (WORLDS + (w[a + 3] if v in FLIES else 0), w[a + 1], w[a + 2])
     return {"map": where(w)[0], "cell": (w[CELL], w[CELL + 1]), "stands": (w[CELL], w[CELL + 1]), "party": members(w),
             "riding": w[RIDING] if w[MAP_TYPE] < 3 else 0, "vehicles": place, "timer": (), "hidden": bool(w[HIDDEN]),
             "people": {k: bool(w[PEOPLE_AT + PERSON * k + SHOWN]) for k in range(min(w[PEOPLE], 12))}, "dark": not w[BRIGHT] & 0x0F, "tint": bool(w[TINT])}
@@ -429,11 +441,17 @@ class Facts:
     """What the PR commands of an FF IV port do to a state of left.KINDS, by the port's own writer (ff4_events)."""
     KEEPS_PICTURE = True                # a map's load leaves a dark or tinted picture as it is
     RIDES = ("on foot", "the chocobo", "the black chocobo", "the hovercraft", "the airship", "the drilling airship",
-             "the black airship", "the moon ship")
+             "the moon ship", "the ship at sea")
 
     def __init__(self, seed, image=None):
         EV = _kit(GAME)
         self.EV, self.seed, self.events, self.image = EV, seed, Events(seed), image
+        import ff4_cinematics as pictures
+        self.pictures = pictures
+        rows = {row: v for v, row in pictures.RIDES.items()}
+        self.row = {**rows, **{then: rows[first] for first, _bit, then in pictures.ROWS}, pictures.WHALE_MOON: rows[pictures.WHALE]}
+        self.board = {call: self.row[row] for row, call in pictures.CALLS.items()}
+        self.worlds = {rows[0][0]: (m, *rows[0][2:4]) for m, rows in EV.alignment().items() if m >= WORLDS and rows}
 
     def timer_scripts(self):
         return {}
@@ -471,6 +489,34 @@ class Facts:
         for word, change in (("加入", frozenset.union), ("離脱", frozenset.difference)):
             if call.endswith(word):
                 st["party"] = change(st["party"], {call[:-len(word)]})
+        if call in self.board:
+            self.ride(st, self.board[call])
+        elif call == self.pictures.OFF:
+            st["riding"] = 0
+        elif name == "SetVehicle":
+            m, dx, dy = self.worlds.get(i[1], (None, 0, 0))
+            st["vehicles"][self.row.get(i[0])] = (m, i[2] - dx, i[3] - dy)
+        elif name == "LoseVehicle":
+            st["vehicles"].pop(self.row.get(i[0]), None)
+
+    def bit(self, st, n, on):
+        """A story bit only the port has: the ship at the harbour is a figure of its worlds there."""
+        if n == self.pictures.SHIP:
+            st["vehicles"].pop(7, None)
+            if on:
+                st["vehicles"][7] = (WORLDS, *self.pictures.SHIP_AT)
+
+    def ride(self, st, v):
+        st["riding"] = v
+        st["vehicles"].pop(v, None)
+
+    def scene(self, st, script, lands):
+        """A scene of the remaster's in an event: it leaves the party somewhere only by a vehicle (ff4_cinematics)."""
+        if lands >= 0:
+            st["map"] = lands
+            if script.startswith(self.pictures.PREFIX + "whale"):
+                self.ride(st, self.row[self.pictures.WHALE])
+                st["stands"] = None
 
     # --- in words ---
 

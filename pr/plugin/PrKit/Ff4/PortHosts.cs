@@ -12,6 +12,7 @@ namespace PrKit
 
         partial void StartGameHosts()
         {
+            Ff4.Vehicles.Enable(Harmony);
             try { Ff4.SnesBattle.Start(Harmony); }
             catch (System.Exception e) { Kit.Error($"[ff4battle] host: {e}"); }
         }
