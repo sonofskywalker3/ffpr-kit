@@ -233,6 +233,8 @@ def dialect(ext=None):
         # a trigger fires once the party has stood on a cell without one since the last ($D6): an event a step started
         # doesn't start the trigger its warp lands on, a talk's does
         "trigger_rearms": True, "npc_switches_at_load": True, "party_stays_hidden": True,
+        # the remaster's own events play in the field's Event state (no minimap, menu hint or talk bubble)
+        "event_state": True,
         # a map an event loads doesn't start its song
         "event_keeps_song": True,
         "actions": {"dirs": DIRS},

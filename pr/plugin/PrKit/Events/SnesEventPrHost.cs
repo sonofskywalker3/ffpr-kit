@@ -23,7 +23,7 @@ namespace PrKit.Events
         readonly PrScriptBuilder script = new PrScriptBuilder(ScriptName);
         readonly Dictionary<int, SnesEventPackage.Ops> afterWarp = new Dictionary<int, SnesEventPackage.Ops>();
         readonly Dictionary<int, List<PrScriptBuilder.Op>> idle = new Dictionary<int, List<PrScriptBuilder.Op>>();
-        bool playing, startedInPlayer;
+        bool playing, startedInPlayer, eventState;
         int playedFrame;
         public int Scripts { get; private set; }            // scripts played so far
         public string LastScript = "";                       // the last script's ops (Dump), for the trace
@@ -51,9 +51,9 @@ namespace PrKit.Events
             var integ = Integrator.Instance;
             if (playing)
             {
-                if (Time.frameCount - playedFrame < 2 || MapScripts.MainCoreAlive(integ)) return;
+                if (Time.frameCount - playedFrame < 2 || MapScripts.MainCoreAlive(integ)) { HoldEventState(); return; }
                 playing = false;
-                if (startedInPlayer) FieldMaps.EndEventState();
+                if (startedInPlayer && !eventState) FieldMaps.EndEventState();
             }
             if (script.Empty || integ == null || MapScripts.Busy) return;
             try { BeforeScript?.Invoke(script); }
@@ -69,14 +69,34 @@ namespace PrKit.Events
             try { cb = new Last.Battle.EventCallBacks().Cast<ICallbacks>(); }
             catch (Exception) { }
             startedInPlayer = FieldMaps.MainGameState == SubSceneManagerMainGame.State.Player;
+            HoldEventState();
             integ.SetScriptName($"{ScriptName}_{Scripts}");
             integ.Execute(json, cb, true);
             playing = true;
             playedFrame = Time.frameCount;
         }
 
+        // A dialect that asks for it ("event_state"): while the event's scripts play the field is in the game's Event state.
+        // A map change or a battle leaves the player's state behind it: the event takes it again.
+        void HoldEventState()
+        {
+            if (SnesEventRunner.Dialect?.EventState != true) return;
+            try { eventState |= FieldMaps.BeginEventState(); }
+            catch (Exception e) { Hooks.WarnOnce("snesev-eventstate", e); }
+        }
+
+        // the event is over: the field is the player's again
+        public void EndEventState()
+        {
+            if (!eventState) return;
+            eventState = false;
+            try { FieldMaps.EndEventState(); }
+            catch (Exception e) { Hooks.WarnOnce("snesev-eventstate", e); }
+        }
+
         public void Reset()
         {
+            eventState = false;
             script.Clear();
             OpeningMap = null;
             afterWarp.Clear();

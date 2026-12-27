@@ -43,6 +43,7 @@ namespace PrKit.Events
                 else if (finishing && Host.Idle)
                 {
                     finishing = false;
+                    Host.EndEventState();
                     SnesEventPrHost.AfterEvent?.Invoke();
                     if (Host.PositionMarks) Vm.Trace.Add("pos", "end " + Positions());
                     Kit.Info($"[snesev] done: {Vm.Steps} instructions, {Host.Scripts} PR scripts" + (Vm.Error != null ? $", error {Vm.Error}" : ""));
@@ -54,6 +55,7 @@ namespace PrKit.Events
                 Kit.Warn($"[snesev] {e}");
                 Vm.Stop("exception");
                 finishing = false;
+                Host.EndEventState();
                 try { SnesEventPrHost.AfterEvent?.Invoke(); }
                 catch (Exception e2) { Kit.Warn($"[snesev] {e2.Message}"); }
             }
@@ -380,6 +382,7 @@ namespace PrKit.Events
             string at = $"{Vm.Pc:X6}";
             Vm.Stop("stopped");
             finishing = false;
+            Host.EndEventState();
             Host.Reset();
             return $"stop: event stopped at {at}" + (playing ? "; " + InterpreterCores.EndAll() : "");
         }
