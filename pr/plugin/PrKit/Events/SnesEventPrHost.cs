@@ -723,7 +723,7 @@ namespace PrKit.Events
                             try
                             {
                                 var end = BattlePlugManager.Instance()?.BattleEndJugment?.GetEndJugment().ToString();
-                                if (end == "Lose") lost = true;
+                                if (end == "Lose") { lost = true; w.Value = 1; }
                             }
                             catch (Exception) { }
                             if (TestBattles && frame % 30 == 1) Harness.TestBattleTurn();
@@ -734,9 +734,10 @@ namespace PrKit.Events
                     default:
                         // back on the field, its own fade-in over and its scripts settled
                         if (from.Back(Log) && PositionMarks) vm.Trace.Add("pos", "back " + SnesEventRunner.Positions());
-                        if (FieldMaps.Controller == null || FieldMaps.Resuming || MapScripts.Busy) return frame > 1800;
+                        // (a lost one has no field to come back to: its event waits behind the Game Over menu, however long that
+                        // stays open, and ends with its game, SnesEventRunner.Leave)
+                        if (FieldMaps.Controller == null || FieldMaps.Resuming || MapScripts.Busy) return !lost && frame > 1800;
                         if (PositionMarks) vm.Trace.Add("pos", "after " + SnesEventRunner.Positions());
-                        w.Value = lost ? 1 : 0;
                         return true;
                 }
             });

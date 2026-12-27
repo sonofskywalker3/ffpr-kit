@@ -251,6 +251,14 @@ class Fights(unittest.TestCase):
         self.assertIn("never came to its end", self.judge(walk=None, step="")[0])
         self.assertIn("ended Lose", self.judge(walk=None, step="", last=True, end="Lose")[0])
 
+    def test_a_lost_fight_ends_its_event_and_a_new_game_starts(self):
+        lost = ("[fight] case c0000", "[fight] " + json.dumps(fight(end="Lose")))
+        new = ("[Info   :Kit] [snesev] start: New Game on map 1: start event 16", "[Info   :Kit] [snesev] done: 201 instructions, 1 PR scripts")
+        for want, after in ((None, new), ("went on after the battle was lost", ("[Info   :Kit] [snesev] result won", *new)), ("no New Game", new[:1]), ("no New Game", ())):
+            seen = self.read(*lost, *after)["c0000"]
+            bad = fights.judge(self.seed, self.cases()["event:200"], seen, {}, set(), way="lose")[0]
+            self.assertEqual([want in b for b in bad] if want else bad, [True] if want else [], (want, bad))
+
     def test_a_won_fight_is_no_fault(self):
         self.assertEqual(self.judge(), [])
 

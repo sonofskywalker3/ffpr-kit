@@ -40,6 +40,7 @@ SLOTS = range(1, 10)
 LINE = re.compile(r"\[fight\] (case \S+|step .*|\{.*\})\s*$")
 ERROR = re.compile(r"\[Error|Exception")
 BIT = re.compile(r"\[snesev\] bit ([+-])([0-9A-Fa-f]+)\s*$")
+AFTER_LOSS = re.compile(r"\[snesev\] (result|start: New Game|done)\b")
 CHEST = 6           # an object's action_id: a chest
 
 
@@ -262,8 +263,9 @@ AFTER = ["film end", "fights step"]
 ASHORE = ["fixture dismount", "sleep 2"]        # no warp to the next case ever ends for a party in the air
 WAYS = {"win": "Win", "flee": "Escape", "lose": "Lose"}      # how a case is to end
 # after a lost battle: the game over, back at the title, and a New Game whose own first event runs
-# the Game Over menu's second line ("Load", "Return to Title"), then its question, which starts on "No"; then a New Game
-LOST = ["sleep 3", "press down", "sleep 1", "press action", "sleep 1", "press up", "sleep 1", "press action",
+# through the Game Over menu to the title, then a New Game
+# (the wait: an event that gives up waiting for the field goes on behind the menu)
+LOST = ["until game over menu: [A-Z] 30 check fights menu every 1", "sleep 15", "until game over menu: none 90 check fights menu title every 1",
         "until title window 120 every 1 repeat press action", "sleep 3", *walker.START[2:8]]
 
 
@@ -342,8 +344,9 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
 
 
 def read_log(path):
-    """{case id: {"walk", "fights", "step", "errors", "bits" (every (flag, 1|-1) its events set or cleared)}} from a run's log."""
-    out = collections.defaultdict(lambda: {"walk": None, "fights": [], "step": "", "errors": [], "under": None, "at": 0, "bits": set()})
+    """{case id: {"walk", "fights", "step", "errors", "bits" (every (flag, 1|-1) its events set or cleared), "lost" (what the
+    event VM did after a lost battle: "result", the event went on; "start: New Game"; "done")}} from a run's log."""
+    out = collections.defaultdict(lambda: {"walk": None, "fights": [], "step": "", "errors": [], "under": None, "at": 0, "bits": set(), "lost": []})
     now, at = None, 0
     for k, v in walker.read_log(path).items():
         out[k]["walk"] = v
@@ -368,6 +371,8 @@ def read_log(path):
                     out[r["case"]]["under"] = r
             elif now and (b := BIT.search(line)):
                 out[now]["bits"].add((int(b.group(2), 16), 1 if b.group(1) == "+" else -1))
+            elif now and out[now]["fights"] and out[now]["fights"][-1]["end"] == "Lose" and (a := AFTER_LOSS.search(line)):
+                out[now]["lost"].append(a.group(1))
             elif now and ERROR.search(line) and len(out[now]["errors"]) < 5:
                 out[now]["errors"].append(line.strip()[:240])
     return dict(out)
@@ -424,7 +429,11 @@ def judge(seed, case, seen, records, reads, way="win", last=False):
             notes.append(tag + "line-ups: " + " | ".join(names(seed, [m["id"] for m in x["monsters"]]) or "nobody" for x in f["forms"]))
         if f["exp"] < 0 and f["end"] == "Win":
             notes.append(tag + "no victory window")
-    if way == "lose":           # (the game over takes the event with it)
+    if way == "lose":           # (the game over takes the event with it, and the next game starts like any other)
+        if "result" in seen["lost"]:
+            bad.append("its event went on after the battle was lost")
+        if seen["lost"][-2:] != ["start: New Game", "done"]:
+            bad.append("no New Game after it came through its opening")
         return bad, notes
     if last and fights:
         return bad, notes + ["the run stopped at the victory: the ending follows"]

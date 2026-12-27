@@ -25,6 +25,9 @@ namespace PrKit
     //                        a `snesev walk` still under way is stopped, so the next one can start
     //   fights second on|off|draw   a battle command whose group has a second, rarer formation takes it, never takes it,
     //                        or draws as the game does (a port on the SNES event VM: SnesEventPackage.Pack)
+    //   fights menu [load|title]   the menu a lost battle ends in: "game over menu: SaveLoadPopup line 0" (the last save?
+    //                        0 yes, 1 no), "... CommandSelect line 1" (0 Load, 1 Return to Title), "... BackTitlePopup line
+    //                        1" (sure? 0 yes, 1 no), "... none"; load, title: and the next key on the way there
     //   fights random off    no step starts a random battle, till `on` (a step after a case would be in its records)
     //   fights step          the party walks one cell, any way it can: "stepped down from 8,24"; "... (put there: no step from
     //                        8,40)" where only one of the cells near its own let it; "no step from ..." where none did
@@ -112,6 +115,7 @@ namespace PrKit
                     flee = a.Length < 2 || a[1] != "off";
                     return "fights: " + (flee ? "the party runs" : "the party fights");
                 case "step": return StepAway(tick);
+                case "menu": return GameOverMenu(a.Length > 1 ? a[1] : null);
                 case "random":
                     if (a.Length < 2 || a[1] is not ("on" or "off")) return "error: fights random on|off";
                     if (!RandomEncounterFrequency.Available) return "error: fights random: no step of this build's asks for a random battle";
@@ -123,8 +127,25 @@ namespace PrKit
                     Events.SnesEventPackage.Pack.Second = a[1] == "draw" ? (bool?)null : a[1] == "on";
                     return "fights: second formations " + a[1];
 #endif
-                default: return "error: fights [on [auto] | off | clear | case NAME | flee on|off | second on|off|draw | random on|off | step]";
+                default: return "error: fights [on [auto] | off | clear | case NAME | flee on|off | second on|off|draw | random on|off | step | menu [load|title]]";
             }
+        }
+
+        static int menuAsked;
+        static string GameOverMenu(string way)
+        {
+            var menu = Object.FindObjectOfType<Last.UI.KeyInput.GameOverPopupController>();
+            string at = menu != null && menu.IsOpen ? menu.stateMachine?.Current.ToString() ?? "" : "none";
+            var cursor = at switch
+            {
+                "SaveLoadPopup" => menu.view?.LoadPopup?.selectCursor, "CommandSelect" => menu.selectPopup?.selectCursor,
+                "BackTitlePopup" => menu.commonPopup?.selectCursor, _ => null,
+            };
+            if (cursor == null) return $"game over menu: {at}";
+            int line = cursor.Index, want = (way == "title") == (at == "BackTitlePopup") ? 0 : 1;
+            string key = way == null ? "" : line == want ? "action" : ++menuAsked % 2 == 1 ? "down" : "right";     // (two lines, below or beside each other)
+            if (key != "") Harness.HoldKey(key, 3);
+            return $"game over menu: {at} line {line}" + (key == "" ? "" : ", " + key);
         }
 
         static string Text(Fight f) => JsonSerializer.Serialize(new Dictionary<string, object>

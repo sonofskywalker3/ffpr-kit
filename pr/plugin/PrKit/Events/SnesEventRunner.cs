@@ -37,6 +37,8 @@ namespace PrKit.Events
 #endif
             FieldTimers.Update();
             if (Vm == null) return;
+            // the game went to its title under an event (a lost battle, a reset): nothing of it may play there
+            if (Busy && FieldMaps.Controller == null && UnityEngine.Time.frameCount % 15 == 0 && FieldMaps.AtTitle) { Leave(); return; }
             try
             {
                 Host.Pump();
@@ -390,7 +392,8 @@ namespace PrKit.Events
                 () => { WorldReturn.Loaded(); if (Dialect != null) { Leave(); State = Fresh(); } else pendingSave = null; });
         }
 
-        // another game is loaded or begun: an event of the one before (a game over's, which never ends) goes with it
+        // the game went to its title, or another is loaded or begun: an event of the one before (a game over's, which never
+        // ends) goes with it
         static void Leave()
         {
             if (Vm == null) return;
