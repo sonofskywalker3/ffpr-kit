@@ -47,8 +47,8 @@ TELLS_ITEMS = True                      # its events give items, gil and spells 
 # what the scratch ROM's stubs read and count, in RAM the game leaves alone
 ANSWER, ASKED, ITEM, ITEM_ASKED, ENDED = 0x1FFF0, 0x1FFF1, 0x1FFF2, 0x1FFF3, 0x1FFF4
 BOOT_FRAMES = 300                       # the title comes up
-BUDGET = 60 * 60 * 12                   # frames an event may take
-STILL = 60 * 90                         # frames one command may take
+BUDGET = 60 * 60 * 20                   # frames an event may take
+STILL, CINEMATIC = 60 * 90, 60 * 600    # frames one command may take, and an FD (the prologue, the ending's pictures)
 SETTLE = 90
 STEP = 17                               # frames a step takes, and one
 VERSION, FINISHED = 2, 1
@@ -331,7 +331,7 @@ def record(rom, event, m, x, y, budget=BUDGET, answers=(), gil=None, draw=None, 
             op = game.rd(COMMAND)
             still = still + 1 if (pc, op) == last else 0
             last = (pc, op)
-            if frames >= budget or still >= STILL:
+            if frames >= budget or still >= (CINEMATIC if op == 0xFD else STILL):
                 trace.append("stuck")
                 stopped = {"at": base.events[event] + pc - at - own, "op": op, "menu": None}      # (its own place: past the command)
                 break
@@ -340,7 +340,8 @@ def record(rom, event, m, x, y, budget=BUDGET, answers=(), gil=None, draw=None, 
             game.wr(ANSWER, answer)
             # (the next item window's, which the command opens as it starts)
             game.wr(ITEM, 0xFF if answer else next((i for a, i in base.asks[event] if at + own + a + 2 >= pc), 0xFF))
-            game.press("a") if frames // 4 % 2 else game.release()
+            # (the credits wait for Start)
+            game.press("start" if op == 0xFD and still > 3600 else "a") if frames // 4 % 2 else game.release()
             game.run(1)
             frames += 1
             if op == 0xEC and fought != pc:

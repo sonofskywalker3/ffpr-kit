@@ -10,13 +10,14 @@ import sys
 import tempfile
 import textwrap
 import unittest
+import zipfile
 from types import SimpleNamespace
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.join(os.path.dirname(HERE), "tools")
 sys.path.insert(0, TOOLS)
-from audit import checks, columns, gate, lint, model, party_ff5, prscript, walker  # noqa: E402
+from audit import checks, columns, compare, gate, lint, model, party_ff5, prscript, walker  # noqa: E402
 from audit import snes_ff5  # noqa: E402
 
 SERIAL = ("Assets", "GameAssets", "Serial")
@@ -1473,6 +1474,27 @@ class StartCases(Tmp):
         self.assertEqual(runs[0]["requests"][0]["steps"][-2:], [walker.STRONG, "snesev walk base"])
         plain = walker.batch("n", "port", "dll", [self.case(0, kind="look")], {})["runs"]
         self.assertEqual(plain[0]["requests"][0]["steps"], walker.START)
+
+    def test_a_mod_s_own_build_is_walked_as_a_player_gets_it(self):
+        build = walker.Build("mod.zip", "ff4", ["newgame", "snesev walk base"])
+        run, = walker.batch("n", "port", "dll", [self.case(0, kind="routed")], {}, build=build)["runs"]
+        self.assertEqual((run["game"], run["requests"][0]["steps"]), ("ff4", build.start))
+        self.assertFalse({"setup", "undo", "reqfile", "set"} & set(run))       # (nothing is put in over it)
+        write(self.port, "event_vm.json", '{"game": "ff4"}')
+        path = os.path.join(self.tmp, "mod.zip")
+        for package, fails in ((None, True), ("{}", True), ('{"game": "ff4"}', False)):
+            with zipfile.ZipFile(path, "w") as z:
+                if package is not None:
+                    z.writestr("Mod/event_vm.json", package)
+            port = SimpleNamespace(port=self.port)
+            if fails:
+                self.assertRaises(SystemExit, walker.holds, path, port)
+            else:
+                walker.holds(path, port)
+
+    def test_a_play_s_flags_go_with_its_case(self):
+        play, = walker.case_plays({"events": [7], "answers": [1], "gil": 5, "bits": [[3, 1]]}).values()
+        self.assertEqual(play, compare.Play(7, (1,), 5, bits=((3, 1),)))
 
     def test_an_event_that_goes_on_into_another_is_judged_by_both(self):
         first = {"trace": ["battle", "bit +1B7", "map 403 45 34"], "map": 413, "event": 1387, "start_bits": "00", "party": [5], "down": []}

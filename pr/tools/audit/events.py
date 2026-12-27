@@ -27,7 +27,7 @@ def _kit(game="ff5"):
 
 def game_of(seed):
     """The game a port's event package is for ("ff5")."""
-    return (seed.pkg or {}).get("game") or "ff5"
+    return (getattr(seed, "pkg", None) or {}).get("game") or "ff5"
 
 
 class Play(namedtuple("Play", "event answers gil draw bits", defaults=((), None, None, ()))):

@@ -132,6 +132,20 @@ def given(seed, places):
     return out
 
 
+def starts_at(seed):
+    """({event: where it starts (jobs)}, {event: the flags its trigger asks for (given)})."""
+    places = jobs(seed)
+    places.update(started(seed, places))
+    return places, given(seed, places) if snes_of(seed).TELLS_ITEMS else {}
+
+
+def plays(seed):
+    """The first ways to play each event a trigger starts, by event."""
+    ev = Events(seed)
+    places, at = starts_at(seed)
+    return [p for e in sorted(places) for p in first_plays(ev, e, at.get(e, ()))]
+
+
 def start_key(play):
     """What a play's start state is kept under: its event, and the flags it is given."""
     return (play.event, play.bits) if play.bits else play.event
@@ -383,6 +397,7 @@ def shape(lines, vm, pr_ops=None):
             if row is not None:
                 for bit, on in row.get("bits") or []:
                     out["bits"][bit] = 1 if on else -1
+                out["learn"].update(map(tuple, row.get("learn") or ()))
             elif p[2].rstrip(":") in STORY_GAPS:
                 out["gaps"].append(p[2].rstrip(":"))
         elif p[0] in ("stuck", "no"):
@@ -513,11 +528,9 @@ def run(seed, image, work=None, workers=None, say=print, cache=None):
     folder can serve every checkout of the mod (a record costs seconds of emulator time, a seed's worth minutes)."""
     work = work or os.path.join(os.path.dirname(os.path.dirname(seed.dir)))
     cache = cache or os.path.join(work, "snes")
-    places = jobs(seed)
-    places.update(started(seed, places))
     snes = snes_of(seed)
     ev, ops = Events(seed), seed.dl["ops"]
-    at = given(seed, places) if snes.TELLS_ITEMS else {}
+    places, at = starts_at(seed)
     firsts = {p: places[e] for e in sorted(places) for p in first_plays(ev, e, at.get(e, ()))}
     records, marker = snes_records(seed, image, firsts, cache, workers, say)
     vms, many = every_play(seed, places, {start_key(p): rec.get("start_bits") for p, rec in records.items()}, marker, work, at)

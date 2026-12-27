@@ -36,6 +36,7 @@ import os
 import re
 import subprocess
 import sys
+from collections import namedtuple
 from functools import lru_cache
 
 import snes_event_common as C
@@ -237,7 +238,7 @@ def cases(seed, findings, evidence, jobs=None):
                 hit = _tied(seed, m, x, y, event=e)
                 if hit:
                     add(f, "routed", hit[0]["name"], m, hit[1], [e], entry=hit[2], at=(x, y))
-                    out[-1].update({k: d[k] for k in ("answers", "gil") if d.get(k)})
+                    out[-1].update({k: d[k] for k in ("answers", "gil", "bits") if d.get(k)})
                     if not d.get("answers") and any(ev.prim(c) == "name_check" for x in ev.within(e) for c in ev.cmds(x)):
                         out[-1]["answers"] = [1]        # (the walker keeps the name offered: not the one asked for)
     for i, c in enumerate(out):
@@ -297,8 +298,8 @@ def event_play(text):
 
 def case_plays(case):
     """{event: how the SNES plays it (snes_ff5.Play)} of a case. (No draw: the game makes its own.)"""
-    return {e: compare.Play(e, tuple(case.get("answers") or ()), case.get("gil") if case.get("answers") else None)
-            for e in case["events"]}
+    return {e: compare.Play(e, tuple(case.get("answers") or ()), case.get("gil") if case.get("answers") else None,
+                            bits=tuple(map(tuple, case.get("bits") or ()))) for e in case["events"]}
 
 
 def start_bits(records, marker, events):
@@ -326,15 +327,20 @@ START = ["titlesettle",
          "sleep 3", "skipmsg on", "keepalive on", "kitshops off", "snesev walk base"]
 # a party for start states: a member alone at level 1 falls to a boss's first blow, before the walker ends the fight
 STRONG = "fixture level party 60"
+
+
+class Build(namedtuple("Build", "zip game start")):
+    """A mod's own player build to walk in (a profile's `build`): the zip a player gets, which holds the very port that is
+    audited; the game; and the steps from the title to the base every case starts from, "snesev walk base" the last."""
 FAIL = r"walk error|error: snesev|error: walk"
 
 
-def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=90, blind=False):
+def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=90, blind=False, build=None):
     """A tools/test_batch.py batch: the port installed on the host build (the workshop's tools/ff5_port_check.py
     setup, which a remote machine's runner turns into its own install), a New Game, the cases. bits: {case id: hex}.
     blind: no graphics device, for a shared machine, where drawing holds the frames up and the runner's 1/60 s of game
     time a frame makes the game slower than real time. (Not a faster clock as well: see docs/port-audit.md.)"""
-    runs, k = [], 0
+    runs, k, first = [], 0, build.start if build else START
     while k < len(todo):
         # (a chain of plays stays in one launch, one longer than the limit too)
         ends = [n for n in range(k + 1, len(todo) + 1) if n == len(todo) or not todo[n].get("keep")]
@@ -342,7 +348,7 @@ def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=9
         part, k = todo[k:n], n
         strong = [STRONG] if any(c["kind"] == "start" for c in part) else []
         reqs = [{"id": "walk-start", "from": "the port's New Game, past its opening: the base every case starts from",
-                 "steps": START[:-1] + strong + START[-1:], "pass": ["walk base: map"], "fail": r"Exception|\[Error", "keep_going": False}]
+                 "steps": first[:-1] + strong + first[-1:], "pass": ["walk base: map"], "fail": r"Exception|\[Error", "keep_going": False}]
         for c in part:
             cmd = f"snesev walk start {c['id']} {c['map']} {c['point']} {c['snes_map']} {c['target']} secs={seconds}"
             if bits.get(c["id"]):
@@ -364,11 +370,13 @@ def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=9
                          "steps": answer + [cmd, f"until walk (done|error) {c['id']} {seconds * 3 + 60} check snesev walk status every 0.5"]
                          + (["snesev answer"] if answer else []),        # (none left for the next case)
                          "pass": [f"walk done {c['id']} "], "fail": FAIL})
-        run = {"name": f"{name}-{len(runs) + 1}", "kind": "kit", "game": "ff5", "graphics": not blind, "reuse": False,
-               "minutes": int(6 + len(part) * 0.5), "reqfile": "battleoptions_test.request",
-               "setup": [["python", "tools/ff5_port_check.py", "setup", port_dir.replace("\\", "/"), dll.replace("\\", "/")]],
-               "undo": [["python", "tools/ff5_port_check.py", "undo", port_dir.replace("\\", "/")]],
-               "requests": reqs}
+        run = {"name": f"{name}-{len(runs) + 1}", "kind": "kit", "game": build.game if build else "ff5",
+               "graphics": not blind, "reuse": False, "minutes": int(6 + len(part) * 0.5)}
+        if not build:
+            run.update(reqfile="battleoptions_test.request",
+                       setup=[["python", "tools/ff5_port_check.py", "setup", port_dir.replace("\\", "/"), dll.replace("\\", "/")]],
+                       undo=[["python", "tools/ff5_port_check.py", "undo", port_dir.replace("\\", "/")]])
+        run["requests"] = reqs
         if saves:
             run["set"] = {"savesandbox": saves.replace("\\", "/")}
         runs.append(run)
@@ -544,7 +552,7 @@ def against_snes(seed, g, rec, home, reads, rewards=(), case=None):
     if s["fights"] != g["fights"] and not case.get("chance"):
         out.append(f"the SNES fights {s['fights']} time(s), the game {g['fights']}")
     items = seed.pkg.get("items") or {}
-    want = {int(items[str(i)]) for kind, i in s["got"] if kind == "item" and str(i) in items}
+    want = {int(items[str(i)]) for kind, i in s["got"] if kind == "item" and str(i) in items and s["items"].get(i, 1) > 0}
     # (a key item is a flag on the SNES and content in the remaster: the flags below compare it, not the bag)
     bag = {int(v) for v in items.values()}
     have = {c for c, n in g["items"].items() if n > 0 and (c in bag or not bag)}
@@ -770,13 +778,17 @@ def host_dll(workshop, kit_plugin, out, target="battleoptions-ff5@main"):
     return dll
 
 
-def run_batch(workshop, path, machine, wait=480):
-    """Run a batch on a test machine through the workshop's runner -> [run log paths] (from its report)."""
+def run_batch(workshop, path, machine, wait=480, zip_path=None):
+    """Run a batch on a test machine through the workshop's runner -> [run log paths] (from its report). zip_path: a mod's
+    own build, installed there first."""
     logs = os.path.join(workshop, "build", "test_logs")
     before = set(os.listdir(logs)) if os.path.isdir(logs) else set()
     # --stale 2: a test game still up in this lane when this runner holds the machine is a walk that was stopped
     cmd = [sys.executable, os.path.join(workshop, "tools", "remote_batch.py"), "--machine", machine, "--no-reuse",
            "--wait", str(wait), "--stale", "2", path]
+    if zip_path:        # (its lane: the machine's own for this mod)
+        cmd = [sys.executable, os.path.join(workshop, "tools", "test_batch.py"), "--machines", machine.partition("+")[0],
+               "--zip", zip_path, "--no-reuse", "--wait", str(wait), path]
     r = subprocess.run(cmd, cwd=workshop, capture_output=True, text=True, encoding="utf-8", errors="replace")
     tail = (r.stdout + r.stderr)[-1200:]
     out = []
@@ -977,14 +989,19 @@ def _play(profile, port, workshop, machine, todo, bits, per_launch, dry, word=""
     os.makedirs(work, exist_ok=True)
     # the port under the name its files carry (a Magicite folder's name is the port's), and a mark of this checkout:
     # another checkout's walk of the same port can be in the same machine's queue
-    name = f"walk-{port.name}{'-' + word if word else ''}-{hashlib.sha256(os.path.abspath(work).lower().encode()).hexdigest()[:4]}"
+    build = profile.build
+    name = f"walk-{profile.name if build else port.name}{'-' + word if word else ''}-{hashlib.sha256(os.path.abspath(work).lower().encode()).hexdigest()[:4]}"
     dest = os.path.join(work, "ports", port.name + ("-" + word if word else ""), profile.port_name)
-    shutil.rmtree(os.path.dirname(dest), ignore_errors=True)
-    shutil.copytree(port.port, dest)
-    if not dry:
+    if build:
+        holds(build.zip, port)
+    else:
+        shutil.rmtree(os.path.dirname(dest), ignore_errors=True)
+        shutil.copytree(port.port, dest)
+    if not dry and not build:
         dll = os.path.abspath(dll) if dll else host_dll(workshop, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "plugin", "PrKit"),
                        os.path.join(work, "dll"))
-    doc = batch(name, dest, dll or "DLL", todo, bits, per_launch, saves=os.path.join(workshop, "build", "ff5_check", "saves"), blind=blind)
+    doc = batch(name, dest, dll or "DLL", todo, bits, per_launch, blind=blind, build=build,
+                saves=None if build else os.path.join(workshop, "build", "ff5_check", "saves"))
     path = os.path.join(work, name + ".json")
     with open(os.path.join(work, name + ".cases.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(todo, f, indent=1)
@@ -993,8 +1010,17 @@ def _play(profile, port, workshop, machine, todo, bits, per_launch, dry, word=""
     if dry:
         return {}, "", 0, len(doc["runs"])
     t = time.time()
-    logs, tail = run_batch(workshop, path, machine)
+    logs, tail = run_batch(workshop, path, machine, zip_path=build and os.path.abspath(build.zip))
     return _seen(logs), tail, time.time() - t, len(doc["runs"])
+
+
+def holds(path, port):
+    """Stops unless the mod's build has the event package that is audited: another one would answer for it."""
+    import zipfile
+    with zipfile.ZipFile(path) as z, open(os.path.join(port.port, "event_vm.json"), "rb") as f:
+        inside = next((n for n in z.namelist() if n.endswith("/event_vm.json")), None)
+        if not inside or z.read(inside) != f.read():
+            raise SystemExit(f"walker: {path} doesn't hold the port that is audited (its event_vm.json differs): package it again")
 
 
 def _seen(logs):
@@ -1027,7 +1053,8 @@ def walk(profile, evidence_path, workshop, machine, image_of, cache, only=None, 
         jobs = compare.jobs(port)
         events = [e if isinstance(e, compare.Play) else compare.Play(e) for e in events]
         asked = [finding("snes", "asked", f"event:{p.event}{p.tag()}", "high", f"event {p.event}: played because it was asked for",
-                         event=p.event, **({"answers": list(p.answers)} if p.answers else {})) for p in events]
+                         event=p.event, **{k: v for k, v in (("answers", list(p.answers)), ("gil", p.gil if p.answers else None),
+                                                             ("bits", [list(b) for b in p.bits])) if v}) for p in events]
         if recheck:
             listed = {f["key"] for f in found}
             alone = left_alone(port, evidence, listed)
@@ -1048,7 +1075,9 @@ def walk(profile, evidence_path, workshop, machine, image_of, cache, only=None, 
             todo = cases(port, found, evidence, jobs)
         if limit and len(todo) > limit:        # a sample across the kinds (a first try of a new setup)
             todo = todo[::len(todo) // limit][:limit]
-        extra = cases(port, asked + asked_triggers(port, triggers), {}, jobs)
+        # (a play with a flag its own trigger asks for the other way round starts nothing from there)
+        extra = [c for c in cases(port, asked + asked_triggers(port, triggers), {}, jobs)
+                 if not {f"{'-' if on else '+'}{n}" for n, on in c.get("bits") or ()} & set(c.get("set") or ())]
         for e in {p.event for p in events} - {c["events"][0] for c in extra}:
             say(f"walker: {port.name}: event {e} can't be played: no PR object is tied to a trigger that starts it")
         todo += extra
