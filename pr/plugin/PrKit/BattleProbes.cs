@@ -42,7 +42,7 @@ namespace PrKit
             Harness.Register("setstat", SetStat, "setstat <unit> <name> <value>: write a fighter's number for this battle (names as stats prints them)");
             Harness.Register("unithp", UnitHp, "unithp <unit> <hp> [mp]: set a fighter's HP (and MP); units p0.. / e0..");
             Harness.Register("cond", Cond, "cond <unit> +<ConditionType>|-<ConditionType>: add or remove a condition (name or number)");
-            Harness.Register("act", Act, "act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm]: queue an act");
+            Harness.Register("act", Act, "act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm|normal|chosen]: queue an act");
             Harness.Register("partyheal", _ => PartyHeal(), "partyheal: every party member back to full HP, KO and Petrify removed (a long idle test fight the monsters would otherwise end)");
             Harness.Register("equip", Equip, "equip <party 0-4|cN> <content id> [equip slot 1-6, default 5 (relic 1)]: give the item if needed and equip it (memory only)");
         }
@@ -247,7 +247,7 @@ namespace PrKit
 
         static string Act(string[] a)
         {
-            const string usage = "error: act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm|normal]";
+            const string usage = "error: act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm|normal|chosen]";
             if (a.Length < 4 || !int.TryParse(a[1], out int command)) return usage;
             bool useItem = a[2].StartsWith("item:", StringComparison.OrdinalIgnoreCase);
             if (!int.TryParse(a[2].AsSpan(useItem ? 5 : 0), out int selection)) return usage;
@@ -273,7 +273,10 @@ namespace PrKit
             var tt = targets.Count > 1 ? (foes ? BattleActData.TargetType.AllEnemy : BattleActData.TargetType.AllMember)
                                        : (foes ? BattleActData.TargetType.SingleEnemy : BattleActData.TargetType.SingleMember);
             // "normal": in the queue the menu's acts go to (a pair's skill and the like refuse to follow an interrupting act)
-            var actType = party && !confirm && !a.Skip(4).Contains("normal") ? BattleActData.ActType.Interrupt : BattleActData.ActType.Normal;
+            // "chosen": handed on as the battle menu does it, with what only a choice starts: the partner of a pair's skill
+            // joins in (PairConditionFunction.ActDecisionUpdate), the casting time runs, the item leaves the bag
+            bool chosen = party && a.Skip(4).Contains("chosen");
+            var actType = party && !confirm && !chosen && !a.Skip(4).Contains("normal") ? BattleActData.ActType.Interrupt : BattleActData.ActType.Normal;
             BattleActData act;
             string action;
             if (useItem)
@@ -315,7 +318,7 @@ namespace PrKit
             // a counterattack matches none on the SNES: the AI host's CounterRules; a mod's Soul Train "if hit by Suplex")
             bool turn = a.Length > 4 && a[4] == "turn";
 #if !FF4_BUILD
-            act.isCounter = party && !turn && !confirm;
+            act.isCounter = party && !turn && !confirm && !chosen;
 #endif
             if (confirm)
             {
@@ -323,6 +326,7 @@ namespace PrKit
                 selected.Add(act);
                 menu.OnCommandSelected(selected);
             }
+            else if (chosen) new BattlePlayController().ActDecisionDelegate(act);   // the controller has no state of its own
             else bm.BattleActExection.SetBattleActData(act);
             return $"queued: {Name(who)} command {command} {action} on {string.Join(", ", targets.Select(Name))}{(turn ? " (a turn's act)" : "")}";
         }

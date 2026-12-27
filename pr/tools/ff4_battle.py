@@ -270,6 +270,9 @@ def settings(port, rules):
         users = {port.idm.item(i): who for i, who in r.get("users", {}).items()}
         result["any_gear"] = {**r, "worn": items(r["worn"]), "users": {str(row[1]): who for row, who in users.items() if row and row[0] == "item"}}
     rows = BattleRows(port, rules.get("sure_attacks", SURE))
+    if rules.get("hit_limit"):          # the calculator's own limit is the host's (SnesHitLimit), the applied number's this row's
+        constants = rows.table("game_constant_int")
+        rows.set("game_constant_int", next(i for i, r in constants.rows.items() if r["key_name"] == "MAX_HIT_VALUE"), value1=rules["hit_limit"])
     if rules.get("rows"):
         result["ff4_battle"] = laid_over(out, rows.of(rules["rows"]))
         if rows.switches:

@@ -189,11 +189,12 @@ class Vanilla(unittest.TestCase):
 
     def test_settings(self):
         proof = {"13/FE89": "00 00 00 00 00 02"}
-        found = FB.settings(self.port, {"proof": proof, "hit_limit": 9999, "swings": [8],
+        found = FB.settings(self.port, {"proof": proof, "hit_limit": 12345, "swings": [8],
                                         "rewards": {"drops": {"rates": {0: 0, 1: 5, 2: 25, 3: 100}, "weights": [1], "twice": {"held": {3: [119], 1: [22]}}}},
                                         "rows": lambda b: {"acts": {"again": {b.ability(1, "New"): [1]}}, "swings": [9]}})
         b = found["ff4_battle"]
-        self.assertEqual((b["hit_limit"], b["swings"]), (9999, [9]))
+        self.assertEqual((b["hit_limit"], b["swings"]), (12345, [9]))
+        self.assertIn("12345", [r["value1"] for r in self.port.mm.table("game_constant_int").rows.values() if r["key_name"] == "MAX_HIT_VALUE"])
         self.assertEqual([len(v) for v in b["rewards"]["drops"]["twice"]["held"].values()], [1, 1])
         self.assertTrue(all(isinstance(k, str) for k in b["acts"]["again"]))
         self.assertEqual(FB.settings(self.port, None), {})
