@@ -93,7 +93,9 @@ class NativeScripts:
     def left_behind(self, rom, vrom, maps, owned):
         """Writes each room row's "gone": the remaster's people (entity ids) who stand where the original game has an NPC
         and the mod's map has none, and who stand for no NPC of the mod's elsewhere. On the SNES nobody is there; in the
-        game they would stand in the way, and on a step trigger's cell nobody could set it off.
+        game they would stand in the way, and on a step trigger's cell nobody could set it off. The remaster stands some
+        a cell or two from where the original has them: on a map that lost people, those that are cut (cut_objects) are
+        gone too, wherever they stand (the Machine Heads of the Pyramid of Moore).
         So are the people parked off the room's cells whose own script gives, fights or plays a scene, where they stand
         for no NPC of the mod's either (the ties are settled by now): a scene the port still plays for what it shows of
         the room (a wall opens), or the room's own timer, would bring them in, and from then on they act when they touch
@@ -113,7 +115,8 @@ class NativeScripts:
                           if t == C.NPC_TYPE and p.get("entity_id", 0) > 0 and p["entity_id"] not in used]
                 waiting = {p["entity_id"] for x, y, p in people
                            if (x < 0 or y < 0) and names.get(p.get("script_id") or 0) in weights}
-                gone = sorted({p["entity_id"] for x, y, p in people if (x, y) in cells} | waiting)
+                cut = set(r.get("cut", ())) if left else ()
+                gone = sorted({p["entity_id"] for x, y, p in people if (x, y) in cells or p["entity_id"] in cut} | waiting)
                 if waiting:
                     r["cut"] = sorted({*r.get("cut", ()), *waiting})
                 if gone:

@@ -1102,16 +1102,17 @@ class OwnedMapsTest(unittest.TestCase):
         people = lambda *rows: lambda name: [("f", t, x, y, {"entity_id": e, "script_id": e}) for t, e, x, y in rows]      # noqa: E731
         # 1 stood for an NPC the mod removed; 2 for one it kept; 3 stands for the mod's own elsewhere; 4 isn't a person;
         # 5 is on the removed NPC's cell in another layout; 6 stands where the original game has nobody. Off the room: 7
-        # fights when a scene brings them in, 8 only talks, 9 acts for an NPC of the mod's, 10 isn't a person
+        # fights when a scene brings them in, 8 only talks, 9 acts for an NPC of the mod's, 10 isn't a person. 11 is cut:
+        # another of those the mod removed, whom the remaster stands elsewhere
         EV = self.patched(room_objects=people((6, 1, 8, 5), (6, 2, 9, 9), (6, 3, 7, 7), (2, 4, 8, 5), (6, 5, 8, 5), (6, 6, 1, 1),
-                                              (6, 7, -1, 8), (6, 8, -1, 9), (6, 9, -1, 4), (2, 10, 3, -1)),
+                                              (6, 7, -1, 8), (6, 8, -1, 9), (6, 9, -1, 4), (2, 10, 3, -1), (6, 11, 4, 4)),
                           names=lambda: {7: "sc_snake", 8: "sc_talk", 9: "sc_snake", 10: "sc_snake"},
                           weights=lambda: {"sc_snake": "reward"})
         rom = lambda *cells: SimpleNamespace(npcs=lambda: {30: [(i, 7, x, y) for i, (x, y) in enumerate(cells)]})      # noqa: E731
-        room = {"name": "R", "dx": 2, "dy": 0, "entities": {"01": 3, "02": 9}, "triggers": [], "cut": [4]}
-        maps = {"30": {"rooms": [room]}, "31": {"rooms": [{"name": "R", "dx": 2, "dy": 0, "entities": {"02": 9, "03": 7}, "triggers": []}]}}
-        self.assertEqual(EV.NS.left_behind(rom((7, 9), (0, 0)), rom((6, 5), (7, 9), (5, 7), (0, 0)), maps, {30, 31}), 3)
-        self.assertEqual((room["gone"], room["cut"]), ([1, 5, 7], [4, 7]))
+        room = {"name": "R", "dx": 2, "dy": 0, "entities": {"01": 3, "02": 9}, "triggers": [], "cut": [4, 11]}
+        maps = {"30": {"rooms": [room]}, "31": {"rooms": [{"name": "R", "dx": 2, "dy": 0, "entities": {"02": 9, "03": 7}, "triggers": [], "cut": [11]}]}}
+        self.assertEqual(EV.NS.left_behind(rom((7, 9), (0, 0)), rom((6, 5), (7, 9), (5, 7), (0, 0)), maps, {30, 31}), 4)
+        self.assertEqual((room["gone"], room["cut"]), ([1, 5, 7, 11], [4, 7, 11]))
         self.assertNotIn("gone", maps["31"]["rooms"][0])
 
 

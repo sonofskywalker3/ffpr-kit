@@ -867,6 +867,16 @@ class Unanswered(unittest.TestCase):
         # the second room has no object for the trigger the first one ties
         self.assertIn(("tile", 9, 9, 100, -1), got[5][1])
 
+    def test_a_monster_its_own_fight_takes_off_the_map(self):
+        import snes_event_common as C
+        maps, same = self.maps(), {5: {("npc", 10, 10, 200), ("npc", 11, 11, 201), ("npc", 50, 50, 202)}}
+        maps["5"]["rooms"][0]["entities"] = {"00": 16, "01": 17, "02": 18}
+        npcs = lambda met: [r[1:] for r in C.FrontEnd.unanswered(maps, {5}, self.ENTRIES, same, lambda entry: {    # noqa: E731
+            200: {0x280}, 201: {0x281}}.get(entry, set()), met)[5][0] if r[0] == "npc"]
+        # 16 waits for a scene of the remaster's no port plays, 17 is there; 18 waits too, and its event leaves its switch
+        self.assertEqual(npcs(lambda room, e: {e == 17}), [(10, 10, 200, 0)])
+        self.assertEqual(npcs(lambda room, e: {True, False}), [])
+
     def test_a_step_cell_a_door_an_actor_and_an_added_npc(self):
         import ff5_events as EV
 

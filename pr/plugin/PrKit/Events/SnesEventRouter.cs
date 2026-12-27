@@ -377,11 +377,30 @@ namespace PrKit.Events
                         (mine.Count == 0 || mine.Exists(t => t.Kind != "npc" || t.Role != SnesEventPackage.TriggerRole.Plain || Shown(here.Room, t)))) continue;
                     if (e.gameObject == null || !e.gameObject.activeInHierarchy) continue;
                     e.Hide(0f);
+                    if (here.Pr.Gone.Contains(prop.EntityId))
+                        foreach (var r in e.gameObject.GetComponentsInChildren<UnityEngine.Renderer>(true)) r.enabled = false;
                     gone.Add(prop.EntityId);
                 }
                 if (gone.Count > 0) Kit.Info($"[snesev] SNES map {here.SnesMap}: not here (switch off, or no NPC of the mod's): entities {string.Join(", ", gone)}");
             }
             catch (Exception e) { Hooks.WarnOnce("snesev-settle", e); }
+        }
+
+        // The room's Gone stay away. A scene of the remaster's which the port still plays for what it shows of the room (the
+        // spikes of the Pyramid of Moore, whose wall lets two snakes out) puts them on the field again. It plays to its end
+        // with them there, unseen (Settle), since a move of someone who isn't on the field can hold it for good.
+        static int awayFrame;
+        static void KeepAway(int revision)
+        {
+            if (settled != revision || UnityEngine.Time.frameCount - awayFrame < 5 || MapScripts.Busy || SnesEventRunner.Busy) return;
+            awayFrame = UnityEngine.Time.frameCount;
+            if (Current() is not { } here || here.Pr.Gone.Count == 0 || FieldMaps.Controller?.entityList is not { } list) return;
+            foreach (var e in list)
+                if (e?.Property != null && here.Pr.Gone.Contains(e.Property.EntityId) && e.gameObject != null && e.gameObject.activeSelf)
+                {
+                    e.Hide(0f);
+                    Kit.Info($"[snesev] SNES map {here.SnesMap}: entity {e.Property.EntityId} came back on in a scene of the remaster's: taken off");
+                }
         }
 
         // the PR entity ids of the objects on the field now (shown: without the hidden ones), or null off the field
@@ -604,6 +623,7 @@ namespace PrKit.Events
             }
             ShowAdded(f.Value.MapId);
             ShowRoomChange(f.Value.Revision);
+            KeepAway(f.Value.Revision);
             Walked();
             if (stepPoll) PollStep(f.Value.Revision);
             SnesRoomSong.Update();

@@ -680,7 +680,9 @@ class FrontEnd:
         owned maps that no PR object stands for in that room of the map, and that the port has to answer itself: the
         mod's own, or the original game's with an event that writes a flag one of the mod's own case lists goes by.
         A trigger whose every PR object can be missing (met: FrontEnd.layouts) is answered too, whoever's it is: those
-        objects wait for a story of the remaster's that a port doesn't tell.
+        objects wait for a story of the remaster's that a port doesn't tell. So is an NPC whose own event switches them off
+        and whose actor (the room's "entities") can never be there: the remaster brings that one in by a scene the port
+        plays itself (three of the monsters on Xezat's Fleet).
         same: {map: {(kind, x, y, entry)}}, the triggers the mod left exactly as the original game has them (the
         remaster plays its own version of those, as in a map the mod didn't change); writes(entry) -> {bit}.
         The port audit's `native/unfired` is the same rule read from the finished package (audit/native.py)."""
@@ -697,15 +699,18 @@ class FrontEnd:
         out = {}
         for m in sorted(owned):
             d = maps.get(str(m)) or {}
+            switches = {n[0]: n[4] for n in d.get("npcs", []) if len(n) > 4}
             for k, r in enumerate(d.get("rooms", [])):
                 tied = {}           # row -> whether one of its objects is always there
                 for t in r.get("triggers", []):
                     tied[tuple(t[:4])] = tied.get(tuple(t[:4]), False) or False not in met(r["name"], t[6])
                 for row in rows_of(d):
-                    kind, x, y, entry, _slot = row
+                    kind, x, y, entry, slot = row
                     if tied.get(row[:4]) or not any(ev for _c, ev in (entries.get(str(entry)) or {}).get("cases", [])):
                         continue
-                    if row[:4] not in tied and row[:4] in same.get(m, ()) and not (writes(entry) & reads):
+                    actor = r.get("entities", {}).get(f"{slot:02X}", 0) if kind == "npc" else 0
+                    waits = actor > 0 and switches.get(slot) in writes(entry) and True not in met(r["name"], actor)
+                    if row[:4] not in tied and row[:4] in same.get(m, ()) and not waits and not (writes(entry) & reads):
                         continue
                     out.setdefault(m, {}).setdefault(k, []).append(row)
         return out

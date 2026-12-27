@@ -422,6 +422,11 @@ mod gives nothing but its ROM:
    remaster's snakes come out of the wall a second after the party is in; their fight is party 478, which Career Day,
    without snakes, gave its last battle: Exdeath and Neo Exdeath in the middle of the dungeon. `native/live-reward` lists
    such a person now (`audit/native.py` `acts`).
+
+   A scene the port still plays for what it shows of the room (`shows`) can move such a person, and one who is moved comes
+   back on the field. The kit makes the `gone` invisible when the room loads and takes them off again after the scene
+   (`SnesEventRouter.KeepAway`). On a map that lost people, whoever is cut is gone as well, also where the remaster stands
+   them a cell or two from the original's place (the Pyramid's Machine Heads).
 5. **Maps the mod left alone can still be the port's.** One whose own objects give, fight or play a scene by the
    remaster's story flags (`NativeScripts.flag_driven`: a port sets those only where the mod's bits say so), and one an event of an
    owned map warps the party onto a step trigger of (`NativeScripts.landed_on`: FF V's Fork Tower sets each half of the party up
@@ -458,6 +463,10 @@ original game's with an event that writes a flag the mod's case lists go by), ro
 One PR object can stand for several of these (an NPC and the step cell before it, story variants, neighbouring cells the
 remaster made one object). The router takes the one whose case list runs an event now, and among several the step cell
 the party stands on (`SnesEventRouter.Pick`).
+
+A person the mod left as the original has them is the remaster's to show, with one exception: whose own event switches them
+off (a monster that is gone once beaten), and whose object waits for a scene of the remaster's that no port plays. The port
+stands them on the map itself. (Three of the five monsters on Xezat's Fleet never came on deck.)
 
 An object acts for the cell it stands on. Where the remaster made one object of two step triggers side by side, a step
 on the cell it doesn't stand on started nothing, or its event came a cell late, when the other had none to run (Career
