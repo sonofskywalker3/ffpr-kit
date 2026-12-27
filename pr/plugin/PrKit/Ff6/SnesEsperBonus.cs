@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using HarmonyLib;
+using Last.Management;
 using PrKit;
 
 namespace PrKit.Ff6
@@ -41,6 +42,8 @@ namespace PrKit.Ff6
                 n++;
             }
             Kit.Info($"{Tag} esper bonuses: {n} of 4 lookups hooked");
+            Harness.Register("esperlevels", _ => Levels(),
+                "esperlevels: a level gained with each esper worn, on copies of a character: what it adds to a level gained without one");
             if (!extendedLevels) return;
             var level = AccessTools.Method(typeof(Last.Systems.StatusUpProvider), "Execution");
             if (level != null)
@@ -207,6 +210,49 @@ namespace PrKit.Ff6
                 case 2: if (p.BaseVitality + p.AddtionalVitality > 1) p.AddtionalVitality--; break;
                 default: if (p.BaseMagic + p.AddtionalMagic > 1) p.AddtionalMagic--; break;
             }
+        }
+
+        // the "esperlevels" test command
+        static string Levels()
+        {
+            var manager = Last.Management.UserDataManager.Instance();
+            var provider = StatusUpProviderInstanceManager.Instance()?.GetCurrentProvider()?.TryCast<Last.Systems.StatusUpProvider>();
+            var espers = Vanilla();
+            if (manager?.OwnedCharacterList == null || provider == null || espers == null) return "error: esperlevels: no game, or no esper bonuses";
+
+            (string Name, int Value)[] Level(int esper)
+            {
+                foreach (var c in manager.GetOwnedCharactersClone(true))
+                {
+                    int level = c?.Parameter?.ConfirmedLevel() ?? 99;
+                    if (level >= 98) continue;
+                    var next = Last.Data.Master.MasterManager.Instance?.GetData<Last.Data.Master.ExpTable>(level + 1);
+                    if (next == null) continue;
+                    c.MagicStoneId = esper;
+                    c.AdditionalExp += Math.Max(1, next.TotalExp - c.CurrentExp + 1);
+                    var p = provider.Execution(c, 123, null)?.Parameter;
+                    if (p == null) return null;
+                    return new[] { ("level", p.ConfirmedLevel()), ("HP", p.ConfirmedMaxHp()), ("MP", p.ConfirmedMaxMp()), ("strength", p.ConfirmedPower()),
+                                   ("stamina", p.ConfirmedVitality()), ("speed", p.ConfirmedAgility()), ("magic", p.ConfirmedMagic()) };
+                }
+                return null;
+            }
+
+            var none = Level(0);
+            if (none == null) return "error: esperlevels: nobody can gain a level";
+            var adds = new List<string>();
+            int count = 0;
+            foreach (int esper in espers.Keys)
+            {
+                var with = Level(esper);
+                if (with == null) return $"error: esperlevels: esper {esper}: no level gained";
+                count++;
+                var more = new List<string>();
+                for (int i = 0; i < with.Length; i++)
+                    if (with[i].Value != none[i].Value) more.Add($"{with[i].Name} {with[i].Value - none[i].Value:+0;-0}");
+                if (more.Count > 0) adds.Add($"{esper}: {string.Join(", ", more)}");
+            }
+            return $"esperlevels: {adds.Count} of {count} espers add something{(adds.Count > 0 ? " (" + string.Join("; ", adds) + ")" : "")}";
         }
     }
 }
