@@ -64,6 +64,9 @@ namespace PrKit
                 return Sandbox;
             }
         }
+        // whether the game's save folder is a test run's sandbox now, not the player's own
+        public static bool InSandbox => !string.IsNullOrEmpty(SandboxDir) && SamePath(SandboxDir, SaveDir());
+
         static bool migrated;
         static readonly HashSet<string> Names = new HashSet<string> { "system_slot.sav", "PictureBook.sav" };
 
