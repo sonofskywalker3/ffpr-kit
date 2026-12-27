@@ -44,8 +44,9 @@ namespace PrKit
             {
                 if (args.Length > 0 && args[0] == "off") Clear();
                 else if (args.Length == 6) Run(args, true);
+                else if (args.Length > 0 && args[0] == "renderers") return "tint: " + RoomBackdrops.Renderers();
                 return $"tint: {Describe()}";
-            }, "tint [off | toggle R G B LEVEL FRAMES]: the color taken from the room's picture (FieldTint)");
+            }, "tint [off | toggle R G B LEVEL FRAMES | renderers]: the color taken from the room's picture (FieldTint)");
         }
 
         static string Describe() => $"{(Now == null ? "none" : $"{(Now.Red ? "red " : "")}{(Now.Green ? "green " : "")}{(Now.Blue ? "blue " : "")}-{Now.Level}/31")}, on screen {shown:0.#}; {Status}";
@@ -71,14 +72,20 @@ namespace PrKit
                 from = shown;
                 since = Time.time;
             }
-            if (Now == null) return 0;
+            return Step() ? 1 : 0;
+        }
+
+        // the color a step nearer to where it goes -> whether it is still on its way
+        static bool Step()
+        {
+            if (Now == null) return false;
             float went = (Time.time - since) * 60f / Now.FramesALevel;
             float end = toOff ? 0 : Now.Level;
             shown = toOff ? Mathf.Max(end, from - Mathf.Floor(went)) : Mathf.Min(end, from + Mathf.Floor(went));
             Show();
-            if (shown != end) return 1;
+            if (shown != end) return true;
             if (toOff) Clear();
-            return 0;
+            return false;
         }
 
         // the picture's own colors again (a new game, another save)
@@ -90,10 +97,11 @@ namespace PrKit
             Show();
         }
 
-        // every frame: over the view of the field's camera, off anywhere else
+        // every frame: on its way (its script may be gone by then), over the view of the field's camera, off anywhere else
         public static void Tick()
         {
-            if (Now != null || root != null && root.activeSelf) Show();
+            if (Now != null) Step();
+            else if (root != null && root.activeSelf) Show();
         }
 
         static void Show()

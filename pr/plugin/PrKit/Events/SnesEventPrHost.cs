@@ -40,6 +40,7 @@ namespace PrKit.Events
         // why a gathered PR script hasn't started (status lines)
         public string Held => playing || script.Empty ? null
             : Integrator.Instance == null ? "a PR script waits: no interpreter on this scene"
+            : MapScripts.ReservedOnly ? "a PR script waits: one of the game's own is reserved for the next map"
             : MapScripts.Busy ? "a PR script waits: the interpreter is busy (" + InterpreterCores.Describe(true) + ")" : null;
         // how long the PR script now playing has played (0: none)
         public int PlayingFrames => playing ? Time.frameCount - playedFrame : 0;
