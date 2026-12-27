@@ -36,8 +36,8 @@ SPECIES = {0x01: 6, 0x02: 8, 0x04: 2, 0x08: 3, 0x10: 5, 0x20: 7, 0x40: 1, 0x80: 
 
 HEAL, BUFF, HARM, ESCAPE, AILMENT = 1, 2, 3, 4, 5     # ability/item system_id
 LEAVES = (22,)                                        # the spell that also leaves a dungeon (Exit)
-# whom the routine takes, whatever the record says: the party or the monsters' side as a whole, or the first target
-RENGE = {19: 2, 38: 2, 41: 2, 48: 2, 52: 3}
+# whom the routine takes, whatever the record says: the party or the monsters' side as a whole, or itself
+RENGE = {19: 2, 38: 2, 41: 2, 48: 2, 52: 5}
 NOTHING = ((19, 0, 0, 0),)
 POTION = 50                                           # an item's healing: its power times this
 
@@ -240,7 +240,7 @@ def use(rec, es, slot=None, item=None, exceptions=None, extra=None, stops=None):
     elif effect == 51:
         done([(41, 129, 0, 0)], HARM)
     elif effect == 52:
-        done([(41, 335, 0, 0)], HARM)
+        done([(40, 0, 0, 0)], BUFF)                   # out of the egg
     elif effect in (45, 46, 47, 49, 50, 53, 126, 127):
         done(NOTHING, HARM)                           # the routine only shows something, or there is none
     else:

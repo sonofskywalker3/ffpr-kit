@@ -26,6 +26,7 @@ import sys
 from collections import Counter
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ff4_battle as FB  # noqa: E402
 import ff4_idmap as M4  # noqa: E402
 import ff4_text as FT  # noqa: E402
 import ff4snes as F4  # noqa: E402
@@ -43,12 +44,14 @@ class Port(SnesPort):
     party_art: {PR job: where the mod keeps the pictures of a fighter the remaster never lets into the party} (ff4_party_art).
     phrases: {SNES text: words} for the dialogue, words: known words for its cut ones (ff4_text); places: {SNES map title: words},
     rooms: the titles that are kinds of rooms (ff4_places); messages: {battle message number: words} of the mod's own ones;
-    classes: {PR job without a name: its name}; credits: (the mod's title, then who made it), shown before the remaster's own."""
+    classes: {PR job without a name: its name}; credits: (the mod's title, then who made it), shown before the remaster's own;
+     battle: the battle rules in the mod's code (ff4_battle)."""
 
     def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, read_font=True, combat=None, font=None,
                  attack_looks=None, weapon_likes=None, party_art=None, phrases=None, words=(), places=None, rooms=(),
-                 messages=None, classes=None, credits=()):
+                 messages=None, classes=None, credits=(), battle=None):
         super().__init__(name, "ff4", gd, idmap or M4.load(), out, combat)
+        self.battle = battle             # the mod's own battle rules (ff4_battle.py)
         self.van = F4.Game(vanilla_data if vanilla_data is not None else open(F4.vanilla_rom_path(), "rb").read())
         self.mod = F4.Game(mod_data, font=font)
         self.added_items = {}            # SNES item -> the SNES item its new PR row was copied from
@@ -924,7 +927,7 @@ class Port(SnesPort):
         """The mod's monster AI on the kit's SNES AI host (tools/ff4_ai.py): a shim script for the monsters whose
         SNES scripts the mod changed, and snes_ai.json (written after the folder: run)."""
         import ff4_ai as FA
-        self.ai_package = FA.port(self.mod.img.data, self.van.img.data, self.idm, self.mm, self.name, log=self.log)
+        self.ai_package = FA.port(self.mod.img.data, self.van.img.data, self.idm, self.mm, self.name, log=self.log, porter=self)
         self.report["ai"] = {"snes_ai_monsters": len(self.ai_package["dialect"]["run"]),
                              "abilities": len(self.ai_package["dialect"]["abilities"])}
 
@@ -967,9 +970,16 @@ class Port(SnesPort):
 
     # --- all ------------------------------------------------------------------------------------
     STAGES = ("add_items", "port_items", "port_weapon_looks", "port_spells", "port_looks", "port_monsters", "port_art", "port_formations", "port_encounters",
-              "port_shops", "port_characters", "port_party_art", "port_learning", "port_levels", "port_names", "port_messages", "port_places", "port_credits", "port_dialogue", "port_ai")
+              "port_shops", "port_characters", "port_party_art", "port_learning", "port_levels", "port_names", "port_messages", "port_places", "port_credits", "port_dialogue", "port_ai", "port_battle")
     WRITE_STAGES = ("port_events", "port_maps", "port_engine", "write_ai", "write_art", "write_looks")
     vanilla_rom_path = staticmethod(F4.vanilla_rom_path)
+
+    def port_battle(self):
+        """The mod's battle rules for the kit's hosts, and the rows they need (ff4_battle.py)."""
+        found = FB.settings(self, self.battle)
+        if found:
+            self.combat_settings = {**(self.combat_settings or {}), **found}
+            self.report["ff4_battle"] = sorted(found["ff4_battle"])
 
     def write_ai(self):
         with open(os.path.join(self.out, "snes_ai.json"), "w", encoding="utf-8", newline="\n") as f:

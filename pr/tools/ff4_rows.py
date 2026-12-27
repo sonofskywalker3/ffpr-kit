@@ -629,10 +629,10 @@ class WholePort(Port):
     def port_levels(self):
         """Each actor's level table whole, onto the growth and EXP groups of its character: a SNES row `level` (from it to the
         next) is the PR's row level + 1, rows from the level the character starts at up to TOP_LEVEL. A character without a table
-        of its own on the PR (Golbez shares Cecil's) gets one. From level 70 on the ROM picks one of 8 gains at random; the PR has
-        such picks in its code (insert_type_2 = 2), and the ROM's go to the report for the plugin."""
+        of its own on the PR (Golbez shares Cecil's) gets one. From level 70 on both pick one of 8 gains at random: the
+        PR's (insert_type_2 = 2) are the parameter_set rows of the group."""
         gc, ex = self.mm.table("growth_curve"), self.mm.table("exp_table")
-        inter, status = self.mm.table("intermediate_growth_curve"), self.mm.table("character_status")
+        inter, status, sets = self.mm.table("intermediate_growth_curve"), self.mm.table("character_status"), self.mm.table("parameter_set")
         gidx = {(int(r["group_id"]), int(r["lv"])): int(r["id"]) for r in gc.rows.values()}
         eidx = {(int(r["group_id"]), int(r["lv"])): int(r["id"]) for r in ex.rows.values()}
         slots = {}
@@ -670,6 +670,14 @@ class WholePort(Port):
                 for k, v in vals.items():
                     gc.set(rid, k, v)
             late[row] = m["rows"][F4.LAST_ROW + 1]["gains"]
+            old = [i for i, r in sets.rows.items() if int(r["growth_curve_group_id"]) == g]
+            for k, gains in enumerate(late[row]):
+                vals = {"growth_curve_group_id": g, "magic": 0, "luck": 0, **{s: gains.get(s, 0) for s in F4.STAT_BITS}}
+                if k >= len(old):
+                    sets.add(vals)
+                    continue
+                for c, v in vals.items():
+                    sets.set(old[k], c, v)
         self.late_gains = late
         self.report["tables"]["levels"] = {"groups": {g: a for g, a in used.items()}}
         self.log(f"levels: {len(used)} tables to level {self.TOP_LEVEL} (growth_curve {len(gc.changed)} rows, exp_table {len(ex.changed)} rows)")
@@ -1147,7 +1155,7 @@ class WholePort(Port):
         doc = {"battles": self.battles, "maps": {}}
         for m, raw in enumerate(self.mod.img.records("mapProperties")):
             rec = {"background": self.map_background(m)}
-            if raw[0] & 0x80:                           # field/rand_battle.asm GetBattleBG; switch $E1 ends it
+            if raw[0] & 0x80:                           # field/rand_battle.asm GetBattleBG; as long as switch $E1 is on
                 rec["magnetic"] = True
             if m in self.map_sets:
                 rec.update(self.map_battles(m))

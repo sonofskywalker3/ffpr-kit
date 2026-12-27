@@ -112,7 +112,7 @@ The vtable installer matches the native method's metadata and code pointer. Meth
 
 ### FF6 act creation
 
-`BattleActCreation.Observe` shares one prefix on FF6's `FunctionProvider.CreateActFunction`. Observers run in registration order after normal-priority prefixes and just before the native provider. They can read the `BattleActData` attacker, command, abilities, and targets, and update their own bookkeeping. The provider retains ownership of the act and its result.
+`BattleActCreation.Observe` shares one prefix on the game's `FunctionProvider.CreateActFunction` (FF IV-VI). Observers run in registration order after normal-priority prefixes and just before the native provider. They can read the `BattleActData` attacker, command, abilities, and targets, and update their own bookkeeping. The provider retains ownership of the act and its result.
 
 ### FF6 enemy ability and target inputs
 
