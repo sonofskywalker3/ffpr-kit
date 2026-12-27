@@ -23,6 +23,7 @@ static class Program
         Test("snake_case table to master type name", Pascal);
         Test("art new groups: art.json parsing, keys and the atlas address", ArtNewGroupsPlan);
         Test("whose art shows: a mod's own over an add-on's, a character whole", ArtChecks.Claims);
+        Test("event scripts: who walks beside whom", ScriptBuilderChecks.Walks);
         Test("color tables: a picture repainted in another palette", ArtChecks.Grades);
         Test("effect layers in a ramp's colors, by name", ArtChecks.Ramps);
         Test("weapon sprites: the mod's colors and pixels over the game's", ArtChecks.Weapons);

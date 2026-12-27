@@ -711,9 +711,18 @@ class Port(SnesPort):
                 items[i] = c
         import ff4_song_map as SM
         songs, sounds = SM.load()
+        # (a spell list belongs to the characters of the classes that use it)
+        slots = {c["props"]["class"]: self.idm.character(k) for k, c in enumerate(self.mod.characters())}
+        who = {}
+        for cls, lists in self.mod.class_spell_lists().items():
+            for k in lists:
+                if k is not None:
+                    who.setdefault(k, set()).update({slots.get(cls)} - {None})
         pkg = EV.package(mod, self.name, vanilla=van, own="all",
                          dialog_key=lambda key: dialogue_key(self.name, key), parties=parties, items=items,
-                         songs=songs, sounds=sounds, ambience=SM.AMBIENCE)
+                         songs=songs, sounds=sounds, ambience=SM.AMBIENCE,
+                         spells={i: a for i in range(1, 256) if (a := self.idm.spell(i))},
+                         spell_lists={k: sorted(v) for k, v in who.items()}, shops=self.idm.shops)
         rom = EV.Rom(mod, van)
         pkg["dialect"] = "event_dialect.json"
         self.added_npcs(pkg["added"])

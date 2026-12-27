@@ -93,6 +93,7 @@ namespace PrKit.Events
         static SnesEventState Fresh()
         {
             FieldTimers.Clear();     // (nor does a timer of the game played before go on)
+            FieldTint.Clear();       // (nor its color)
             var s = new SnesEventState(Dialect.BitCount, Dialect.WordCount);
             Initial(s, null);
             return s;
@@ -155,9 +156,11 @@ namespace PrKit.Events
             WorldReturn.Start(h);
             ItemEvents.Enable(h, loaded);      // items whose field use runs an event (package "item_events")
             NativeStoryFlags.Enable(h);        // the remaster's scenario flags for scenes the VM plays (package "native_flags")
+            FieldTint.Enable(h, loaded);       // an event's color over the room and not the people
+            TaughtSpells.Enable(h, loaded);    // a spell an event writes into a character's list, whoever is there
             NamingWindow.Enable(h);            // the field takes no input behind the window that names a character
             MissingActors.Enable(h, loaded);   // a translated scene's extra the room hasn't loaded is left out
-#if FF5_BUILD || FF6_BUILD
+#if FF4_BUILD || FF5_BUILD || FF6_BUILD
             FieldShops.Enable(h, loaded);
 #endif
             EnableForGame(h, loaded);

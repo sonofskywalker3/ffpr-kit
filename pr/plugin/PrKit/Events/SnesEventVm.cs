@@ -703,6 +703,7 @@ namespace PrKit.Events
                             return;
                         }
                         Host.Run(this, ins);        // (what the line needs first: the command's PR ops)
+                        ins.Args["number"] = ops.Offer.Price;       // (a line that names it)
                         Say(ins, ops.Offer.Ask);
                         ins.Prim = "choice";
                         var answer = Answers.Count > 0 ? null : Host.Run(this, ins);
@@ -728,6 +729,17 @@ namespace PrKit.Events
                         var wa = Host.Run(this, ins);
                         if (wa != null) { wait = wa; waitFor = ins; }
                         else After(ins, null);
+                        return;
+                    }
+                case "item_ask":
+                    {
+                        // the player picks one of the party's items: the one asked for goes on (and is used up, unless it
+                        // is one of `keep_from` to `keep_to`), another gets the `wrong` line, and the event ends there; so
+                        // does one that is picked by nobody
+                        if (Answers.Count > 0) { Picked(ins, Answers.Dequeue() == 0 ? ins.Arg("item") : -1); return; }
+                        var wi = Host.Run(this, ins);
+                        if (wi != null) { wait = wi; waitFor = ins; }
+                        else Picked(ins, ins.Arg("item"));
                         return;
                     }
                 case "fade_toggle":
@@ -828,9 +840,14 @@ namespace PrKit.Events
         void Settle(SnesEventInstr ins, SnesEventPackage.Offer offer, int answer)
         {
             Trace.Add("choice", $"{answer} of 2");
-            if (answer != 0) { Stop("answer " + answer); return; }
+            if (answer != 0)
+            {
+                if (offer.Refused >= 0) Say(ins, offer.Refused);
+                Stop("answer " + answer);
+                return;
+            }
             if (Quantity("gil") is { } gil && gil < offer.Price) { Say(ins, offer.Poor); Stop($"{gil} gil of {offer.Price}"); return; }
-            Say(ins, offer.Paid);
+            if (offer.Paid >= 0) Say(ins, offer.Paid);
             Next(ins);
             if (offer.Free) return;
             ins.Op = new SnesEventOp { Code = ins.Code, Name = "gil_remove", Prim = "gil", Size = ins.Size };
@@ -838,6 +855,24 @@ namespace PrKit.Events
             ins.Args["gil"] = offer.Price;
             Trace.Add("gil", "-" + offer.Price);
             if (Host.Run(this, ins) is { } paid) { wait = paid; waitFor = ins; }
+        }
+
+        // an item picked for an "item_ask" (its SNES number, below 0: none)
+        void Picked(SnesEventInstr ins, int item)
+        {
+            Trace.Add("picked", item.ToString());
+            if (item != ins.Arg("item"))
+            {
+                if (item >= 0) Say(ins, ins.Arg("wrong"));
+                Stop("not item " + ins.Arg("item"));
+                return;
+            }
+            Next(ins);
+            if (item >= ins.Arg("keep_from", int.MaxValue) && item <= ins.Arg("keep_to", -1)) return;
+            Trace.Add("item", "-" + item);
+            ins.Op = new SnesEventOp { Code = ins.Code, Name = "item_remove", Prim = "item", Size = ins.Size };
+            ins.Prim = "item";
+            Host.Run(this, ins);
         }
 
         void Choose(SnesEventInstr ins, int k)
@@ -857,6 +892,7 @@ namespace PrKit.Events
                 case "choice":
                     Choose(ins, w?.Value ?? 0);
                     break;
+                case "item_ask": Picked(ins, w?.Value ?? -1); break;
                 case "offer":
                     if (Package.TryOps(ins.Addr, -1, out var ops)) Settle(ins, ops.Offer, w?.Value ?? 0);
                     break;

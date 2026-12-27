@@ -147,6 +147,8 @@ namespace PrKit.Events
             SnesEventRunner.Update();
             PortStart.Update();
             RoomBackdrops.Update();
+            FieldTint.Tick();
+            TaughtSpells.Tick();
         }
 
         static void Finish(Task<(SnesEventDialect Dialect, SnesEventPackage Package, string DialectPath)> t)

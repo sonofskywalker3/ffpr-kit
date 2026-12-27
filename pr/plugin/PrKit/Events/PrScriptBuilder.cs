@@ -38,27 +38,64 @@ namespace PrKit.Events
         public static Op Make(string mnemonic, object[] i = null, string[] s = null, double[] r = null, int kind = 1, string label = "", string comment = "") =>
             new Op { Mnemonic = mnemonic, I = i ?? Array.Empty<object>(), S = s ?? Array.Empty<string>(), R = r ?? Array.Empty<double>(), Kind = kind, Label = label, Comment = comment };
 
-        public void Add(string mnemonic, object[] i = null, string[] s = null, double[] r = null, string comment = "") =>
+        public void Add(string mnemonic, object[] i = null, string[] s = null, double[] r = null, string comment = "")
+        {
+            if (!BesideMoves.Contains(mnemonic)) Arrive();
             main.Add(Make(mnemonic, i, s, r, 1, "", comment));
+        }
 
-        // a puppet block: entity plays `body` (Move, LookAt, Wait, Show, Hide ... as type-2 ops); the main code calls it,
-        // and goes on at once when not `wait` (an SNES queue without its wait bit; FinishPuppet waits for it later)
+        // Ops a scene can run while its people still walk; before any other the walks are waited for (a battle, a map, the
+        // scene's end). The same list as the translator's (tools/event_translate.py BESIDE_MOVES).
+        static readonly HashSet<string> BesideMoves = new HashSet<string>
+        {
+            "Nop", "Wait", "Msg", "MsgClose", "MsgFinishWait", "ExecMsg", "Tag", "SetGilTag", "Select", "Jump", "Return",
+            "PlaySE", "StopSE", "PlayEnvSe", "StopEnvSe", "PlayBGM", "StopBGM", "PauseBGM", "ReplayBgm", "SetVolume",
+            "WaitBgmTiming", "SyncBGM", "SyncSE", "Flash", "ColorFade", "FadeIn", "FadeOut", "Shake", "BackdropColor",
+            "SetFlag", "ResetFlag", "Calc", "VariableAssign", "SetRandomValue", "GetItem", "RemoveItem", "RemoveGil",
+        };
+        const int Tracks = 32;           // Last.Interpreter.Integrator.kPuppetCoreNum
+        const int PartyPlace = -1001;    // the party's places from here down, its characters from -1 down
+        readonly Dictionary<int, int> tracks = new Dictionary<int, int>();   // entity -> the puppet core it plays on
+        readonly HashSet<int> walking = new HashSet<int>();                  // who may still play what nobody waited for
+
+        // the same entity, or a place in the party that may be that character
+        static bool MayBe(int a, int b) => a == b || a < 0 && b < 0 && (a <= PartyPlace) != (b <= PartyPlace);
+
+        // who still walks arrives
+        void Arrive()
+        {
+            if (walking.Count == 0) return;
+            main.Add(Make("FinishPuppet", comment: "who still walks arrives first"));
+            walking.Clear();
+        }
+
+        // A puppet block: entity plays `body` (Move, LookAt, Wait, Show, Hide ... as type-2 ops); the main code calls it,
+        // and goes on at once when not `wait` (an SNES queue without its wait bit): ExecPuppet's first operand (Call's
+        // second one does nothing). Everybody has a track of their own, as SetPuppet fails on one in use, and whoever
+        // may still walk arrives before their next order. A waited block waits for everybody.
         public void Puppet(int entity, List<Op> body, bool wait, string comment = "")
         {
             if (body == null || body.Count == 0) return;
+            foreach (int e in walking)
+                if (MayBe(e, entity)) { Arrive(); break; }
+            if (!tracks.TryGetValue(entity, out int track)) tracks[entity] = track = tracks.Count % Tracks;
+            foreach (int e in walking)
+                if (tracks[e] == track) { Arrive(); break; }
             string name = $"Puppet_{++puppets:0000}";
             var block = new List<Op>
             {
                 Make("Nop", kind: 2, label: name),
-                Make("SetPuppet", new object[] { 0, entity, $"@{name}_0" }, kind: 2),
-                Make("ExecPuppet", kind: 2),
+                Make("SetPuppet", new object[] { track, entity, $"@{name}_0" }, kind: 2),
+                Make("ExecPuppet", new object[] { wait ? 0 : 1 }, kind: 2),
                 Make("Return", kind: 2),
                 Make("Nop", kind: 2, label: name + "_0"),
             };
             foreach (var o in body) { o.Kind = 2; block.Add(o); }
             block.Add(Make("Exit", kind: 2));
             blocks.Add((name, block));
-            main.Add(Make("Call", wait ? new object[] { "@" + name } : new object[] { "@" + name, 1 }, comment: comment));
+            main.Add(Make("Call", new object[] { "@" + name }, comment: comment));
+            if (wait) walking.Clear();
+            else walking.Add(entity);
         }
 
         // ops made elsewhere (a package's per-command PR ops): copied in, their own blocks' labels made unique here
@@ -72,7 +109,11 @@ namespace PrKit.Events
                 Comment = string.IsNullOrEmpty(o.Comment) ? comment : o.Comment,
                 I = Array.ConvertAll(o.I, Fix), S = (string[])o.S.Clone(), R = (double[])o.R.Clone(),
             };
-            foreach (var o in ops) main.Add(Copy(o));
+            foreach (var o in ops)
+            {
+                if (!BesideMoves.Contains(o.Mnemonic)) Arrive();
+                main.Add(Copy(o));
+            }
             if (extra != null)
                 foreach (var (label, b) in extra) blocks.Add((tag + label, b.ConvertAll(Copy)));
         }
@@ -99,11 +140,14 @@ namespace PrKit.Events
             blocks.Clear();
             puppets = 0;
             raws = 0;
+            tracks.Clear();
+            walking.Clear();
         }
 
         // the script as the PR's JSON: Main (the ops, then Exit), then each puppet block
         public string ToJson()
         {
+            Arrive();
             var ops = new List<Op> { Make("Nop", label: "Main") };
             ops.AddRange(main);
             ops.Add(Make("Exit"));

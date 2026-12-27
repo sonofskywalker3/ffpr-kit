@@ -39,11 +39,25 @@ namespace PrKit
             }
         }
 
-        // Some games omit one or both interpreter checks.
+        // Some games omit one or both interpreter checks (FF IV has no IsMainCoreAlive): the main core itself says whether it
+        // runs then.
+        static readonly Func<Integrator, Core> mainCore = isMainCoreAlive != null ? null : Getter<Integrator, Core>("mainCore");
+        static readonly Func<Core, bool> isAwake = isMainCoreAlive != null ? null : Getter<Core, bool>("IsAwake");
+
+        static Func<T, V> Getter<T, V>(string name)
+        {
+            var get = HarmonyLib.AccessTools.PropertyGetter(typeof(T), name);
+            return get != null && get.ReturnType == typeof(V) ? get.CreateDelegate<Func<T, V>>() : null;
+        }
+
         public static bool MainCoreAlive(Integrator i)
         {
             if (i == null) return false;
-            try { return isMainCoreAlive?.Invoke(i) == true; }
+            try
+            {
+                if (isMainCoreAlive != null) return isMainCoreAlive(i);
+                return isAwake != null && mainCore?.Invoke(i) is { } core && isAwake(core);
+            }
             catch (System.Exception) { return false; }
         }
 
