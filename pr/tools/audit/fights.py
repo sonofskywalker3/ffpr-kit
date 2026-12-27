@@ -413,6 +413,9 @@ def judge(seed, case, seen, records, reads, way="win", last=False):
                     bad.append(f"{tag}{name_of(seed, who.split(':')[1])} {word} for {secs:.0f} s, alive")
         if f["end"] != WAYS[way]:
             bad.append(f"{tag}it ended {f['end']} (phases {' '.join(f['phases'][-4:])})")
+        worth = {(m["id"], m.get("u")): int((seed.table("monster").get(m["id"]) or {}).get("exp") or 0) for x in f["forms"] for m in x["monsters"]}
+        if f["exp"] > sum(worth.values()):
+            bad.append(f"{tag}it paid {f['exp']} EXP, its monsters are worth {sum(worth.values())}: one was paid more than once")
         if len(f["forms"]) > 1:
             notes.append(tag + "line-ups: " + " | ".join(names(seed, [m["id"] for m in x["monsters"]]) or "nobody" for x in f["forms"]))
         if f["exp"] < 0 and f["end"] == "Win":

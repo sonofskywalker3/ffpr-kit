@@ -19,7 +19,7 @@ ROOM = "Map_1_1"
 TABLES = {
     "monster_party": {i: {**{f"monster{k}": "0" for k in range(1, 10)}, **{f"monster{k + 1}": str(m) for k, m in enumerate(ms)}, "script_name": s}
                       for i, ms, s in ((10, [1, 1], "0"), (11, [2], "7"), (12, [3], "0"), (13, [4], "0"))},
-    "monster": {i: {"mes_id_name": f"M{i}"} for i in range(1, 5)},
+    "monster": {i: {"mes_id_name": f"M{i}", "exp": "1"} for i in range(1, 5)},
     "script": {7: {"script_name": "sc_b_x"}},
 }
 TEXT = {"M1": "Goblin", "M2": "Siren", "M3": "Mimic", "M4": "Rare Mimic"}
@@ -255,7 +255,7 @@ class Fights(unittest.TestCase):
         self.assertEqual(self.judge(), [])
 
     def test_what_is_a_fault(self):
-        for want, kw in (("undrawn for 9 s", {"unseen": {"0:2": 9.0}}), ("outside the picture", {"outside": {"0:2": 9.0}}), ("ended Lose", {"end": "Lose"}),
+        for want, kw in (("undrawn for 9 s", {"unseen": {"0:2": 9.0}}), ("outside the picture", {"outside": {"0:2": 9.0}}), ("ended Lose", {"end": "Lose"}), ("paid more than once", {"exp": 2}),
                          ("party 13 came", {"party": 13}), ("it began with nobody", {"forms": []}), ("can't walk", {"step": "no step from 1,2"}),
                          ("left the field hanging", {"step": "stepped down from 1,2, and the field didn't come back in 30 s (the field's state is ChangeMap)"}),
                          ("can't leave the cell", {"step": "stepped up from 1,2 (put there: no step from 1,18)", "walk": ["routed map 9: tile (3,4) object 0", "battle"]}),
