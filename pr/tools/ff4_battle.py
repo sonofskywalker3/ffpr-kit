@@ -108,6 +108,8 @@ def attack_rows(port, copies=None):
     """{PR ability: the SNES attack it is}, with the rows made for spell lists, weapons and commands."""
     out = {port.spell_row(slot): slot for slot in range(ATTACKS)}
     out.update({row: slot for (_, slot), row in getattr(port, "learned_ids", {}).items()})
+    casts = getattr(port, "cast_ids", {})
+    out.update({casts[i.id]: i.equip["spellCast"] for i in port.mod.items() if i.id in casts})
     out.update(copies or {})
     out.pop(None, None)
     return out

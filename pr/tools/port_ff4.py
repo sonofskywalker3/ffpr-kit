@@ -28,10 +28,11 @@ from collections import Counter
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ff4_battle as FB  # noqa: E402
 import ff4_idmap as M4  # noqa: E402
+import ff4_text as FT  # noqa: E402
 import ff4snes as F4  # noqa: E402
 import snes_pr_map as SM  # noqa: E402
 from prkit import data  # noqa: E402
-from snes_port import PR_ROOT, SnesPort, clean, readable, with_icon  # noqa: E402,F401
+from snes_port import PR_ROOT, SnesPort, clean, pr_plain, readable, with_icon  # noqa: E402,F401
 
 
 
@@ -41,10 +42,14 @@ class Port(SnesPort):
     attack_looks: what the mod's attacks without a twin in vanilla look like (ff4_attack_looks).
     weapon_likes: {the mod's weapon: the vanilla weapon it is held and swung like}, where the likest shape is the wrong one.
     party_art: {PR job: where the mod keeps the pictures of a fighter the remaster never lets into the party} (ff4_party_art).
-    battle: the battle rules in the mod's code (ff4_battle)."""
+    phrases: {SNES text: words} for the dialogue, words: known words for its cut ones (ff4_text); places: {SNES map title: words},
+    rooms: the titles that are kinds of rooms (ff4_places); messages: {battle message number: words} of the mod's own ones;
+    classes: {PR job without a name: its name}; credits: (the mod's title, then who made it), shown before the remaster's own;
+     battle: the battle rules in the mod's code (ff4_battle)."""
 
     def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, read_font=True, combat=None, font=None,
-                 attack_looks=None, weapon_likes=None, party_art=None, battle=None):
+                 attack_looks=None, weapon_likes=None, party_art=None, phrases=None, words=(), places=None, rooms=(),
+                 messages=None, classes=None, credits=(), battle=None):
         super().__init__(name, "ff4", gd, idmap or M4.load(), out, combat)
         self.battle = battle             # the mod's own battle rules (ff4_battle.py)
         self.van = F4.Game(vanilla_data if vanilla_data is not None else open(F4.vanilla_rom_path(), "rb").read())
@@ -54,6 +59,9 @@ class Port(SnesPort):
         self.attack_looks = attack_looks or {}
         self.weapon_likes = weapon_likes or {}
         self.party_art = party_art or {}
+        self.phrases, self.known_words = phrases or {}, set(words)
+        self.place_names, self.room_kinds = places or {}, tuple(rooms)
+        self.messages, self.classes, self.credits = messages or {}, classes or {}, tuple(credits)
         self.added_spells = {}           # SNES attack slot without a PR row of its own -> the row the port made for it
         self.added_monsters = {}         # SNES monster slot without a PR row -> the row the port made for it
         self._layout_report()
@@ -121,8 +129,8 @@ class Port(SnesPort):
 
     # --- equipment rights -----------------------------------------------------------------------
     def job_bits(self):
-        """SNES equip bit -> PR job id, learned from vanilla weapons/armor: the job whose accept flag
-        follows the bit on the most items."""
+        """SNES class (its bit in the equip masks) -> PR job id: the job of each class's character, and for a class no record
+        starts with (the grown Rydia) the job no other class has whose accept flag follows the bit on the most items."""
         if hasattr(self, "_job_bits"):
             return self._job_bits
         jg = self.gd.table("job_group")
@@ -138,9 +146,15 @@ class Port(SnesPort):
                 continue
             g = jg[int(pr["equip_job_group_id"])]
             pairs.append((it.equip_mask, {j for j in range(1, njobs + 1) if g[f"job{j}_accept"] == "1"}))
+        status = self.gd.table("character_status")
         out = {}
-        for b in range(14):
-            best = max(range(1, njobs + 1), key=lambda j: sum((m >> b & 1) == (j in js) for m, js in pairs))
+        for slot, ch in enumerate(self.van.characters()):
+            row = status.rows.get(self.idm.character(slot))
+            if row and ch["props"]["class"] < 14:
+                out[ch["props"]["class"]] = int(row["job_id"])
+        for b in sorted(set(range(14)) - set(out)):
+            free = [j for j in range(1, njobs + 1) if j not in out.values()]
+            best = max(free, key=lambda j: sum((m >> b & 1) == (j in js) for m, js in pairs))
             agree = sum((m >> b & 1) == (best in js) for m, js in pairs) / max(1, len(pairs))
             if agree >= 0.9:
                 out[b] = best
@@ -678,41 +692,175 @@ class Port(SnesPort):
         self.report["text"]["names"] = n
         self.log(f"names: {n} keys")
 
+    def key(self, what, n):
+        return f"{self.name.upper()}_{what}_{n:03d}"
+
+    def say(self, key, text):
+        if not readable(text) or re.search(r"[^\x20-\x7E\n]", text):
+            raise ValueError(f"{key}: {text!r} has letters the PR's font may lack")
+        self.mm.text("system_en")[key] = text.replace("\n", "\\n")
+        return key
+
+    def shown_name(self, cid):
+        """What the port shows for a thing of the content table, without its icon."""
+        row = self.mm.table("content").rows.get(cid)
+        if not row:
+            return ""
+        key = row["mes_id_name"]
+        return pr_plain(self.mm.text("system_en").get(key) or self.gd.messages("system").get(key, ""))
+
+    def item_name(self, i):
+        return self.shown_name(self.idm.item_content(i))
+
+    def attack_name(self, slot):
+        a = self.ability_of_spell(slot)
+        return self.shown_name(self.idm.content(("ability", a))) if a is not None else ""
+
+    def short_names(self, symbols):
+        """{(picture, short name) or (None, short name): the name the port shows}: how the SNES text calls the things the
+        player can have. Without a picture only where one thing is called so."""
+        out, bare = {}, {}
+        raw = self.mod.items()
+        for x in raw:
+            if x.id in self.mod.layout.nothing or not (full := self.item_name(x.id)):
+                continue
+            for short in {FT.norm(x.name), FT.norm(full)} - {""}:
+                out.setdefault((symbols.get(x.symbol), short), full)
+                bare.setdefault(short, set()).add(full)
+        for slot, x in enumerate(self.mod.spells()):
+            full = self.attack_name(slot)
+            for short in {FT.norm(x.name), FT.norm(full)} - {""} if full else ():
+                bare.setdefault(short, set()).add(full)
+                for sym in symbols.values():                            # (a spell bears its magic's picture or its user's)
+                    out.setdefault((sym, short), full)
+        out.update({(None, k): next(iter(v)) for k, v in bare.items() if len(v) == 1})
+        return out
+
+    @property
+    def composer(self):
+        """The mod's SNES dialogue -> the remaster's (tools/ff4_text.py), once the port's names are in place."""
+        if not hasattr(self, "_composer"):
+            table = self.mod.rip.char_table("dialog")
+            symbols = {k[0]: v[1:] for k, v in table.items() if len(k) == 1 and re.fullmatch(r"\\[a-z]+", v)
+                       and v[1:] not in FT.CONTROLS}
+            words = FT.words_of([*self.gd.messages("story_mes").values(), *self.gd.messages("system").values()]) | self.known_words
+            for text in self.mod.dialogue().values():                   # the mod's own words, where the window doesn't cut them
+                words |= FT.words_of([re.sub(r"\\[a-z]+(?:\d\d)?(?:\[\w\w\])?", " ", re.sub(r"[A-Za-z']+-\\n[a-z']+", " ", text).replace("\\n", " "))])
+            self._composer = FT.Texts(speaker_tags(self.gd), self.short_names(symbols), words, self.phrases, symbols.values())
+        return self._composer
+
     def port_dialogue(self):
         """The mod's dialogue under its own keys (<Name>_E1_<n>, _E2_, _M<map>_<n>, _B<n>) in
         story_mes, for the event translator; build/port_checks/<Name>_ff4_dialogue.json indexes them
         and marks the lines the mod changed."""
         vd, md = self.van.dialogue(), self.mod.dialogue()
-        tags = speaker_tags(self.gd)
+        tell = self.composer.compose
         story = self.mm.text("story_mes_en")
         index = {}
         changed = 0
         for key, text in md.items():
             k = dialogue_key(self.name, key)
-            story[k] = pr_text(text, tags)
+            story[k] = tell(text)
             same = vd.get(key) == text
             index[k] = {"snes": list(key), "changed": not same}
             changed += not same
+            if FT.says_something(text) and (bad := FT.faults(story[k])):
+                self.skip(f"dialogue {k}: {'; '.join(bad)}")
         path = os.path.join(PR_ROOT, "build", "port_checks", f"{self.name}_ff4_dialogue.json")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             json.dump(index, f, indent=1, ensure_ascii=False)
-        self.report["text"]["dialogue"] = {"lines": len(md), "changed": changed, "index": path}
-        self.log(f"dialogue: {len(md)} lines ({changed} the mod changed) under {self.name}_* keys")
+        c = self.composer
+        self.report["text"]["dialogue"] = {"lines": len(md), "changed": changed, "index": path, "words joined": sorted(c.unknown),
+                                           "hyphens kept": sorted(c.hyphens), "short names left": sorted(c.short)}
+        self.log(f"dialogue: {len(md)} lines ({changed} the mod changed) under {self.name}_* keys"
+                 + (f"; short names left: {', '.join(sorted(c.short)[:12])}" if c.short else ""))
         # the mod's lines on the PR's own story keys, where the scene still plays through the PR's scripts
         # (tools/ff4_line_map.py: the vanilla SNES line -> PR key map; maps the event VM owns show the own keys)
         import ff4_events as EV
         import ff4_line_map as LM
         mrom, vrom = EV.Rom(self.mod.img.data, self.van.img.data), EV.Rom(self.van.img.data)
         owned = EV.owned_maps(mrom, vrom)
-        mt = {EV.dialog_id(k): pr_text(v, tags) for k, v in md.items()}
-        vt = {EV.dialog_id(k): pr_text(v, tags) for k, v in vd.items()}
+        mt = {EV.dialog_id(k): tell(v) for k, v in md.items()}
+        vt = {EV.dialog_id(k): tell(v) for k, v in vd.items()}
         placed = LM.place(mt, vt, LM.load(), LM.owned_lines(mrom, owned))
         for k, v in placed.items():
             story[k] = v
         self.report["text"]["dialogue"]["placed_on_pr_keys"] = len(placed)
         self.log(f"dialogue: {len(placed)} PR story keys carry the mod's lines (scenes outside the "
                  f"{len(owned)} VM-owned maps)")
+
+    # --- places ---------------------------------------------------------------------------------
+    AREAS = 1000                    # a new place's area row: + its number
+
+    @property
+    def places(self):
+        if not hasattr(self, "_places_of"):
+            import ff4_places
+            self._places_of = ff4_places.Places(self.van, self.mod, self.gd, self.place_names, self.room_kinds)
+        return self._places_of
+
+    def map_names(self, m):
+        """What the map row of SNES room m says: {"map_title", "area_id"} (a place the remaster hasn't gets its area row now);
+        no "area_id" when nothing tells where the room is."""
+        area, title = self.places.of(m)
+        own = self.__dict__.setdefault("_place_rows", {})
+        if isinstance(area, str):
+            if area not in own:
+                n = len(own)
+                own[area] = self.mm.table("area").add({"map_type": 1, "area_name": self.say(self.key("AREA", n), area)}, id=self.AREAS + n)
+            area = own[area]
+        if title and title not in self.gd.messages("system"):
+            keys = self.__dict__.setdefault("_room_titles", {})
+            if title not in keys:
+                keys[title] = self.say(self.key("ROOM", len(keys)), title)
+            title = keys[title]
+        return {"map_title": title or "None", **({"area_id": area} if area is not None else {})}
+
+    def port_places(self):
+        """The titles of the PR rooms whose SNES room has another one now."""
+        t, p = self.mm.table("map"), self.places
+        n = 0
+        for m, (new, old) in enumerate(zip(p.mod, p.van)):
+            if new == old and new[0] not in p.new or not p.own.get(m) or p.own[m][0][0] not in t.rows:
+                continue                                                # (the same place in other words: the PR's stay)
+            for k, v in self.map_names(m).items():
+                t.set(p.own[m][0][0], k, v)
+            n += 1
+        self.log(f"places: {n} rooms have another title, {len(self.__dict__.get('_place_rows', ()))} places of the mod's own")
+
+    def port_messages(self):
+        """The battle messages only the mod has, under <NAME>_BMSG_<n>; a job and a fighter the remaster has no name for."""
+        for n, text in sorted(self.messages.items()):
+            self.say(self.key("BMSG", n), text)
+        jobs, chars, names = self.mm.table("job"), self.mm.table("character_status"), self.mm.table("character_default_name")
+        for j, text in self.classes.items():
+            jobs.set(j, "mes_id_name", self.say(self.key("JOB", j), text))
+        named = {int(r["character_id"]) for r in names.rows.values()}
+        for slot in range(len(self.mod.characters())):
+            row = self.idm.character(slot)
+            if row in chars.rows and row not in named:
+                named.add(row)
+                key = chars[row]["mes_id_name"]
+                names.add({"id": row, "character_id": row, "tag_name": self.gd.messages("system")[key].upper(), "mes_id_name": key})
+
+    END_ROLL = "Assets/GameAssets/Serial/Res/EndRoll/"
+
+    def port_credits(self):
+        """The mod's credits at the head of the end roll: the text of its first line, in the remaster's own markup."""
+        if not self.credits:
+            return
+        folder = os.path.join(self.gd.root, "end_roll", *self.END_ROLL.strip("/").split("/"))
+        first = min(f for f in os.listdir(folder) if f.endswith("_dev.txt"))
+        with open(os.path.join(folder, first), encoding="utf-8-sig") as f:
+            key = re.search(r'"messageids": \[\s*"(\w+)"', f.read())[1]      # (the game's file isn't strict JSON)
+        with open(os.path.join(folder, "stuff_ja.txt"), encoding="utf-8-sig", newline="") as f:
+            text = f.read()
+        head = re.search(rf"^{key}\t(<color[^>]*><b>)(.*?)(</b></color>)", text, re.M)
+        title, *others = (c.replace("\n", "\\n") for c in self.credits)
+        own = head[1] + title + head[3] + "\\n\\n" + "".join("\\n" + o + "\\n" for o in others) + "\\n\\n\\n"
+        self.mm.asset("end_roll", self.END_ROLL + "stuff_ja.txt", text[:head.start(1)] + own + text[head.start(1):])
+        self.log(f"credits: {title} at the head of the end roll")
 
     def port_events(self):
         """The mod's own events for the kit's event VM (tools/ff4_events.py): event_vm.json beside the port, with FF IV's
@@ -734,7 +882,7 @@ class Port(SnesPort):
         import ff4_song_map as SM
         songs, sounds = SM.load()
         pkg = EV.package(mod, self.name, vanilla=van, own="all",
-                         dialog_key=lambda key: dialogue_key(self.name, key), parties=parties, items=items,
+                         dialog_key=lambda key: dialogue_key(self.name, key), texts=self.composer.compose, parties=parties, items=items,
                          songs=songs, sounds=sounds, ambience=SM.AMBIENCE)
         rom = EV.Rom(mod, van)
         pkg["dialect"] = "event_dialect.json"
@@ -806,7 +954,7 @@ class Port(SnesPort):
 
     # --- all ------------------------------------------------------------------------------------
     STAGES = ("add_items", "port_items", "port_weapon_looks", "port_spells", "port_looks", "port_monsters", "port_art", "port_formations", "port_encounters",
-              "port_shops", "port_characters", "port_party_art", "port_learning", "port_levels", "port_names", "port_dialogue", "port_ai", "port_battle")
+              "port_shops", "port_characters", "port_party_art", "port_learning", "port_levels", "port_names", "port_messages", "port_places", "port_credits", "port_dialogue", "port_ai", "port_battle")
     WRITE_STAGES = ("port_events", "port_maps", "port_engine", "write_ai", "write_art", "write_looks")
     vanilla_rom_path = staticmethod(F4.vanilla_rom_path)
 
@@ -829,28 +977,19 @@ class Port(SnesPort):
 # --- text helpers ---------------------------------------------------------------------------------
 
 
+SPEAKERS = ("Cecil", "Kain", "Rydia", "Tellah", "Gilbart", "Rosa", "Yang", "Palom", "Porom", "Cid", "Edge", "Fusoya", "Golbez", "Anna")
+
+
 def speaker_tags(gd):
-    """{SNES character index: PR name tag} e.g. {0: "(CECIL)"} from the PR's own speaker list."""
-    sm = gd.messages("story_mes")
-    tags = sorted({v for k, v in sm.items() if k.startswith("SPEAKER_") and re.fullmatch(r"\([A-Z ]+\)", v)})
-    order = ["Cecil", "Kain", "Rydia", "Tellah", "Edward", "Rosa", "Yang", "Palom", "Porom", "Cid", "Edge",
-             "FuSoYa", "Golbez", "Anna"]
+    """{SNES character index: what the PR's text has for the name}: a tag ("(CECIL)", "(GILBART)" for Edward), or the plain name
+    of one who has none (Golbez, Anna); from the PR's own speaker list."""
+    known = sorted({v for k, v in gd.messages("story_mes").items() if k.startswith("SPEAKER_") and re.fullmatch(r"\([A-Z ]+\)|\w+", v)})
     out = {}
-    for i, name in enumerate(order):
-        best = max(tags, key=lambda t: SM.name_score(name, t[1:-1].title()), default=None)
-        if best and SM.name_score(name, best[1:-1].title()) >= 0.6:
+    for i, name in enumerate(SPEAKERS):
+        best = max(known, key=lambda t: SM.name_score(name, t.strip("()").title()), default=None)
+        if best and SM.name_score(name, best.strip("()").title()) >= 0.6:
             out[i] = best
     return out
-
-
-def pr_text(text, tags):
-    """SNES dialogue escapes -> PR message text (\\n kept as the PR's literal \\n)."""
-    t = text.replace("\\line", "<P>\\n")
-    t = re.sub(r"\\char(\d\d)", lambda m: tags.get(int(m.group(1)), "???"), t)
-    t = t.replace("\\item", "(ITEM_N)").replace("\\gp", "(NUM)")
-    t = re.sub(r"\\(song|wait)\[[0-9A-F]{2}\]", "", t)
-    t = re.sub(r"\\x[0-9A-Fa-f]{2}", "", t)
-    return t.replace("\n", "\\n")
 
 
 def dialogue_key(name, key):

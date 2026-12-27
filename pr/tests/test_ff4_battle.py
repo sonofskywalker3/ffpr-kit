@@ -40,11 +40,9 @@ class Vanilla(unittest.TestCase):
         self.rows.hands()
         after = {i: r["dominant_arm"] for i, r in self.port.mm.table("character_status").rows.items()}
         self.assertEqual({i: after[i] for i in range(1, 14)}, {i: before[i] for i in range(1, 14)})     # row 14 is a guest of the story
-
-    def test_start_spells_are_the_remasters(self):
-        """Every list vanilla starts someone with is the group the PR gives them, the trait for two weapons included. FuSoYa has
-        lists of his own (the PR's group is the US game's), and Edge knows Flame from the start on the PR alone."""
-        self.assertEqual(set(self.rows.start_spells()), {11, 12})
+        groups = {r["id"]: r["ability_random_group_id"] for r in GAME.table("character_status").rows.values()}
+        now = {r["id"]: r["ability_random_group_id"] for r in self.port.mm.table("character_status").rows.values()}
+        self.assertEqual({i for i in groups if groups[i] != now[i]} - {"14"}, set())        # the trait for two weapons as well
 
     def test_commands_of_the_us_game(self):
         sets = self.rows.command_sets()

@@ -9,7 +9,7 @@ port_ff4's stage port_battle makes one BattleRows and hands it to the mod's own 
     b.function_group((38, 36), (41, 215))             the group of functions, found or made
     b.draw(1, [(ability, weight), ..])                what a random ability draws from (group None: a new one)
     b.command_sets({0x14: bane, ..})                  every character's commands from the ROM's table
-    b.start_spells()                                  what every character knows on joining
+    b.hands()                                         which hand, or both, by the characters' records
     b.casts("21/BE40", range(1, 0x70), ..)            what weapons cast: {content: {"chance", "ability"}}
     b.switch("..", (0xD7, {"command": {27: {..}}}))   rows that differ once an event switch is set (PrKit/SwitchRows)
 
@@ -222,40 +222,21 @@ class BattleRows:
         """The character has these commands in that job, whatever the row says (PrKit/CommandLists)."""
         self.by_job.setdefault(str(status), {})[str(job)] = commands
 
-    def start_spells(self, own=None):
-        """What each character knows on joining: the start of their class's lists in the ROM. own: {status row: {attack: ability}}
-        for a list whose abilities are other rows. Who fights with both hands gets the PR's trait for it. -> {status row: group}"""
-        lists, classes, out = self.port.mod.spell_lists(), self.port.mod.class_spell_lists(), {}
-        t = self.table("character_status")
+    def hands(self):
+        """Which hand holds the weapon, by the character's record: right 1, left 2, both 3; who fights with both has the PR's
+        trait for it among what they know from the start, and no one else."""
+        t, groups = self.table("character_status"), self.table("ability_random_group")
         for slot, c in enumerate(self.port.mod.characters()):
             status = self.port.idm.character(slot)
             if status is None:
                 continue
-            known = [s for l in classes.get(c["props"]["class"], ()) if l is not None for s in lists[l]["initial"]]
-            rows = []
-            for s in known:
-                row = (own or {}).get(status, {}).get(s) or self.port.spell_row(s)
-                if row is None:
-                    self.port.skip(f"battle rows: character {status} joins with attack {s:02X}, which has no PR ability")
-                elif row not in rows:
-                    rows.append(row)
-            if c["props"]["rightHanded"] and c["props"]["leftHanded"]:
-                rows.append(TWO_WEAPONS)
-            group = int(t.rows[status]["ability_random_group_id"] or 0)
-            used = sum(int(r["ability_random_group_id"] or 0) == group for r in t.rows.values()) > 1
-            now = {int(r["ability_id"]) for r in self.table("ability_random_group").rows.values() if r["group_id"] == str(group)}
-            if now == set(rows):
-                continue
-            out[status] = 0 if not rows else self.draw(None if used or not group else group, [(r, 0) for r in rows])
-            t.set(status, "ability_random_group_id", out[status])
-        return out
-
-    def hands(self):
-        """Which hand holds the weapon, by the character's record: right 1, left 2, both 3."""
-        for slot, c in enumerate(self.port.mod.characters()):
-            status = self.port.idm.character(slot)
-            if status is not None:
-                self.set("character_status", status, dominant_arm=c["props"]["rightHanded"] + 2 * c["props"]["leftHanded"])
+            both = c["props"]["rightHanded"] and c["props"]["leftHanded"]
+            self.set("character_status", status, dominant_arm=c["props"]["rightHanded"] + 2 * c["props"]["leftHanded"])
+            group = t.rows[status]["ability_random_group_id"] or "0"
+            knows = [(int(r["ability_id"]), 0) for r in groups.rows.values() if r["group_id"] == group != "0"]
+            if both != ((TWO_WEAPONS, 0) in knows):
+                now = knows + [(TWO_WEAPONS, 0)] if both else [k for k in knows if k[0] != TWO_WEAPONS]
+                t.set(status, "ability_random_group_id", self.draw(None, now) if now else 0)
 
     # --- commands' times --------------------------------------------------------------------------
     def wait(self, code, table="13/FE89"):
@@ -268,6 +249,11 @@ class BattleRows:
         """The times of these commands in their abilities: {SNES command: ability}."""
         for code, ability in codes.items():
             self.set("ability", ability, ability_wait=self.wait(code))
+
+    def cost(self, slot):
+        """The MP an attack takes, by its record."""
+        from ff4_battle import attack_records
+        return attack_records(self.port.mod.data, self.port.mod.rip)[slot][5] & 0x7F
 
     def bytes(self, where, n):
         from ff4_battle import rom_bytes
@@ -285,19 +271,6 @@ class BattleRows:
                 self.set("monster", row, **{f"steal_content_id{k + 1}": self.port.content_of_item(m.drops[k]) or 0})
 
     # --- weapons ----------------------------------------------------------------------------------
-    def drains(self, functions=((13, 5, 100, 1),), bit=0x40):
-        """The weapons whose element record says they drain (the wearer gets what the blow took), and no others."""
-        t, group = self.table("weapon"), self.function_group(*functions)
-        drain = {str(i) for i, r in self.table("function_group").rows.items() if r["function1_id"] == str(functions[0][0])}
-        for item in self.port.mod.items():
-            table, row = self.port.idm.item(item.id) or ("", 0)
-            if item.kind != "weapon" or table != "weapon":
-                continue
-            if item.element_status.get("element", 0) & bit:
-                t.set(row, "wear_function_group_id", group)
-            elif t.rows[row]["wear_function_group_id"] in drain:
-                t.set(row, "wear_function_group_id", 0)
-
     def flagged(self, table, size, bit, items=range(256)):
         """The contents of the items whose first byte in a table of `size` bytes an item has this bit."""
         bank, addr = (int(x, 16) for x in table.split("/"))

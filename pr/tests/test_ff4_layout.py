@@ -208,5 +208,25 @@ class IdMapTest(unittest.TestCase):
         self.assertEqual([m.level_tables[a] for a in (1, 2, 3, 4, 11)], [1, 2, 4, 6, 13])
 
 
+@unittest.skipUnless(vanilla(), "needs the vanilla ROM")
+class RulesInTheCodeTest(unittest.TestCase):
+    """The ids the ROM's code itself names: what a shop won't take, what has a rule of its own."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.lay = F4.Game(vanilla()).layout
+
+    def test_sell_rules(self):
+        r = self.lay.sell_rules()
+        self.assertEqual(set(r["one_gil"]), {209, 210, 211})
+        self.assertEqual(set(r["never"]), {25, 200, *range(238, 256)})
+
+    def test_exceptions(self):
+        got = {k: (set(a), set(b)) for k, (a, b) in self.lay.exceptions().items()}
+        self.assertEqual(got, {"misses_floating": ({40, 85, 161}, {199}), "saps_undead_only": ({11}, {200}),
+                               "fills_one_target": ({17}, set()), "raises_to_full": ({20, 171, 172}, set()),
+                               "cures_all": ({18, 134}, {221})})
+
+
 if __name__ == "__main__":
     unittest.main()
