@@ -473,7 +473,17 @@ class FrontEnd:
 
     # --- PR rooms ---
 
+    def use_rooms(self, folders, ids):
+        """A port's own files for rooms from here on, new ones among them: {room: its folder}, {new room: its PR map id}."""
+        self.own_folders, self.own_ids = dict(folders), dict(ids)
+        for read in (self.room_objects, self.points, self.doors, self.walls, self.room_size, self.room_ids):
+            read.cache_clear()
+
+    own_folders, own_ids = {}, {}
+
     def room_dir(self, name):
+        if name in self.own_folders:
+            return self.own_folders[name]
         folder = "_".join(name.split("_")[:2])          # Map_20010
         return os.path.join(self.g.GAME_DIR, folder.lower(), "Assets", "GameAssets", "Serial", "Res", "Map", folder, name)
 
@@ -519,7 +529,7 @@ class FrontEnd:
         """{PR room name: its PR map id} (map.csv)."""
         path = os.path.join(self.g.GAME_DIR, "master", "Assets", "GameAssets", "Serial", "Data", "Master", "map.csv")
         with open(path, encoding="utf-8") as f:
-            return {r["map_name"]: int(r["id"]) for r in reversed(list(csv.DictReader(f)))}
+            return {**{r["map_name"]: int(r["id"]) for r in reversed(list(csv.DictReader(f)))}, **self.own_ids}
 
     def twin_rooms(self, rom, al, keys, cases, worlds, fix, room_ids):
         """({SNES map: rows}, {SNES map: why left out}): a tile alignment (al) with the rooms of the maps it left without one

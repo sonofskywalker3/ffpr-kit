@@ -193,6 +193,27 @@ counts them as reviewed for every mod). A wrong placement found in one mod's por
 the mod's own tool, unless it only concerns that mod's rewritten turns (BNW's `TURN_OVERRIDES`).
 `tests/test_dialog_lint.py` covers the checks and the loader.
 
+## FF IV's maps (`tools/ff4_map_port.py`, 2026-12-27)
+
+`port_ff4`'s stage `port_rooms`, before the events (they find the port's rooms through `ff4_events.use_rooms`). Vanilla as a mod
+changes nothing (`tests/test_ff4_rooms.py`).
+
+1. **Where can one come to?** `ff4_ways.World` follows every exit, warp and step past an edge from the worlds and the events:
+   the maps in use, the cells walked there, and `ways(m)`, every way out with where it lands. A step back leads where one came
+   from (the SNES keeps a stack of maps): a map with several ways in at one spot gets a room for each (`copies`).
+2. **Which room?** `MapPort.plan`: the map's own PR room where the mod left it alone or changed some cells; a new PR map where it
+   redrew the map, where the remaster has no room for it (or only one shown in scenes, without walls), and where maps that share a
+   PR room no longer look alike.
+3. **Drawing.** `ff4_rooms.Learned` knows which stack of PR tiles the remaster drew for each vanilla cell; `build` draws a whole
+   map with it, `MapPort.patch` some cells of a room. Levels (a bridge over a river, a gallery) become the remaster's two walking
+   layers with their layer changes (`ff4_rooms.Levels`).
+4. **Walking it.** `MapPort.settle` walks each patched room as the game will and opens or shuts what differs from the SNES; where
+   that isn't enough the map is drawn anew. `python tools/ff4_map_check.py MOD.sfc NAME` walks a finished port's rooms from every
+   way in and tries every way out: no line it prints may be new to the mod.
+5. **What is in them.** Doors, arrival points, chests (monsters in them too), save points, floors that hurt, names, monsters met,
+   and what the remaster puts on such a tile (torches, doors that open, counters). People and events are the event step's.
+6. **Colors.** A map in another palette is graded (`room_colors.json`, the kit's `RoomColors`).
+
 ## Maps (`tools/mod_maps.py`, 2026-12-09)
 
 A `--rom X --name Y` port ends with the map step (`port.port_maps`, `profile.port_maps`; `--no-maps` skips it).
