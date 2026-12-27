@@ -404,10 +404,10 @@ def port_item_targets(van, mod, tables, sp):
     ch = set()
     for iv, ib in zip(S.items(van), S.items(mod)):
         if (ib.id < 0xE8 or ib.type != "item" or iv.raw[ITEM_TARGETS] == ib.raw[ITEM_TARGETS]
-                or not ib.raw[0] & (ITEM_BATTLE | ITEM_MENU)):   # unusable (a mod's Scrap): its row stays
+                or not (ib.raw[0] & (ITEM_BATTLE | ITEM_MENU))):   # unusable (a mod's Scrap): its row stays
             continue
         m = M.item(ib.id)
-        if not m or m[0] != "item" or m[1] not in tables["item"]:
+        if not m or m[0] != "item" or m[1] not in tables["item"].rows:
             continue
         row, t = tables["item"][m[1]], _Targets(ib.raw[ITEM_TARGETS])
         was = (row["renge_id"], row["battle_renge_id"], row["menu_renge_id"])
