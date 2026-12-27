@@ -208,7 +208,7 @@ def _path(tag, rel):
     return os.path.join(root, *rel.split("/")) if root else rel
 
 
-class _Lock:
+class Alone:
     """A file only one process holds at a time; the system lets go of it when that process ends, however it ends."""
 
     def __init__(self, path):
@@ -251,7 +251,7 @@ def get(name, key, compute):
     found, value = _kept(stem)
     if found:
         return value
-    with _Lock(stem + "lock"):
+    with Alone(stem + "lock"):
         found, value = _kept(stem)      # (another process may just have worked it out)
         return value if found else _work_out(stem, compute)
 

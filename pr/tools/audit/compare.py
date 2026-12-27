@@ -17,9 +17,12 @@ primitive for show up here as exactly that (a party change, a job, a vehicle: th
 SNES records are kept in build/audit/snes/ under the event's bytes (with every event it calls), so a seed costs the
 emulator only for events no earlier seed had, and a rerun costs nothing.
 """
+import functools
+import inspect
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from concurrent.futures import ProcessPoolExecutor
 
@@ -65,6 +68,24 @@ def _worker(args):
     return event, snes.record(_ROM, event, m, x, y)
 
 
+def alone(folder):
+    """A function only one process runs at a time in the folder its argument `folder` names: the ports of a mod are audited
+    side by side, and the second one finds what the first made there."""
+    def wrap(fn):
+        @functools.wraps(fn)
+        def run_alone(*args, **kw):
+            at = inspect.signature(fn).bind(*args, **kw).arguments[folder]
+            os.makedirs(at, exist_ok=True)
+            if os.path.dirname(HERE) not in sys.path:
+                sys.path.insert(1, os.path.dirname(HERE))
+            import keep
+            with keep.Alone(os.path.join(at, f"{fn.__name__}.lock")):
+                return fn(*args, **kw)
+        return run_alone
+    return wrap
+
+
+@alone("cache")
 def snes_records(seed, image, todo, cache, workers=None, say=print):
     """{event: record} for the jobs, from the cache where the event's bytes were recorded before. image: the ROM
     file (the mod's, with the seed written in)."""
@@ -95,6 +116,7 @@ def snes_records(seed, image, todo, cache, workers=None, say=print):
 
 # --- the port's VM ---------------------------------------------------------------------------------------------------
 
+@alone("work")
 def vm_runner(seed, work):
     """The offline VM, built from the kit's sources the seed's port came from -> the command to run it."""
     events = os.path.join(os.path.dirname(os.path.dirname(HERE)), "plugin", "PrKit", "Events")

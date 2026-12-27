@@ -20,7 +20,7 @@ a digest of the tools and data it depends on (the profile's `depends`).
 The audits run at the same time too: a port's own (in order, in one process: a later one may read what an earlier one
 found) beside the other ports' and beside the checks that are commands (checks.command, checks.unittests). The report is
 the same as one at a time. PRKIT_AUDIT_JOBS: how many at once, ports made or audits run (1 = one after the other, in this
-process; default a third of the machine's processors, 2 to 4 of them).
+process; default a third of the machine's processors, 2 to 4 of them, fewer when little memory is free).
 """
 import argparse
 import hashlib
@@ -74,7 +74,29 @@ def at_once(ports=None):
     n = os.environ.get("PRKIT_AUDIT_JOBS")
     if n:
         return max(1, int(n))
-    return ports or min(4, max(2, (os.cpu_count() or 4) // 3))
+    n = ports or min(4, max(2, (os.cpu_count() or 4) // 3))
+    free = free_gb()
+    return n if free is None else max(1, min(n, int(free / EACH_GB)))
+
+
+EACH_GB = 0.8       # memory a port being made or audited takes, about
+
+
+def free_gb():
+    """The machine's free memory, None when this can't tell."""
+    try:
+        if os.name == "nt":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                    (n, ctypes.c_ulonglong) for n in ("total", "free", "page", "page_free", "virtual", "virtual_free", "more")]
+            m = Status(length=ctypes.sizeof(Status))
+            return m.free / 2 ** 30 if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(m)) else None
+        with open("/proc/meminfo") as f:
+            return next(int(line.split()[1]) for line in f if line.startswith("MemAvailable:")) / 2 ** 20
+    except (OSError, StopIteration, ValueError):
+        return None
 
 
 # --- the ports -------------------------------------------------------------------------------------------------------
