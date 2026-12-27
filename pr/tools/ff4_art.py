@@ -44,6 +44,15 @@ def rgb(word):
     return tuple((word >> s & 31) << 3 | (word >> s & 31) >> 2 for s in (0, 5, 10))
 
 
+def tile_pixels(t, bpp):
+    """The 64 palette indexes of a 3 or 4bpp tile."""
+    px = []
+    for y in range(8):
+        p = [t[2 * y], t[2 * y + 1]] + ([t[16 + 2 * y], t[17 + 2 * y]] if bpp == 4 else [t[16 + y], 0])
+        px += [sum((p[k] >> b & 1) << k for k in range(4)) for b in range(7, -1, -1)]
+    return px
+
+
 class Picture:
     """A monster's picture: w x h pixels as palette indexes (0 = clear), its colors, and what identifies it."""
 
@@ -100,11 +109,7 @@ class Pictures:
             t = self.data[at:at + 8 * bpp]
             if len(t) < 8 * bpp:
                 raise PictureError(f"tile {n} of the picture at {addr:06X} is past the ROM's end")
-            px = []
-            for y in range(8):
-                p = [t[2 * y], t[2 * y + 1]] + ([t[16 + 2 * y], t[17 + 2 * y]] if bpp == 4 else [t[16 + y], 0])
-                px += [sum((p[k] >> b & 1) << k for k in range(4)) for b in range(7, -1, -1)]
-            out[n] = px
+            out[n] = tile_pixels(t, bpp)
         return out
 
     def boss_cells(self, index, count):
