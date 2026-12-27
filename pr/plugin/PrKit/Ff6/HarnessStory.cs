@@ -295,26 +295,7 @@ namespace PrKit.Ff6
             catch (Exception) { return null; }
         }
 
-        static string Cores(bool brief)
-        {
-            var parts = new List<string>();
-            try
-            {
-                var integ = Last.Interpreter.Integrator.Instance;
-                if (integ?.cores == null) return "no interpreter";
-                foreach (var c in integ.cores)
-                {
-                    var ins = c?.currentInstruction;
-                    if (c == null || ins == null || (brief && c.type != 1 && c.type != 2)) continue;   // main, puppets
-                    var sv = string.Join(",", ins.operands?.sValues ?? new string[0]).Trim(',');
-                    var iv = ins.operands?.iValues == null ? "" : string.Join(",", ins.operands.iValues.Take(4));
-                    parts.Add($"core {c.coreID}{(c.type == 1 ? " main" : c.type == 2 ? " puppet" : $" type {c.type}")} at " +
-                              $"{c.programCounter?.currentAddress}: {ins.mnemonic} [{iv}]{(sv.Length > 0 ? " " + sv : "")}");
-                }
-            }
-            catch (Exception e) { parts.Add("cores: " + e.Message); }
-            return parts.Count == 0 ? "no core runs" : string.Join(" | ", parts);
-        }
+        static string Cores(bool brief) => InterpreterCores.Describe(brief);
 
         static string Teach(string[] args)
         {

@@ -22,7 +22,8 @@ namespace PrKit
             mine = whose;
             Harness.Register("battlebackdrop", (a, tick) => $"{BackdropLooks.Describe()}; {BattleBackdropTextures.Describe()}",
                 "battlebackdrop: the background row the last battle loaded and what the mod's colors repainted");
-            Harness.Register("roomcolors", (a, tick) => RoomColors.Describe(), "roomcolors: the room or tile sheet drawn in the mod's colors");
+            Harness.Register("roomcolors", (a, tick) => a.Length > 0 && a[0] == "sheets" ? RoomColors.Sheets() : RoomColors.Describe(),
+                             "roomcolors [sheets]: the room or tile sheet drawn in the mod's colors; its sheets and the tiles it has from others");
             Harness.Register("weaponlooks", (a, tick) => WeaponLooks.Describe(), "weaponlooks: the weapon sprites drawn in the mod's colors");
             Harness.Register(name, Run, $"{name} [load GROUP KEY | atlas GROUP ATLAS FRAME | atlasframes GROUP ATLAS | keys TEXT | text KEY PART | ui TEXT]: the art ArtSwap serves; inspect loaded resources and live UI images (text: whether the loaded text files whose address has KEY contain PART)");
         }

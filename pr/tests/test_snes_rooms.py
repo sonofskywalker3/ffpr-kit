@@ -182,6 +182,16 @@ class TilePlan(unittest.TestCase):
         self.R._put_patch(tm, coll, {(2, 1): ((0, 0, 0, 0), 0)})
         self.assertEqual([lay["data"] for lay in coll["layers"]], [[1, 1, 1, 1, 0, 0]])
 
+    def test_a_patch_on_a_layer_the_room_left_out(self):
+        """Many rooms have no BottomLayer or CeilLayer: cells drawn there bring the layer (they were black holes)."""
+        ground = {"id": 3, "name": "GroundLayer", "type": "tilelayer", "width": 2, "height": 2, "data": [5, 5, 5, 5]}
+        tm = {"tilesets": [{"name": "a", "firstgid": 1, "tilecount": 9}], "width": 2, "height": 2, "nextlayerid": 7,
+              "layers": [{"id": 1, "name": "TileGroup", "type": "group", "layers": [ground]}]}
+        coll = {"id": 6, "name": "CollisionGroup", "type": "group", "layers": []}
+        self.R._put_patch(tm, coll, {(1, 0): ((("a", 2), 0, 0, ("z", 1)), 1)})
+        self.assertEqual([(lay["name"], lay["id"], lay["data"]) for lay in tm["layers"][0]["layers"]],
+                         [("BottomLayer", 7, [0, 3, 0, 0]), ("GroundLayer", 3, [5, 0, 5, 5])])
+
 
 class AtlasVariants(unittest.TestCase):
     """One atlas name can be another image in each map group: a tile learned there never stands for this group's."""
@@ -229,6 +239,23 @@ class AtlasVariants(unittest.TestCase):
         tip = tile.copy()
         tip[20:, 3] = 0
         self.assertTrue(same(tip, None) and same(None, tip), "a rail's last pixels")
+
+
+@unittest.skipUnless(HAVE, "needs the PR extract")
+class Copies(unittest.TestCase):
+    def test_a_copy_uses_the_games_own_roofs(self):
+        import json
+
+        import snes_rooms as R
+        with tempfile.TemporaryDirectory() as out:
+            rows = {}
+            assets = R.clone_map(out, "Map_20081_3", "Map_20081_99", 899, 1899, [], rows=rows)
+            folder = os.path.join(out, "map_20081", *R.RES.split("/"), "Map_20081")
+            with open(os.path.join(folder, "package.json"), encoding="utf-8") as f:
+                entry = next(m for m in json.load(f)["map"] if m["name"] == "Map_20081_99")
+            self.assertEqual((entry["hidden_passage"], entry["tilemap"]), ("Map_20081_3/hidden_passage", "Map_20081_99/tilemap"))
+            self.assertNotIn("hidden_passage.json", os.listdir(os.path.join(folder, "Map_20081_99")))
+            self.assertFalse([a for a in assets if "hidden_passage" in a[0]])
 
 
 if __name__ == "__main__":

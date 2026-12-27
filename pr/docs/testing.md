@@ -519,6 +519,8 @@ launch ~30 s to the title, then a fixed 25 s, New Game, the warp: ~90 s before a
 - A room's NPCs on story layers / hidden behind flags: `story_layers.py ROOM LAYER [ENTITY_ID]` gives the flags and
   party members; `story flags CAT:I=V ...`, `story join ID`, `story leave ID` set them, `story undo` puts flags and
   party back (start each request with it). Scripts name entities by their `entity_id` property, not the map object id.
+- `atb [seconds]` measures how fast each fighter's turn gauge fills ("atb: p0 Speed 33 14.60 a second over 1.9 s | e0 ..."),
+  from the game's own gauges.
 - `sounds` names the song that plays now and the songs, ambient sounds and sound effects the game started since the
   last `sounds` ("sounds: bgm 42 plays; started: se 133, se 157"; the first call only puts the hooks in). Each start is
   a log line too.
@@ -674,7 +676,8 @@ opening's, which may also carry the party back after a warp, so check `state` an
 `slots`, `log` (the battle log since the last call: every action as it's built, actor, ability
 ids, command, targets with HP, counters marked, and everyone's HP after each act ends; also in
 the BepInEx log as `[harness]`). `encount <party>` sets a battle up but its loop never runs:
-not for play. The Whelk from a new game: `newgame` while the title shows (`press action` until
+not for play. `randomfights off` is the game's own Boost switch: use it before a case walks to a scene, or a random
+battle can take the scene's place. `extras sound|bestiary|gallery` opens a page of the title's Extras. The Whelk from a new game: `newgame` while the title shows (`press action` until
 `scene title` first if its demo started), `press start` only while `scene other` (the opening's
 popups: extra presses skip cutscene pieces), then `warp 323 1`, wait until no script runs,
 `script sc_e_0011`. Aiming: `press action` opens the command, a second picks the first entry,

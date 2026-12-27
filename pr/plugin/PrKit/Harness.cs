@@ -518,6 +518,8 @@ namespace PrKit
                     "started; answers once the title window is gone (100 s at most)");
             AddTick("title", Title, "title: back to the title screen (MainGame.GotoTitle, the game's own way back; time scale 1); " +
                     "answers once the title window is up (60 s at most). Not in battle");
+            Add("extras", Extras, "extras sound|bestiary|gallery: that page of the title's Extras, by the title's own way there (the title " +
+                "takes no `press` before its menu is up). `title` or `press cancel` goes back");
             Add("fast", Fast, "fast on|off: a test run's quick game: Active battles, the fastest battle speed and battle " +
                 "messages, no frame-rate cap; off puts the earlier values back (nothing is saved: a test run blocks saves)");
             Add("idle", a =>
@@ -547,6 +549,7 @@ namespace PrKit
             HarnessHookTime.Register();
             HarnessSounds.Register();
 #if FF4_BUILD || FF5_BUILD || FF6_BUILD
+            HarnessAtb.Register();
             HarnessFixture.Register();
             HarnessFights.Register();
             WeaponProcProbe.Register();
@@ -576,6 +579,14 @@ namespace PrKit
                 "party, as EncountBoss (FF VI: the opening forced, not rolled); answers once the " +
                 "battle's own script (sc_b_...) runs, or an error if none does (the game would call that battle won at once)");
             Add("encount", Encount, "encount <party>: a random-encounter style battle");
+            Add("randomfights", a =>
+            {
+                var cheats = UserDataManager.Instance()?.CheatSettingsData;
+                if (cheats == null) return "error: no game loaded";
+                // (the client sets the saved setting and the switch the field reads; the setting alone does nothing)
+                if (a.Length == 1) CheatSettingsClient.Instance().SetIsEnableEncount(a[0] == "on");
+                return $"randomfights: {(cheats.IsEnableEncount ? "on" : "off")}";
+            }, "randomfights [on|off]: the game's own switch for random battles (its Boost menu), for a case that walks to a scene; a loaded save brings its own");
             Add("log", _ => TakeLog(), "log: battle actions since the last log");
             Add("keepalive", KeepAlive, "keepalive [on|fit|off]: every living party member's HP and MP held at full in every battle; fit: the " +
                 "fallen stand up again too, and what stops a member acting is cured, so a fight takes as long as the monsters' own HP does " +
@@ -827,6 +838,20 @@ namespace PrKit
             return null;
         }
 
+        static string Extras(string[] a)
+        {
+            var go = Object.FindObjectOfType<Last.UI.KeyInput.TitleWindowController>()?.TitleAccessor;
+            if (go == null) return "error: no title window";
+            switch (a.Length == 1 ? a[0] : "")
+            {
+                case "sound": go.GotoSoundPlayer(); break;
+                case "bestiary": go.GotoPictureBook(); break;
+                case "gallery": go.GotoGallery(); break;
+                default: return "error: extras sound|bestiary|gallery";
+            }
+            return $"extras: {a[0]}";
+        }
+
         static string Slots()
         {
             var mgr = SaveSlotManager.Instance();
@@ -885,6 +910,7 @@ namespace PrKit
         // change is in flight (no battle, a field map, the sub-scene not ChangeMap / FieldReady / Init, for 0.1 s; see
         // FieldBusy: a running event doesn't wait); after 20 s it warps anyway and says what was still going on.
         static float warpAsked, warpSettled;
+        static int warpSettledFrame;
 
         static string Warp(string[] a, int tick)
         {
@@ -905,8 +931,10 @@ namespace PrKit
             }
             else
             {
-                if (warpSettled < 0) warpSettled = now;
-                if (now - warpSettled < 0.1f) return null;
+                if (warpSettled < 0) (warpSettled, warpSettledFrame) = (now, Time.frameCount);
+                // some frames too: right after a battle the field shows before it has taken its people and script back,
+                // and a map change then throws in the game's own code
+                if (now - warpSettled < 0.1f || Time.frameCount - warpSettledFrame < 10) return null;
             }
             if (WarpNow(map, point, skipFade) is { } failed) return "error: " + failed;
             float waited = now - warpAsked;
@@ -1987,17 +2015,61 @@ namespace PrKit
             var msg = Hooks.TypeByName("Last.Interpreter.Instructions.Message");
             var m = msg == null ? null : AccessTools.Method(msg, "Msg");
             if (m == null) { Kit.Info("[harness] no Message.Msg: skipmsg does nothing"); return; }
-            try { h.Patch(m, prefix: new HarmonyMethod(typeof(Harness), nameof(Msg_Prefix))); }
+            try
+            {
+                h.Patch(m, prefix: new HarmonyMethod(typeof(Harness), nameof(Msg_Prefix)),
+                    postfix: new HarmonyMethod(typeof(Harness), nameof(Msg_Postfix)));
+                // a script that goes on under its own message waits for that one in an instruction of its own
+                foreach (var name in new[] { "MsgFinishWait", "MsgWaitInput" })
+                    if (AccessTools.Method(msg, name) is { } wait)
+                        h.Patch(wait, prefix: new HarmonyMethod(typeof(Harness), nameof(MsgWait_Prefix)));
+            }
             catch (Exception e) { Kit.Warn($"[harness] Message.Msg not hooked: {e.Message}"); }
         }
 
         public static bool Msg_Prefix(Last.Interpreter.Core __0, ref int __result)
         {
-            if (!SkipMessages) return true;
+            if (!SkipMessages)
+            {
+                messageUp = true;
+                return true;
+            }
             if (logScriptMessages && __0?.op?.sValues is { Length: > 0 } values)
                 Kit.Info("[script message] " + values[0]);
+            if (messageUp)
+            {
+                ConfirmMessage();
+                return true;
+            }
             __result = 0;
             return false;
+        }
+
+        // A box that was up when skipping came on: only the last message of a run closes it, and closing it is what lets
+        // the field's people move again (a walk after a dropped box never ended: Zozo's bridge, Sabin at Gerad's). So
+        // that run plays to its end, each page confirmed as soon as it waits for the button.
+        static bool messageUp;
+
+        static void ConfirmMessage()
+        {
+            try
+            {
+                var box = Last.Management.MessageWindowClient.Instance();
+                if (box != null && (box.IsNewPageInputWaiting() || box.IsEndWaiting())) box.ExecutionInputAction();
+            }
+            catch (Exception e) { Kit.Warn("[harness] skipmsg: " + e.Message); }
+        }
+
+        public static bool MsgWait_Prefix(ref int __result)
+        {
+            if (!SkipMessages) return true;
+            __result = Last.Interpreter.Core.Next;
+            return false;
+        }
+
+        public static void Msg_Postfix(Last.Interpreter.Core __0, int __result)
+        {
+            if (messageUp && __result == Last.Interpreter.Core.Next && __0?.GetNextMnemonic() != "Msg") messageUp = false;
         }
 
         // --- battle log: every action as it's built, HP after each ------------------------------------

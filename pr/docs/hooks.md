@@ -255,7 +255,7 @@ Some effects have no field at all: the ID is a literal inside a method. `ItemTab
 | `PassiveContentProvider.GetExp`, `GetGil` | content 327; content 239 | A postfix gives the doubled or the plain amount. |
 | `PassiveContentProvider.GetMPDiameter.One`, `.Half` | content 305; content 304 | A postfix works the cost out again: 1, half rounded up, or whole. |
 | `SerialBattleUtility.IsSecondlyAttack`, `IsDisorderlyShootAttack`; `EquipmentAbilityData.ProofOfEveryoneBiographyContentId` | armor 112; armor 114; content 310 | A postfix answers for the replacement items in any slot. |
-| `EquipmentAbilityData.SettingStrongestEquipContentId` | content 307, 308, 317 | A postfix says which items make the equipment menu optimize the hands again. |
+| `EquipmentAbilityData.SettingStrongestEquipContentId` | content 307, 308, 317 | A postfix says which items make the equipment menu optimize the hands again: relics only, as on the SNES. Any other item with one of the three effects would be picked, ask again and be picked again until the game closes. |
 | `JobInfomationData.MedalContentId` | content 317 | The ID is lent around `CanEquipped`. The game's lists of what the medal opens stay its own. |
 | `CalcControllerProvider.GetStealStatus` | armor 102 | The ring's `Armor` master is lent to an accessory slot for the call. `StealExecution`, which holds the roll, returns a value tuple and must not be patched. |
 | `UniqueUpdateParameterProvider.HitCalc` (Sketch), `UserAddConditionFunctionSerial.CheckHittable` (Control) | armor 23; armor 27 | The doubled chance is made on the roll that follows (`CommonUtility.GetRandPlus(100)`), because `HitCalc` can't be patched. |
@@ -296,6 +296,8 @@ The highest-priority claim on a table owns it, and equal priorities keep registr
 `DamageIncrements.Applied(calc, critical)` (FF6) lists the attacker's bonuses the game has multiplied into a physical hit (a jump 1 step, with a spear 2; Berserk 1; a critical hit 2), and `DamageIncrementRules.Factor(added, applied)` gives the correction to the SNES's sum: each step adds half of the base hit, so Berserk with a critical hit is x2.5 there and x3 in the game. `added` is for steps the game doesn't apply, such as Morph's once the mod has taken the game's x2 out. The bonuses that depend on the target (a hit in the back, weapons with a bonus on some targets) are a second group that multiplies in both games.
 
 `TwoHandGrip.Apply(harmony, on, attack)` (FF6) replaces the doubled attack of a weapon held in both hands. A mod whose grip gives another attack passes a function of the plain one. A mod whose grip raises the damage instead passes nothing and compares `TwoHandGrip.Reads` before and after the hit is worked out. `Gripping(character)` is the game's own answer.
+
+`SnesStartingHands.Apply(harmony, when)` (FF6) lets a character keep a weapon in each hand when their own row starts them so: the SNES strikes with both hands whoever holds the weapons, while the game takes the first away without the Genji Glove's ability, and strikes with the right hand alone. Any other pair still needs the glove.
 
 `HawkEyeRoll.Off(harmony, when)` (FF6) stops the game's roll for the Hawk-eye weapons (one Fight in two at x1.5, or x3 on a floating target), for a mod whose thrown weapons have another bonus. `DamageIncrementRules.LostHp` turns the game's Valiant Knife (1.2 times the lost HP, added last) into the SNES's (the lost HP, added first).
 
