@@ -1110,6 +1110,7 @@ class LearningPorter:
         self.van, self.mod, self.sp, self.log = van, mod, sp, log
         self.le = sp.le
         self.ch = sp.changed["learning"]
+        self.naturals = set()       # the SNES characters who learn magic by level (port(); port.natural_commands)
 
     def content_for_spell(self, slot):
         return int(self.sp.content_by_ability[M.spell(slot)]["id"])
@@ -1276,6 +1277,7 @@ class LearningPorter:
         sp = S.spells(self.mod)
         learners = self.natural_learners(self.mod, self.log)
         table = learners.pop("table", None)
+        self.naturals = {c for c in learners.values() if c is not None} | {c for c, pairs in (table or {}).items() if pairs}
         if table is not None:
             self.teach_natural_table(rows, learners, table, sp)
         for who, (off, jobs) in (NATURAL.items() if table is None else ()):
