@@ -303,7 +303,9 @@ def batch(name, port_dir, dll, todo, bits, party, shots, per_launch=60, saves=No
         # (longer than the walker's own limit for each of its phases: a walk still under way is in the next case's way)
         done = f"until walk (done|error) {c['id']} {3 * seconds + 60} check snesev walk status every 0.5"
         if c["kind"] == "party":
-            steps = [*head, f"battle {c['parties'][0]}", over, "until scene field; map 60 every 0.5 repeat press action", *AFTER]
+            # (the step after the case before can have set off the next event of its place)
+            steps = [r"until scene field; map \d+;(?!.*; script ) 90 every 0.5 repeat press action", *head,
+                     f"battle {c['parties'][0]}", over, "until scene field; map 60 every 0.5 repeat press action", *AFTER]
         elif way == "lose":
             steps = [*head, start_of(c) + " fight=own", over, "film end", *LOST]
         elif c["id"] in last:
