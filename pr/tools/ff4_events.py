@@ -586,6 +586,28 @@ class Rom:
                 out["event2", n] = codec.decode(self.data[s:e])
         return out
 
+    def lines_past(self, listed):
+        """{("map", map, line): text}: the lines that events show of a map whose own list is shorter (EF). The ROM counts
+        ends from the map's first line, so it goes on into what is stored behind them: the next map's lines, or an empty
+        one (nothing to show). listed: dialogue()'s."""
+        spec = self.img.rip.spec("mapDialog")
+        codec = self.img.codec(spec["assembly"]["assembly"].get("encoding", "nullTerminated"))
+        starts, stop = [s for s, _e in self.img.offsets("mapDialog")], self.img.rip.span("mapDialog")[1]
+        out, lines = {}, {}
+        for m, events in map_events(self).items():
+            for e in events:
+                rows = [(pos, op, n) for pos, op, n in walk(self.code, self.events[e], self.dl) if op in (0xEF, 0xFE)]
+                maps = {m} | {at[0] for pos, op, n in rows if op == 0xFE and (at := warp_at(self.code, pos, op, n))}
+                for pos, op, _n in rows:
+                    for at in maps if op == 0xEF else ():
+                        key = ("map", at, self.code[pos + 1])
+                        if key in listed or key in out or at >= len(starts) or is_world(at):
+                            continue
+                        if at not in lines:
+                            lines[at] = codec.decode(self.data[starts[at]:min(stop, starts[at] + 0x4000)], stop=False).split("\\0")
+                        out[key] = lines[at][key[2]] if key[2] < len(lines[at]) else ""
+        return out
+
 
 def dialog_id(key):
     tag = key[0]
@@ -827,10 +849,11 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     asks = FE.asks(rom.code, rom.events, dl,
                    lambda code, pos, op, n: 256 + code[pos + 1] if op == 0xF8 and n else None)
     dialog = {}
-    for key, text in rom.dialogue().items():
+    said = rom.dialogue()
+    for key, text in (*said.items(), *rom.lines_past(said).items()):
         n = dialog_id(key)
         row = {"text": texts(text) if texts else text, **line_play(text)}
-        k = dialog_key(key) if dialog_key else None
+        k = dialog_key(key) if dialog_key and key in said else None
         if k:
             row["key"] = k
         dialog[str(n)] = FE.ask_row(row) if n in asks else row

@@ -77,7 +77,7 @@ class Rooms:
     def ours(self, row):
         """The objects of a room row the port answers for: tied to an SNES trigger, or cut (the router starts none of
         their scripts)."""
-        return {t[6] for t in row.get("triggers", []) if t[6]} | set(row.get("cut", ()))
+        return {t[6] for t in row.get("triggers", []) if t[6]} | set(row.get("cut", ())) | set(row.get("gone", ()))
 
     def room(self, room):
         """(the room's own script's Result or None, the objects on the field, [(SNES map, row, unrouted objects)])
