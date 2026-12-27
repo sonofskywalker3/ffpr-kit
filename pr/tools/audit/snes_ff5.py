@@ -9,17 +9,25 @@ one event a scratch copy gets another new-game event, in free space:
     call the event                    (CD)
     clear the marker bit, wait        the end
 
+An inn's "no" (and "yes" without the gil) ends every event that runs at once, the scratch one too, with its last line never
+reached. So the scratch copy also clears the marker where the game's own code ends an event (END).
+
 The emulator (the kit's snes_harness.Snes) plays it from power-on: Start and A through the title and the name screen,
-A through every line, a fight won by leaving the monsters no HP. Every frame the work RAM is read, and what changed
-between the marker's set and its clear is the record:
+A through every line, a fight won by leaving the monsters no HP. What the game waits for is given (Play: one way to play an
+event): each question its answer, a shop is left at once, the name screen gets the name the mod asks for, or keeps the one
+that is there. A random draw (F1) is what the play says. Every frame the work RAM is read, and what changed between the
+marker's set and its clear is the record:
 
     bit +N / bit -N     an event or NPC flag ($0A14 on; the VM's bit numbers)
     item I +N           the party's items afterwards against before ($0640 ids, $0740 counts)
     job / spell / ability +N   a job opened ($0840), a spell known ($0950), an ability learned by anyone ($08F7)
     gil +N              the party's gil ($0947)
     map M X Y           the map and cell afterwards, when either changed ($0AD6, $0AD8)
-    battle F            a fight started (the NMI's jump at $1F00 goes to bank C1), against formation F ($04F0)
-    stuck               the event had not returned after the frame budget
+    battle F            a fight started (the NMI's jump at $1F00 goes to bank C1, at a battle command), against formation F ($04F0)
+    over                the game itself is over there (OVER: the credits, a game over): nothing after it is played
+    stuck               the event had not returned after the frame budget, or stood still for STILL frames ("stopped" says where)
+
+"asked" is the answers given, in order: a record's play can name fewer than the event asked for (the rest are the first).
 
 Beside the lines a record keeps the RAM that says how the game was left (WINDOWS: who is in the party, the vehicles, the
 timer, who is shown, the screen's light), raw, as the event starts, as it returns and SETTLE frames later with no button
@@ -38,6 +46,7 @@ import json
 import os
 import tempfile
 import zlib
+from collections import namedtuple
 
 from .events import Events, _kit
 
@@ -49,17 +58,54 @@ FORMATION = 0x04F0
 NMI_BANK, BATTLE_BANK = 0x1F03, 0xC1       # the NMI's jump (JML at $1F00): bank C1 while a fight is on
 MONSTER_HP = [0x2000 + 0x80 * s + 6 for s in range(4, 12)]
 BOOT_FRAMES = 1300
-BUDGET = 60 * 90                         # frames an event may take
+BUDGET = 60 * 60 * 30                    # frames an event may take (the ending: 16 minutes to its credits)
+STILL = 60 * 150                         # frames one command may take (the longest wait is 64 s): longer, and it waits for good
 SETTLE = 90                              # frames after the event's end, no button pressed: a fade it left running is over
 PAGE = 0x0B00                            # the field code's direct page: its $45 is $0B45
 EVENT_PC = PAGE + 0xD6                   # the running event's address, 3 bytes
-VERSION = 2                              # a record's layout (1: no windows); compare.py names the files by it
+# a record's layout and the recorder's reach, compare.py names the files by it (1: no windows). 3 answers, works the menus
+# and waits the longest scene out; what 2 finished it finished the same way, with the first answer to everything
+VERSION, FINISHED = 3, 2
+MENU_BANK, MENU = 0xC2, 0x0134           # the NMI's bank while a menu is open, and which menu an event asked for
+SHOP_MENU, NAME_MENU = 2, 5
+QUESTION = 0x1697                        # a yes/no line: bit 7 while it waits for the player, then 0 yes, 1 no
+ASK, INN = 0xF0, 0xAD                    # the commands with a question
+FIGHTS = (0xBD, 0xE2)                    # the commands with a fight
+RANDOM = (0xC0C292, bytes.fromhex("202b4f"))        # F1's handler: JSR for a random byte
+END = (0xC0A31C, bytes.fromhex("a553f038"))         # where the game ends an event: LDA $53 / BEQ
 # the RAM a record keeps of the start and the end: (address, bytes)
 WINDOWS = ((PAGE + 0x40, 0xA0),          # the field's own: the picture's registers, the party shown, the event pointer
            (0x0500, 0x140),              # the party's four slots
            (0x0AD4, 0x30),               # the map, the vehicles, the timer
            (0x1477, 0x280),              # the map's 32 objects
            (0x1690, 0x20))               # the mask over the picture
+
+
+SPARE = 96                               # bytes behind the new game's event for the job's own commands and _ends
+
+
+class Play(namedtuple("Play", "event answers gil draw", defaults=((), None, None))):
+    """One way to play an event. answers: what the party answers, in order (0 the first answer, or the name asked for; 1 the
+    other), 0 where the list is over. gil: what it has (None: a new game's). draw: the number every random draw gives
+    (None: the game's own)."""
+
+    def tag(self):
+        """What tells it from the plain play of its event, in a file's name and a finding's key."""
+        return "".join((self.answers and "-a" + "".join(map(str, self.answers)) or "", f"-g{self.gil}" if self.gil else "",
+                        "" if self.draw is None else f"-d{self.draw}"))
+
+    def words(self):
+        return "; ".join(t for t in (self.answers and "answers " + ", ".join(("yes", "no")[a] for a in self.answers),
+                                     self.gil and f"with {self.gil} gil",
+                                     self.draw is not None and f"each random draw {self.draw}") if t)
+
+
+def _patch(rom, place, new):
+    """New bytes over the code at place (address, what stands there), which has to be the game's own."""
+    at, old = place[0] & 0x3FFFFF, place[1]
+    if rom[at:at + len(old)] != old:
+        raise RuntimeError(f"the ROM's code at {place[0]:06X} isn't the game's own: the recorder can't be put there")
+    rom[at:at + len(new)] = new
 
 
 class Rom:
@@ -73,8 +119,9 @@ class Rom:
         self.rom = bytearray(image)
         self.ptr = EV.hirom(EV.TABLES["eventScriptPtrs"]) + 3 * EV.NEW_GAME_EVENT
         self.intro = self._script(self._event_at(EV.NEW_GAME_EVENT))
-        self.free = self._free(len(self.intro) + 64)
+        self.free = self._free(len(self.intro) + SPARE)
         self.marker = self._marker()
+        self.name = self._name()
 
     def _event_at(self, e):
         table = self.EV.hirom(self.EV.TABLES["eventScriptPtrs"])
@@ -117,9 +164,19 @@ class Rom:
                 return b
         raise RuntimeError("no free event flag for the marker")
 
+    def _name(self):
+        """(the RAM of the name the mod's own command compares, the letters it wants), or None: no such command."""
+        import ff5_mod_code as MC
+        code = next((int(k, 16) for k, v in self.seed.dl["ops"].items() if v["name"] == "name_check"), None)
+        asked = code is not None and MC.name_asked(bytes(self.rom), code)
+        if not asked:
+            return None
+        at = self.EV.hirom(asked["text"])
+        return asked["ram"], bytes(self.rom[at:at + asked["letters"]])
+
     def base(self):
         """What a worker process needs to make the scratch ROMs (it has no port)."""
-        return Base(bytes(self.rom), self.ptr, self.intro, self.free, self.marker)
+        return Base(bytes(self.rom), self.ptr, self.intro, self.free, self.marker, self.name)
 
     def scratch(self, event, m, x, y):
         return self.base().scratch(event, m, x, y)
@@ -128,8 +185,8 @@ class Rom:
 class Base:
     """A ROM image and where its scratch event goes."""
 
-    def __init__(self, rom, ptr, intro, free, marker):
-        self.rom, self.ptr, self.intro, self.free, self.marker = rom, ptr, intro, free, marker
+    def __init__(self, rom, ptr, intro, free, marker, name=None):
+        self.rom, self.ptr, self.intro, self.free, self.marker, self.name = rom, ptr, intro, free, marker, name
         self.boot = None                 # boot(): (the core's state, the step it was taken at)
 
     def scratch(self, event, m, x, y):
@@ -138,16 +195,27 @@ class Base:
         hi = self.marker - 256
         script = (self.intro + bytes((0xE0, m & 0xFF, m >> 8, (x & 0x3F) | 0x80, y & 0x3F, 0)) + bytes((0xA4, hi, 0x71))
                   + (b"" if event is None else bytes((0xCD, event & 0xFF, event >> 8, 0xA5, hi, 0x71))) + b"\xFF")
-        assert len(script) <= len(self.intro) + 64
+        at, end = self.free + len(script) + 8, self._ends()       # (8: a start's own scratch event has a wait more)
+        assert at + len(end) <= self.free + len(self.intro) + SPARE
         rom = bytearray(self.rom)
         rom[self.free:self.free + len(script)] = script
+        rom[at:at + len(end)] = end
         addr = 0xC00000 + self.free
         rom[self.ptr:self.ptr + 3] = addr.to_bytes(3, "little")
+        _patch(rom, END, b"\x5C" + (0xC00000 + at).to_bytes(3, "little"))
         return rom
+
+    def _ends(self):
+        """The code run where the game ends an event: the marker cleared, then on as the game does."""
+        ram = (0x7E0000 + FLAGS + (self.marker >> 3)).to_bytes(3, "little")
+        go = lambda a: b"\x5C" + a.to_bytes(3, "little")                        # noqa: E731  (JML)
+        clear = b"\xAF" + ram + bytes((0x29, ~(1 << (self.marker & 7)) & 0xFF)) + b"\x8F" + ram
+        code, old = END
+        return clear + old[:2] + b"\xF0\x04" + go(code + 4) + go(code + 4 + old[3])
 
     def own_event(self, pc):
         """Whether the running event's address lies in the scratch event."""
-        return 0xC00000 + self.free <= pc < 0xC00000 + self.free + len(self.intro) + 64
+        return 0xC00000 + self.free <= pc < 0xC00000 + self.free + len(self.intro) + SPARE
 
 
 def _bits(game):
@@ -225,12 +293,57 @@ def window(text):
     return out
 
 
-def record(rom, event, m, x, y, budget=BUDGET, noise=frozenset(), log=None):
-    """One event's record on the SNES -> {"start_bits": hex, "trace": [...], "frames": n, "ram": {"start", "end",
-    "after"}}. rom: a Rom, or its Base (a worker's)."""
+def over(seed):
+    """{place in the package's code}: the commands where the game itself is over (the credits, a game over)."""
+    ev = Events(seed)
+    wanted = {(0xB6, ev.EV.CREDITS), (0xBF, 0)}
+    return {c.pos for e in range(1, len(seed.events)) for c in ev.cmds(e) if c.args and (c.op, c.args[0]) in wanted}
+
+
+class Hands:
+    """The player's: which button is down each frame, by what the game shows. asked: the answers given so far."""
+    NAME_KEYS = {30: "right", 40: "right", 50: "a"}         # the name screen's "End", from where its cursor starts
+    NAME_AT = 25                                            # (the screen is up, no key pressed yet)
+
+    def __init__(self, base, rom, answers):
+        self.base, self.rom, self.answers, self.asked = base, rom, answers, []
+        self.waits, self.menu = False, 0
+
+    def _answer(self):
+        k = len(self.asked)
+        self.asked.append(self.answers[k] if k < len(self.answers) else 0)
+        return self.asked[-1]
+
+    def button(self, game, frame, op):
+        """The button to hold for the next frame, or None. op: the command that runs."""
+        menu = game.rd(NMI_BANK) == MENU_BANK and game.rd(MENU)
+        self.menu = self.menu + 1 if menu else 0
+        if menu == NAME_MENU:
+            if self.menu == self.NAME_AT and self.base.name and self._answer() == 0:
+                at, letters = self.base.name
+                for k, c in enumerate(letters):
+                    game.wr(at + k, c)
+            return next((b for f, b in self.NAME_KEYS.items() if f <= self.menu % 60 < f + 4), None)
+        waits = not menu and op in (ASK, INN) and bool(game.rd(QUESTION) & 0x80)
+        if waits and not self.waits:
+            self._answer()
+        self.waits = waits
+        if (frame // 6) % 2:
+            return None
+        return "b" if menu == SHOP_MENU or waits and self.asked[-1] else "a"
+
+
+def record(rom, event, m, x, y, budget=BUDGET, log=None, answers=(), gil=None, draw=None):
+    """One event's record on the SNES -> {"start_bits": hex, "trace": [...], "frames": n, "asked": [...], "ram": {"start",
+    "end", "after"}}. rom: a Rom, or its Base (a worker's); answers, gil, draw: Play's."""
     base = rom if isinstance(rom, Base) else rom.base()
-    game = _open(base.scratch(event, m, x, y))
-    trace, start_bits, frames, ram = [], None, 0, {}
+    image = base.scratch(event, m, x, y)
+    if draw is not None:
+        _patch(image, RANDOM, bytes((0xA9, draw, 0xEA)))            # LDA #draw / NOP
+    final = {(0xB6, _kit().CREDITS), (0xBF, 0)}
+    game = _open(image)
+    trace, start_bits, frames, ram, stopped = [], None, 0, {}, None
+    hands = Hands(base, image, answers)
     try:
         if base.boot:
             state, first = base.boot
@@ -243,17 +356,30 @@ def record(rom, event, m, x, y, budget=BUDGET, noise=frozenset(), log=None):
         if not begun:
             return {"trace": ["no start"], "frames": 0, "start_bits": None}
         marker = base.marker
+        if gil is not None:
+            for k in range(3):
+                game.wr(GIL + k, gil >> 8 * k)
         bits = _bits(game)
         start_bits = bits.hex()
         ram["start"] = windows(game.ram)
         where = (game.rd16(MAP) & 0x3FF, game.rd(CELL), game.rd(CELL + 1))
         data = bytes(game.ram[DATA[0]:DATA[1]])
         probe = {a: game.rd(a) for a in (log or ())}
-        fought = False
-        while frames < budget:
-            press = (frames // 6) % 2 == 0
-            if press:
-                game.press("a")
+        fought, last, still = False, None, 0
+        while True:
+            pc = game.rd16(EVENT_PC) | game.rd(EVENT_PC + 2) << 16
+            op, arg = image[pc & 0x3FFFFF], image[(pc & 0x3FFFFF) + 1]
+            still = still + 1 if (pc, fought) == last else 0
+            last = (pc, fought)
+            if (op, arg) in final:
+                trace.append("over")
+                break
+            if frames >= budget or still >= STILL:
+                trace.append("stuck")
+                stopped = {"at": pc, "op": op, "menu": game.rd(MENU) if game.rd(NMI_BANK) == MENU_BANK else None}
+                break
+            if (press := hands.button(game, frames, op)):
+                game.press(press)
             game.run(1)
             game.release()
             frames += 1
@@ -270,7 +396,7 @@ def record(rom, event, m, x, y, budget=BUDGET, noise=frozenset(), log=None):
                 if v != probe[a]:
                     trace.append(f"probe f{frames} {a:04X} {probe[a]:02X}->{v:02X}")
                     probe[a] = v
-            fighting = game.rd(NMI_BANK) == BATTLE_BANK
+            fighting = game.rd(NMI_BANK) == BATTLE_BANK and op in FIGHTS       # (the bank draws a scene of its own too)
             if fighting and not fought:
                 trace.append(f"battle {game.rd16(FORMATION)}")
             fought = fighting
@@ -279,8 +405,6 @@ def record(rom, event, m, x, y, budget=BUDGET, noise=frozenset(), log=None):
                     if game.rd(a) | game.rd(a + 1):
                         game.wr(a, 0)
                         game.wr(a + 1, 0)
-        else:
-            trace.append("stuck")
         trace += gains(data, bytes(game.ram[DATA[0]:DATA[1]]))
         w2 = (game.rd16(MAP) & 0x3FF, game.rd(CELL), game.rd(CELL + 1))
         if w2 != where:
@@ -290,7 +414,8 @@ def record(rom, event, m, x, y, budget=BUDGET, noise=frozenset(), log=None):
         ram["after"] = windows(game.ram)
     finally:
         game.close()
-    return {"start_bits": start_bits, "trace": trace, "frames": frames, "ram": ram}
+    out = {"start_bits": start_bits, "trace": trace, "frames": frames, "asked": hands.asked, "ram": ram}
+    return dict(out, stopped=stopped) if stopped else out
 
 
 # the party's data ($0500-$0A13) a reward lands in; the rest (HP, EXP, the clock) a fight or a frame changes too
@@ -393,6 +518,20 @@ class Facts:
                 self.worlds[r["id"]] = (m, r["dx"], r["dy"])
         self.at = {a: e for e, a in enumerate(seed.events) if a is not None}
         self.time_up = {name: e for e, name in EV.TIME_UP.items()}
+
+    def timer_scripts(self):
+        """{event: script}: the timer events this port leaves to a script of the remaster's own."""
+        names = {o["operands"]["sValues"][0] for row in (self.seed.pkg.get("pr_ops") or {}).values() for o in row.get("ops") or ()
+                 if o["mnemonic"] == "SetTimer"}
+        return {self.time_up[n]: n for n in names if n in self.time_up}
+
+    def by_script(self, name):
+        """What stands for the VM's run of such an event: the script, as far as it can be read. The game is over ("over") when
+        that is how its copy in every room of the port's ends."""
+        rooms = {r["name"] for m in self.seed.owned for r in (self.seed.pkg["maps"].get(str(m)) or {}).get("rooms", [])}
+        docs = {r: self.seed.json_file(*self.seed.room_rel(r), f"{name}.json") for r in sorted(rooms)}
+        on = [r for r, doc in docs.items() if doc and not any(self.EV.GAME_OVER in m["operands"]["sValues"] for m in doc["Mnemonics"])]
+        return {"trace": [f"script {name} in {r}" for r in on] or ["over"], "error": None, "running": False, "acts": None}
 
     def is_party(self, obj):
         return obj == self.EV.PARTY
@@ -509,4 +648,6 @@ def event_key(seed, event, m):
     h = hashlib.sha256(json.dumps([seed.info.get("base"), m, gives] + ([fights] if fights else [])).encode())
     for e in sorted(ev.calls(event)):
         h.update(ev.bytes_of(e))
+    if any(e != event and ev.calls(e) == ev.calls(event) for e in ev.calls(event)):
+        h.update(ev.bytes_of(event))        # (two that start each other hold the same events: which of them it is)
     return h.hexdigest()[:20]

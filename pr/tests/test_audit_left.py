@@ -16,6 +16,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "tools"))
 from audit import compare, gate, left, snes_ff5  # noqa: E402
+from audit.snes_ff5 import Play  # noqa: E402
 import ff5_events as EV  # noqa: E402
 
 PARTY = (0, 1, 2, 3)                # Bartz, Lenna, Galuf, Faris
@@ -124,8 +125,8 @@ class Left(unittest.TestCase):
                 records[e]["trace"].append(f"map {m} 8 8")
                 runs[e]["trace"].append(f"warp {m} 8 8")
         with mock.patch.object(compare, "jobs", lambda seed: jobs), \
-                mock.patch.object(compare, "snes_records", lambda *a, **k: (records, 500)), \
-                mock.patch.object(compare, "vm_records", lambda *a, **k: runs), \
+                mock.patch.object(compare, "snes_records", lambda *a, **k: ({Play(e): r for e, r in records.items()}, 500)), \
+                mock.patch.object(compare, "vm_records", lambda *a, **k: {Play(e): r for e, r in runs.items()}), \
                 mock.patch.object(snes_ff5, "event_key", lambda seed, e, m: f"e{e}"):
             return compare.run(self.seed, self.image(), work=self.tmp)
 

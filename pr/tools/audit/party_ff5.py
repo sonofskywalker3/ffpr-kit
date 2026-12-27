@@ -418,10 +418,10 @@ def _base(folder, vanilla, image, lead):
     if folder not in _BASES:
         with open(image, "rb") as f:
             rom = snes.Rom(Port(folder, vanilla), f.read())
-        plain = _BASES[folder] = snes.Base(bytes(rom.rom), rom.ptr, rom.intro, rom._free(len(rom.intro) + ROOM), rom.marker)
+        plain = _BASES[folder] = snes.Base(bytes(rom.rom), rom.ptr, rom.intro, rom._free(len(rom.intro) + ROOM), rom.marker, rom.name)
         snes.boot(plain)
     plain = _BASES[folder]
-    out = Base(plain.rom, plain.ptr, plain.intro + lead, plain.free, plain.marker)
+    out = Base(plain.rom, plain.ptr, plain.intro + lead, plain.free, plain.marker, plain.name)
     out.boot = plain.boot
     return out
 

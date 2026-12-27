@@ -34,7 +34,7 @@ why).
 | `native` | event-VM ports | a scene, reward or trigger of the remaster's that still runs beside the mod's events |
 | `rooms` | event-VM ports | an SNES map the player can get to that no PR room stands for; a warp with no arrival, or one on another cell; a PR door that leads elsewhere than its SNES exit |
 | `rewards` | event-VM ports | a reward slot nothing gives, or that two things give |
-| `compare` (`snes`) | FF V event-VM ports | every event a player can start, run on the SNES and on the port's VM: flags, map, fights, gil and rewards that differ, and what the event leaves behind it (`left-*`: party, vehicles, timer, who is hidden, a dark picture) |
+| `compare` (`snes`) | FF V event-VM ports | every event a trigger, a timer or an item starts, every way it can go, run on the SNES and on the port's VM: flags, map, fights, gil, rewards, questions and a game that is over that differ, what the event leaves behind it (`left-*`: party, vehicles, timer, who is hidden, a dark picture), and an event nobody could compare (`unrecorded`) |
 | `lasting` (part of `compare`) | the same | such a state that only a later event takes back, and a way for the player to get out with it still on that the SNES doesn't have |
 
 `columns` and `native` report candidates: a porter or a mod may leave something on purpose. `compare` reports facts
@@ -59,6 +59,30 @@ down: `subtract_steps` 0).
 log); `open_port(folder)` returns a `model.Port`, with `under=[...]` for a randomizer's static part. `ff6.make_port`
 ports a fixed FF VI mod and writes what `columns` reads. The profiles in the mod repositories are the examples:
 `cd_audit.py` (Career Day), `wc_audit.py`, `bc_audit.py`, `bnw_audit.py`, `ted_port_audit.py`.
+
+## Every way an event goes
+
+The recorder plays an event as a player would, with what the event waits for given to it (`snes_ff5.Hands`), and the
+offline VM is given the same. One way to play one event is a `snes_ff5.Play`:
+
+- **answers**: a yes/no question (`F0`), an inn's offer (`AD`) and the name a mod's own command asks for (`name_check`: the name
+  it compares, or the one that is there). The first run takes the first answer to everything; the port's run says how many
+  questions came, and each is then played the other way too, with what is asked behind it.
+- **draw**: the number every random draw (`F1`) of the event gives, one play for each it can give.
+- **gil**: what the party has: a new game's, and enough for an inn that asks more.
+
+A shop is left without buying. An event runs until it ends, stands still at one command for `STILL` frames or takes `BUDGET`
+of them; one that ends the game (the credits, a game over) is `over` there. The baseline's key of a play other than the
+plain one has the play behind the event: `snes/flags/event:<digest>-a1` (answered no), `-d2` (each draw 2), `-a0-g50500`
+(yes, with 50500 gil).
+
+**An event that isn't compared fails the run**: `unrecorded`, high, with the command the SNES run stood at. First teach the
+recorder to get past it. Where it can't, play the event in the game (`walk --event N`), judge it against its own
+commands, and put the key in the baseline with why the recorder can't and what the game showed. An event with more
+than `MOST` ways is said the same way.
+
+A long shown timer is the remaster's own in FF V (`ff5_events.TIME_UP`), and its script stands in for the event: the VM's run
+isn't what plays there. That script is read instead, for the one thing those events do: the game is over at its end.
 
 ## What an event leaves behind it
 
@@ -88,7 +112,7 @@ What it can't tell, so nothing is said about it:
 
 - **The circle mask** over the picture (`$1690` on) is recorded and not compared: the port draws circles its own way.
 - **Tints** are read on the SNES; the port draws none, so each is said and doesn't count.
-- **A run that didn't finish** on the SNES (a menu, a choice, a long scene) has no end state: `unrecorded`.
+- **Every mix of answers and draws at once.** An event with two draws gets the same number for both.
 - **Where a run starts.** The recorder always starts on foot, with Bartz, Lenna, Galuf and Faris and a New Game's
   vehicles and flags. An event that takes the party's vehicle away, or one that goes by who is there, is only seen from there.
 - **Whether the remaster's commands do what the table says** (that a boarding call boards, that a black fade stays over a
@@ -116,8 +140,10 @@ change taken out of it makes the audit command end with 1.
 ### The records
 
 A record (`compare.record_path`) now also keeps the RAM the states are read from (`snes_ff5.WINDOWS`), raw, so a later reading of
-it needs no new recording. `snes_ff5.VERSION` is in the file's name (`<key>.v2.json`): a checkout with an older recorder goes
-on using its own files in the shared folder. Raise it when `WINDOWS` changes.
+it needs no new recording. `snes_ff5.VERSION` is in the file's name (`<key>.v3.json`, with the play behind the key:
+`<key>-a1.v3.json`): a checkout with an older recorder goes on using its own files in the shared folder. Raise it when `WINDOWS`
+or what the recorder does changes. `FINISHED` is the oldest version whose finished, plain plays are still good (`compare.kept`),
+so teaching the recorder more doesn't cost every event again.
 
 ## In the train
 
@@ -156,7 +182,7 @@ New Game of the port, and one case after another.
 | `look` | `native/unfired` with nothing on the cell | the room is loaded and the objects within 2 cells listed | never: the record is the evidence that nothing answers there |
 | `routed` | a `snes` difference on a routed trigger, `--event N` or `--trigger M:X,Y` | its PR object's action, or for a step trigger answered by cell one step onto the cell, from the flags the SNES run started with | the game agrees with the SNES |
 
-`--event N` plays an SNES event whether a finding names it or not (from the trigger `compare` starts it at) and
+`--event N[:ANSWERS]` plays an SNES event whether a finding names it or not (from the trigger `compare` starts it at) and
 prints what the game did beside the verdict: the way to look at one event in the game. `--trigger M:X,Y` (or
 `@FILE`, a JSON list of `[map, x, y]`) plays the trigger at that cell of SNES map M, whatever answers it, against the
 event of its case list that does the most: the proof that a trigger the port answers itself starts in the game.
@@ -208,7 +234,9 @@ one the remaster's own object took, `stuck the party can't step on the cell` a c
 
 What the walker can't do: it starts every case from a New Game's story state (or that one with another party, "Start
 states" below), so a script that needs a later state is `absent` or ends at once (the same state a ported game is in unless one of the remaster's own scenes ran); the
-party stands on the object's own cell; a question is answered with its first choice; jobs, spells and abilities
+party stands on the object's own cell; a question is answered with its first choice unless the case says otherwise (a
+finding behind another answer, or `--event 166:1`: event 166, answered no; the answer is given to the VM, the game's own
+window isn't pressed); jobs, spells and abilities
 gained by one case stay for the next (the party, the bag and the gil are put back). A scene that leaves the field in
 its own state with nothing running is `stuck the field's state is Event`, and ends at the next case's room load. `stuck the
 interpreter never let go of <script>` is a script whose end failed inside the game (FF V: nobody in the place of the one
@@ -353,6 +381,12 @@ original game's with an event that writes a flag the mod's case lists go by), ro
 One PR object can stand for several of these (an NPC and the step cell before it, story variants, neighbouring cells the
 remaster made one object). The router takes the one whose case list runs an event now, and among several the step cell
 the party stands on (`SnesEventRouter.Pick`).
+
+An object acts for the cell it stands on. Where the remaster made one object of two step triggers side by side, a step
+on the cell it doesn't stand on started nothing, or its event came a cell late, when the other had none to run (Career
+Day: nine events, among them the quake timer before the Fork Tower's last tablets). `FrontEnd.untie_beside` takes that tie away, and the cell is a
+step cell as in the table. A tie to such an object left in a package is `native/unfired`. Not where the room's own walls
+close the cell, and not for a button object with an NPC on its cell (pressed from the step cell, it starts that cell's event).
 
 An object only stands for a trigger where the player can meet it. The remaster keeps many of a room's objects on story
 layouts (`ev_*.json`) which the room's load script adds, or hides, by its own scenario flags, and a port sets none of
