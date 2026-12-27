@@ -238,6 +238,8 @@ def cases(seed, findings, evidence, jobs=None):
                 if hit:
                     add(f, "routed", hit[0]["name"], m, hit[1], [e], entry=hit[2], at=(x, y))
                     out[-1].update({k: d[k] for k in ("answers", "gil") if d.get(k)})
+                    if not d.get("answers") and any(ev.prim(c) == "name_check" for x in ev.within(e) for c in ev.cmds(x)):
+                        out[-1]["answers"] = [1]        # (the walker keeps the name offered: not the one asked for)
     for i, c in enumerate(out):
         c["id"] = f"c{i:04d}"
     return out
@@ -609,6 +611,11 @@ def unplayed(lines):
     return any(x.startswith(("error the game is held", "stuck on entering: no field map")) for x in lines)
 
 
+def cut_short(lines, records):
+    """Whether a case's event is one that ends the game (an ending runs for many minutes) and its time was up before."""
+    return bool(game_shape(lines)["stuck"]) and any("over" in rec["trace"] for rec in records.values())
+
+
 def judge(seed, case, lines, records, reads, full=None):
     """("harmless" | "confirmed", why) for one case's record. full: party_differs'."""
     g = game_shape(lines)
@@ -945,7 +952,7 @@ def _play(profile, port, workshop, machine, todo, bits, per_launch, dry, word=""
     shutil.rmtree(os.path.dirname(dest), ignore_errors=True)
     shutil.copytree(port.port, dest)
     if not dry:
-        dll = dll or host_dll(workshop, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "plugin", "PrKit"),
+        dll = os.path.abspath(dll) if dll else host_dll(workshop, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "plugin", "PrKit"),
                        os.path.join(work, "dll"))
     doc = batch(name, dest, dll or "DLL", todo, bits, per_launch, saves=os.path.join(workshop, "build", "ff5_check", "saves"), blind=blind)
     path = os.path.join(work, name + ".json")
@@ -1036,6 +1043,10 @@ def walk(profile, evidence_path, workshop, machine, image_of, cache, only=None, 
         if dry:
             continue
         reads = read_bits(port)
+        for c in [c for c in todo if c["id"] in seen and cut_short(seen[c["id"]], of[c["id"]])]:
+            del seen[c["id"]]
+            say(f"walker: {port.name}: {c['key']}: the game is over there on the SNES, and here it still ran when the case's time "
+                f"was up: no evidence either way. Play it on its own, to the title")
         done = [(c, seen[c["id"]], *judge(port, c, seen[c["id"]], of[c["id"]], reads)) for c in todo if c["id"] in seen]
         again = [d for d in done if d[0]["content"] == ""]
         for key, rows in sorted(settle_rechecks(evidence, again).items()):

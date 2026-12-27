@@ -16,7 +16,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.join(os.path.dirname(HERE), "tools"), HERE]
-from audit import compare, gate, snes_ff5  # noqa: E402
+from audit import compare, gate, snes_ff5, walker  # noqa: E402
 from audit.events import Events  # noqa: E402
 from audit.snes_ff5 import Play  # noqa: E402
 from test_audit_left import ram  # noqa: E402
@@ -284,6 +284,23 @@ class Hands(unittest.TestCase):
             self.assertEqual([k for i, k in enumerate(keys) if k and k != keys[i - 1]], ["right", "right", "a"])
             self.assertEqual(bytes(g.ram[0x0990:0x0996]), letters)
             self.assertEqual(h.asked, [len(answers)])
+
+
+class InTheGame(unittest.TestCase):
+    """The walker plays an event the way it is asked to."""
+
+    def test_the_answers_go_in_before_the_case_and_out_after_it(self):
+        self.assertEqual([walker.event_play(t) for t in ("67", "67:1", "67:0,1")], [Play(67), Play(67, (1,)), Play(67, (0, 1))])
+        case = {"id": "c0000", "key": "k", "kind": "routed", "room": "R", "map": 5, "point": 1, "snes_map": CASTLE, "target": "e1", "events": [ASK]}
+        steps = lambda **more: walker.batch("b", "P", "D", [dict(case, **more)], {})["runs"][0]["requests"][1]["steps"]     # noqa: E731
+        self.assertEqual([s.split()[:3] for s in (steps(answers=[1, 0])[0], steps(answers=[1, 0])[-1])],
+                         [["snesev", "answer", "1"], ["snesev", "answer"]])
+        self.assertFalse([s for s in steps() if s.startswith("snesev answer")])
+        self.assertEqual(walker.case_plays(dict(case, answers=[1])), {ASK: Play(ASK, (1,))})
+
+    def test_an_ending_the_time_was_too_short_for(self):
+        stuck, over, on = ["routed x", "stuck the VM's event"], {ASK: {"trace": ["over"]}}, {ASK: {"trace": ["bit +020"]}}
+        self.assertEqual([walker.cut_short(*a) for a in ((stuck, over), (stuck, on), (["routed x"], over))], [True, False, False])
 
 
 if __name__ == "__main__":
