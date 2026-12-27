@@ -91,7 +91,7 @@ namespace PrKit.Ff4
             catch (Exception e) { Hooks.WarnOnce("ff4 steal", e); }
         }
 
-        // after a blow (SnesActs)
+        // after a blow, from those it hit (SnesActs)
         internal static void Mug(OwnedCharacterData hero, int ability, IEnumerable<BattleUnitData> targets)
         {
             if (mugChance == 0 || !mugAfter.Contains(ability) || !mugGear.On(hero)) return;

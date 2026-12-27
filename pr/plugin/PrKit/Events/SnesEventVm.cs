@@ -50,6 +50,8 @@ namespace PrKit.Events
     {
         public string Name;   // pose, move, diag, or a named action (face_up, wait, show, hide, pos, back, end ...)
         public int[] Args;
+        public int Frames;    // how long it lasts, where the dialect says ("actors")
+        public bool Still;    // a step that doesn't turn whom it moves
         public override string ToString() => Args == null || Args.Length == 0 ? Name : $"{Name}({string.Join(",", Args)})";
     }
 
@@ -127,6 +129,7 @@ namespace PrKit.Events
         bool dark;                                               // a "fade_toggle" or a scene of the game's left the screen black
         bool partyHidden;                                        // the party's figure is hidden: on the next map too
         bool lost;                                               // the run's last battle was lost
+        bool still, hurries, whirls;                             // steps turn nobody; the party's are fast; it turns round and round
         SnesEventWait wait;
         SnesEventInstr waitFor;
 
@@ -148,7 +151,7 @@ namespace PrKit.Events
             wait = null; waitFor = null;
             Pc = addr; Steps = 0; Error = null; Running = true; LastDialog = -1;
             NpcList = Array.Empty<int>();
-            dark = lost = partyHidden = false;
+            dark = lost = partyHidden = still = hurries = whirls = false;
             Trace.Add("start", $"{addr:X6} map {SnesMap}");
         }
 
@@ -678,6 +681,10 @@ namespace PrKit.Events
                 case "player_control":
                     Next(ins);
                     return;
+                case "party_hurry":
+                    hurries = !hurries;
+                    Next(ins);
+                    return;
                 case "unsupported":
                     if ((Host as ISnesEventMirror)?.Mirror(this, ins) == true) Trace.Add("pr", $"{ins.Name} at {ins.Addr:X6}");
                     else Trace.Add("unsupported", $"{ins.Code:X2} {ins.Name} at {ins.Addr:X6}");
@@ -789,6 +796,7 @@ namespace PrKit.Events
                     if (d.IsParty(ins.Object)) partyHidden = d.PartyStaysHidden && name == "hide" && ins.Object == d.PartyFirst;
                     else if (d.NpcSwitchesAtLoad) State.OnMap[ins.Object] = name == "show";
                 }
+            if (ins.Prim == "actor" && ins.Actions != null && d.ActorFrames > 0) Time(ins);
             if (ins.Prim == "choice" && Answers.Count > 0)
             {
                 Choose(ins, Answers.Dequeue());
@@ -797,6 +805,27 @@ namespace PrKit.Events
             var w2 = Host.Run(this, ins);
             if (w2 != null) { wait = w2; waitFor = ins; }
             else After(ins, null);
+        }
+
+        // how long each action lasts, by whom it is about, and the party's own switches (the dialect's "actors")
+        void Time(SnesEventInstr ins)
+        {
+            var d = Dialect;
+            bool party = d.IsParty(ins.Object);
+            var npc = party || !Package.Maps.TryGetValue(SnesMap, out var room) ? null : room.Npcs.Find(n => n.Index == ins.Object - d.NpcFirst);
+            for (int i = 0; i < ins.Actions.Length; i++)
+            {
+                ref var a = ref ins.Actions[i];
+                switch (a.Name)
+                {
+                    case "walk_anim_toggle": still = !still; break;
+                    case "spin_toggle": whirls = !whirls; a.Name = "whirl"; a.Args = new[] { whirls ? 1 : 0 }; break;
+                }
+                a.Still = still && a.Name == "move";
+                a.Frames = party ? (a.Name != "move" ? 1 : hurries ? d.PartyFast : d.PartyFrames)
+                    : npc == null ? 0           // (nobody has that number here: no time either)
+                    : (d.ActorFrames >> npc.Speed) * (a.Name == "jump" || a.Name == "spin_fast" ? 2 : 1);
+            }
         }
 
         // the address past the next byte of this value from here on, or -1
@@ -922,6 +951,7 @@ namespace PrKit.Events
         {
             State.Entered(SnesMap, Dialect.MapSetKeeps);
             SnesMap = map;
+            still = hurries = false;
             State.OnMap.Clear();
             State.Entered(SnesMap, Dialect.MapSetKeeps);
         }

@@ -34,6 +34,18 @@ namespace PrKit.Events
         public bool Empty => main.Count == 0;
         public int Count => main.Count;
         public IEnumerable<Op> Main => main;
+        public Op Last => main.Count > 0 ? main[^1] : null;
+
+        // what `add` adds goes before this op of the main code
+        public void Before(Op op, Action add)
+        {
+            int n = main.Count, at = main.IndexOf(op);
+            add();
+            if (at < 0) return;
+            var added = main.GetRange(n, main.Count - n);
+            main.RemoveRange(n, added.Count);
+            main.InsertRange(at, added);
+        }
 
         public static Op Make(string mnemonic, object[] i = null, string[] s = null, double[] r = null, int kind = 1, string label = "", string comment = "") =>
             new Op { Mnemonic = mnemonic, I = i ?? Array.Empty<object>(), S = s ?? Array.Empty<string>(), R = r ?? Array.Empty<double>(), Kind = kind, Label = label, Comment = comment };
