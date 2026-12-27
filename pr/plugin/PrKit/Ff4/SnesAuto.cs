@@ -6,6 +6,7 @@ using System.Text.Json;
 using HarmonyLib;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Last.Battle;
+using Last.Data;
 using Last.Data.Master;
 using Last.Data.User;
 using Last.Management;
@@ -17,13 +18,14 @@ namespace PrKit.Ff4
 {
     // Battles that play themselves: a story fight's fighters act by a list the ROM holds, not by the player's choice
     // (03/A439, 03/A4D9). "auto" of the port's "ff4_battle":
-    //   {"<monster party>": {"acts": [{"command", "ability" or "item", "all"}..], "who": <character status>, "own": [..]}}
+    //   {"<monster party>": {"acts": [{"command", "ability" or "item", "all"}..], "who": <character status>, "own": [..],
+    //    "agility": <n>}}
     // Everyone goes through "acts" together, from the start again at its end; "who" has a list of their own. An act is for every
-    // monster, or for any one of them. Nothing is paid: no MP, no item. The monsters' turns come sixteen times as fast (03/907A),
-    // a tick apart at least.
+    // monster, or for any one of them. "agility": what everyone's own is in that battle (03/89A7), with what they wear on top.
+    // Nothing is paid: no MP, no item. The monsters' turns come sixteen times as fast (03/907A), a tick apart at least.
     public static class SnesAuto
     {
-        sealed class Script { public List<JsonElement> Acts, Own; public int Who, Next, OwnNext; }
+        sealed class Script { public List<JsonElement> Acts, Own; public int Who, Agility, Next, OwnNext; }
 
         const float MonsterPace = 16f;
         const int Gap = 5;                      // frames without the window: the next one that opens is another turn's
@@ -38,9 +40,10 @@ namespace PrKit.Ff4
         public static string Apply(Harmony h)
         {
             foreach (var p in SnesBattle.Rows("auto"))
-                scripts[p.Key] = new Script { Acts = SnesBattle.List(p.Value, "acts").ToList(), Own = SnesBattle.List(p.Value, "own").ToList(), Who = SnesBattle.Number(p.Value, "who", -1) };
+                scripts[p.Key] = new Script { Acts = SnesBattle.List(p.Value, "acts").ToList(), Own = SnesBattle.List(p.Value, "own").ToList(), Who = SnesBattle.Number(p.Value, "who", -1), Agility = SnesBattle.Number(p.Value, "agility") };
             if (scripts.Count == 0) return "none";
             BattleLifecycle.Entered += Begin;
+            BattleLifecycle.FormationReady += _ => Hasten();
             BattleLifecycle.Exited += _ => End();
             return $"{scripts.Count} battles: " + new HookGroup(h, typeof(SnesAuto), "FF IV battles that play themselves")
                 .Add(typeof(BattleCommandSelectController), "NormalUpdate", postfix: nameof(Update_Postfix))
@@ -54,6 +57,17 @@ namespace PrKit.Ff4
             if (!scripts.TryGetValue(battle?.MonsterParty?.Id ?? 0, out playing)) return;
             (playing.Next, playing.OwnNext) = (0, 0);
             Kit.Info($"[ff4battle] battle {battle.MonsterParty.Id} plays itself: {playing.Acts.Count} acts, {playing.Own.Count} of character {playing.Who}");
+        }
+
+        static void Hasten()
+        {
+            if (playing is not { Agility: > 0 }) return;
+            foreach (var u in BattleProbes.Players())
+                if (SnesActs.Hero(u)?.Parameter is PlayerCharacterParameter p)
+                {
+                    int now = FighterStats.Set(u, "Agility", FighterStats.Get(u, "Agility") + playing.Agility - p.NaturalAgility());
+                    SnesBattle.Tell(() => $"{Harness.Who(u)} has agility {now} in this battle");
+                }
         }
 
         static void End()

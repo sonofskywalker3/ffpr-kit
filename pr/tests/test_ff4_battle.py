@@ -149,12 +149,15 @@ class Vanilla(unittest.TestCase):
         from test_ff4_rows import whole
         port = whole(self.rom, self.rom)
         port.run(write=False, only=["port_spells", "port_monsters", "port_formations"])
-        got = autos(port, BattleRows(port), {"own": 14, "twin": 0x5E})
+        rows = BattleRows(port)
+        got = autos(port, rows, {"own": 14, "twin": 0x40, "agility": 70})
         self.assertEqual(sorted(map(int, got)), [236, 239, 241, 244, 246, 254, 436, 437])
         self.assertEqual([a["command"] for a in got["241"]["acts"]], [26, 1])                       # Yang: Kick, Fight
-        self.assertEqual([a["ability"] for a in got["244"]["acts"]], [port.spell_row(s) for s in (0x26, 0x1F, 0x25, 0x22, 0x2F)])
-        self.assertEqual((got["436"]["who"], len(got["436"]["acts"]), got["436"]["own"][3]),
-                         (14, 4, {"command": 18, "ability": port.spell_row(0x5E)}))
+        self.assertEqual([rows.copies[a["ability"]] for a in got["244"]["acts"]], [0x26, 0x1F, 0x25, 0x22, 0x2F])
+        cast = rows.table("ability").rows[got["244"]["acts"][0]["ability"]]
+        self.assertEqual((cast["ability_wait"], cast["use_value"]), ("0", "0"))                     # at once, for nothing
+        self.assertEqual((got["436"]["who"], got["436"]["agility"], len(got["436"]["acts"]), got["436"]["own"][3]["command"],
+                          rows.copies[got["436"]["own"][3]["ability"]]), (14, 70, 4, 18, 0x40))
         self.assertEqual(got["437"]["own"][1]["item"], port.content_of_item(0xC8))
         self.assertNotIn("own", got["244"])
 
