@@ -35,7 +35,6 @@ import functools
 import hashlib
 import json
 import os
-import shutil
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -1545,7 +1544,7 @@ def _map_script(src, like, name):
     return sc
 
 
-ROOM_EXTRAS = ("hidden_passage",)   # a package entry's files a copy of its map takes along: the roofs one walks under
+ROOM_EXTRAS = ("hidden_passage",)   # a package entry's files a copy of its map uses too: the roofs one walks under
 STEP = "109"    # map.csv subtract_steps: what a step takes off the counter in most rooms with battles
 
 
@@ -1558,8 +1557,9 @@ def counts_steps(row):
 
 
 def _register(out, group, name, map_id, script_id, like, sc, map_row, extras=(), rows=None):
-    """A new map's package.json entry, keys and master rows. extras: ROOM_EXTRAS files already written beside its
-    tilemap. rows: a dict that takes the {table: [row]} instead of the csv files under out/master/."""
+    """A new map's package.json entry, keys and master rows. extras: the ROOM_EXTRAS files of the map it copies
+    (`like`, of the same group), which its entry names where they are: they are the game's, and no mod ships them.
+    rows: a dict that takes the {table: [row]} instead of the csv files under out/master/."""
     sc_name = f"sc_map_{name[4:].lower()}"
     folder_name = name.rsplit("_", 1)[0]
     dest = os.path.join(out, group, *RES.split("/"), folder_name, name)
@@ -1574,14 +1574,13 @@ def _register(out, group, name, map_id, script_id, like, sc, map_row, extras=(),
         "name": name, "tilemap": f"{name}/tilemap", "collision": f"{name}/collision",
         "entity_default": f"{name}/entity_default", "entity": [],
         "script": [{"name": sc_name, "asset": f"{name}/{sc_name}"}], "route_instruction": [],
-        **{x: f"{name}/{x}" for x in extras}}]
+        **{x: f"{like}/{x}" for x in extras}}]
     with open(pkg_out, "w", encoding="utf-8") as f:
         f.write(json.dumps(pkg, ensure_ascii=False))
     folder = f"{RES}/{folder_name}"
     assets = [(f"{name}/tilemap", f"{folder}/{name}/tilemap"), (f"{name}/collision", f"{folder}/{name}/collision"),
               (f"{name}/entity_default", f"{folder}/{name}/entity_default"),
               (f"{name}/{sc_name}", f"{folder}/{name}/{sc_name}"), ("package", f"{folder}/package")]
-    assets += [(f"{name}/{x}", f"{folder}/{name}/{x}") for x in extras]
     add_keys(out, group, "new_maps", assets)
     maps = P.Table("map")
     row = dict(maps[int(next(r["id"] for r in maps if r["map_name"] == like))])
@@ -1629,6 +1628,24 @@ def add_layer(tm, name, water=None):
     return new
 
 
+def add_layers(tm, wanted, water=None):
+    """The tile layers a room draws on ({name: its rows of gids}), added to a PR tilemap where it has none by that name:
+    many of the game's maps leave out a layer they don't use (a cave without a CeilLayer...). water: add_layer's."""
+    have = set()
+
+    def names(ls):
+        for lay in ls:
+            if lay.get("type") == "tilelayer":
+                have.add(lay["name"])
+            names(lay.get("layers", []))
+    names(tm["layers"])
+    for n in LAYERS:
+        if n in wanted and n not in have:
+            new = add_layer(tm, n, water)
+            if new:
+                new["data"] = [v for r in wanted[n] for v in r]
+
+
 def drawn_map(tm, room, tilesets=None, far=None, water=None):
     """A PR map's tilemap document made into `room`'s: its size, layers and tilesets. far: the far and near pictures
     (imagelayers) to have in place of its own; water: the water_group() its water is drawn like."""
@@ -1644,21 +1661,14 @@ def drawn_map(tm, room, tilesets=None, far=None, water=None):
         tilesets, layers = room_tilesets(room)
     if tilesets:
         tm["tilesets"] = tilesets
-    have = set()
 
     def redo(ls):
         for lay in ls:
             if lay.get("type") == "tilelayer":
                 lay.update(_tilelayer(lay, layers.get(lay["name"]) or [[0] * room.width for _ in range(room.height)]))
-                have.add(lay["name"])
             redo(lay.get("layers", []))
     redo(tm["layers"])
-    # every layer the room draws, even where the map has none (a cave without a CeilLayer...)
-    for n in LAYERS:
-        if n not in have and any(any(r) for r in layers.get(n, [])):
-            new = add_layer(tm, n, water)
-            if new:
-                new["data"] = [v for r in layers[n] for v in r]
+    add_layers(tm, {n: layers[n] for n in LAYERS if any(any(r) for r in layers.get(n, []))}, water)
     return tm
 
 
@@ -1777,36 +1787,33 @@ def clone_map(out, src_pr, name, map_id, script_id, objects, map_row=None, patch
         with open(os.path.join(dest, fname), "w", encoding="utf-8") as f:
             json.dump(doc, f, ensure_ascii=False)
     extras = [x for x in ROOM_EXTRAS if os.path.exists(os.path.join(src, x + ".json"))]
-    for x in extras:
-        shutil.copyfile(os.path.join(src, x + ".json"), os.path.join(dest, x + ".json"))
     return _register(out, group, name, map_id, script_id, src_pr, _map_script(src, src_pr, name), map_row, extras, rows)
+
+
+def with_atlases(tilesets, patch, group):
+    """A PR map's "tilesets" with those of the map group's atlases that a patch ({cell: (refs stack, collision)}) draws from
+    and the map lacks."""
+    out = list(tilesets or ())
+    for name in sorted({r[0] for refs, _ in patch.values() for r in refs if r} - {atlas_of(ts) for ts in out}):
+        entry = _group_entry(name, group) if group else None
+        if entry is not None:
+            out.append(dict(copy.deepcopy(entry), firstgid=max(t["firstgid"] + t["tilecount"] for t in out)))
+    return out
 
 
 def _put_patch(tm, coll, patch, group=None, level="GroundObject", water=None):
     """Cells of a PR tilemap and its collision redrawn: {(x, y): (refs stack, collision)}. An atlas of the map's
-    group the map didn't use joins its "tilesets"; a ref on any other keeps the map's tile on that layer.
+    group the map didn't use joins its "tilesets"; a ref on any other keeps the map's tile on that layer. A layer the
+    map left out is added when the patch draws on it.
     A room the game made for a scene alone has no collision layer: a patch that opens floor there gives it one, all
     wall but for the patch, on the level its doors and arrivals are on (`level`: object_layer). water: the
     water_group() that new water in a map without any is drawn like."""
+    tm["tilesets"] = with_atlases(tm["tilesets"], patch, group)
     first = {atlas_of(ts): ts["firstgid"] for ts in tm["tilesets"]}
-    for name in sorted({r[0] for refs, _ in patch.values() for r in refs if r} - set(first)):
-        entry = _group_entry(name, group) if group else None
-        if entry is None:
-            continue
-        entry = dict(copy.deepcopy(entry), firstgid=max(t["firstgid"] + t["tilecount"] for t in tm["tilesets"]))
-        tm["tilesets"].append(entry)
-        first[name] = entry["firstgid"]
     W = tm["width"]
-    have = set()
-
-    def named(ls):
-        for lay in ls:
-            have.add(lay["name"])
-            named(lay.get("layers", []))
-    named(tm["layers"])
-    for i, n in enumerate(LAYERS):
-        if n in WATER and n not in have and any(refs[i] and refs[i][0] in first for refs, _ in patch.values()):
-            add_layer(tm, n, water)
+    empty = [[0] * W for _ in range(tm["height"])]
+    add_layers(tm, {n: empty for i, n in enumerate(LAYERS) if any(refs[i] and refs[i][0] in first for refs, _ in patch.values())},
+               water)
 
     def put(ls):
         for lay in ls:

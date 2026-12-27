@@ -1154,6 +1154,8 @@ class UnpairedRoom(unittest.TestCase):
             place = staticmethod(lambda m: f"SNES map {m}")
             rooms = staticmethod(lambda: {1: "Alone", 2: "Unpaired"})
             snes_maps_of = staticmethod(lambda: {"Alone": [(7, {"dx": 0, "dy": 0})]})
+            doors = [{"type": 3, "props": {"map_id": 2}}]
+            room_objects = classmethod(lambda cls, room: cls.doors if room == "Alone" else [])
         o = {"layer": "ev_a", "type": 2, "name": "fight", "x": 3, "y": 4, "props": {"entity_id": 9, "script_id": 5}}
         script = NS(reads=set(), ported=False, sets=lambda: [], summary=lambda: "starts battle 1", effects=[])
         rooms = NS(room=lambda room: (None, [o], []), run_object=lambda room, obj: script, names={5: "sc"})
@@ -1161,6 +1163,11 @@ class UnpairedRoom(unittest.TestCase):
             got, _sets = native.live(Seed, rooms)
         self.assertEqual([f["key"] for f in got], ["native/live-reward/Unpaired:ev_a:e9"])
         self.assertIn("No SNES map is known to be this room", got[0]["text"])
+        self.assertEqual(got[0]["severity"], "high")
+        Seed.doors = []
+        with mock.patch.object(native, "weight", lambda r: r and "reward"):
+            got, _sets = native.live(Seed, rooms)
+        self.assertEqual(got[0]["severity"], "info", "nothing leads into it")
 
 
 class LoadsAs(unittest.TestCase):

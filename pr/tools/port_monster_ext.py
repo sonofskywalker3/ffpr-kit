@@ -234,6 +234,7 @@ def port(van, mod, tables, encounters, messages, out_dir, log, profile=None):
         return {}
     import port as PT
     import port_resist as R
+    import port_special_looks
     import port_specials as SP
     import groups as G
     import snes_ai as A
@@ -311,6 +312,8 @@ def port(van, mod, tables, encounters, messages, out_dir, log, profile=None):
         # its special attack: an ability of its own, from the SNES byte (port_specials.build), named
         special = None
         donor = special_templates.get(e)
+        if donor is None and specials.get(tmpl) is None and "specials" in SP.ROM_BITS and SP.build(raw[31]):
+            donor = SP.plain_special()   # its look's monster has none in the PR: its special was a plain Fight
         src = donor if donor is not None else specials.get(tmpl)
         if donor is not None and (donor not in ab.rows or donor not in content4):
             raise ValueError(f"monster {e}: invalid special donor ability {donor}")
@@ -329,6 +332,9 @@ def port(van, mod, tables, encounters, messages, out_dir, log, profile=None):
                 if donor is not None and funcs & SP.DAMAGE:
                     arow["process_prog"] = "multiply"
                     arow["data_a"] = str(round(100 * mult))
+            effect = port_special_looks.effect_of(mod, e)
+            if effect is not None:
+                arow["battle_effect_asset_id"] = str(effect)
             ab.rows[aid] = arow
             changed["ability"].add(aid)
             crow = content4.get(src)
