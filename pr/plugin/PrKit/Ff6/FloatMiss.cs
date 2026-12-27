@@ -43,7 +43,7 @@ namespace PrKit.Ff6
             enabled = active ?? (() => true);
             if (modTag != null) tag = modTag + " float miss:";
             Applied = Hooks.Patch(h, typeof(CalcControllerSpecialConditions), "IsForceMissAbilityForLeviteto", typeof(FloatMiss),
-                prefix: nameof(Check_Prefix), finalizer: nameof(Check_Finalizer));
+                prefix: nameof(Check_Hook), finalizer: nameof(Check_Finalizer));
             if (Applied) BattleActionEvents.Observe(h, ActStarting, null);
             Harness.Register("floatmiss", _ => Report(), "floatmiss: the abilities that miss a floating target (the game's list and the mod's)");
         }
@@ -80,27 +80,39 @@ namespace PrKit.Ff6
         // acts run one at a time and each starts through InitActionState, which resets this
         static bool AllTargetsFloat() => allFloatAct != IntPtr.Zero;
 
-        public static bool Check_Prefix(Ability ability, ref bool __result, out Il2CppStructArray<int> __state)
+        // the patch: C2/432B's exception first (the game's check is skipped: no miss), else the mod's list
+        public static bool Check_Hook(Ability ability, ref bool __result, out Il2CppStructArray<int> __state)
         {
             __state = null;
             try
             {
-                if (!enabled()) return true;
-                if (ability != null && AllTargetsFloat() && ModListHas(ability.Id))
+                if (enabled() && ability != null && AllTargetsFloat() && ModListHas(ability.Id))
                 {
                     __result = false;
                     if (AllFloatHits++ < 3)
                         Kit.Info($"{tag} ability {ability.Id}: every target floats, so all are hit (SNES C2/432B)");
                     return false;
                 }
+            }
+            catch (Exception e) { Hooks.WarnOnce("FloatMiss.all", e); }
+            Check_Prefix(out __state);
+            return true;
+        }
+
+        // the mod's list in the game's place for one check (also called by mods' self-tests)
+        public static void Check_Prefix(out Il2CppStructArray<int> __state)
+        {
+            __state = null;
+            try
+            {
+                if (!enabled()) return;
                 var game = CalcControllerSpecialConditions.ForceMissAbilityIdsForLeviteto;
                 if (modList == null) modList = Build(game);
-                if (game != null && game.Pointer == modList.Pointer) return true;
+                if (game != null && game.Pointer == modList.Pointer) return;
                 __state = game;
                 CalcControllerSpecialConditions.ForceMissAbilityIdsForLeviteto = modList;
             }
             catch (Exception e) { Hooks.WarnOnce("FloatMiss", e); }
-            return true;
         }
 
         static bool ModListHas(int id)
