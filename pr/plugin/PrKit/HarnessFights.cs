@@ -50,7 +50,7 @@ namespace PrKit
 
         sealed class Fight
         {
-            public int N, Party, Acts, Down, All, Hp = -1;
+            public int N, Party, Acts, ActsThen, Down, All, Hp = -1;
             public string End = "None", Phase = "", Case = "";
             public float Began, Game, StillNow, Still, Said, HurtAt;
             public bool Over, Held, NoBlows;
@@ -67,10 +67,12 @@ namespace PrKit
         }
 
         const float FormSettle = 1f;        // game seconds a new line-up has to appear before it is written down
-        const float Unhurt = 20f;           // game seconds of blows that hurt nobody before the party hits everybody
+        const float Unhurt = 40f;           // game seconds of blows that hurt nobody before the party hits everybody
         const float SlideIn = 12f;          // ... a monster may take to slide into the picture the first time
         const float RaiseShown = 12f;       // ... a monster raised in battle may stand undrawn (its HP is back before its raise is shown)
-        const float Between = 4f;           // ... between two of those attacks in a battle fought without blows
+        const float Between = 4f;           // ... between two of those attacks in a battle fought without blows, once somebody else has acted
+        const float Alone = 20f;            // ... and when nobody has: each attack takes the front of the queue, and a monster that is down
+                                            // falls (or takes its next form) in a turn of its own
         const int Misses = 3;               // so many of those attacks, and the rest of the battle is fought without blows
         static bool on, auto, flee, registered;
         static int count;
@@ -249,8 +251,10 @@ namespace PrKit
             var foes = units.Where(u => (u?.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 0) > 0).ToArray();
             int hp = foes.Sum(u => u.BattleUnitDataInfo.Parameter.CurrentHP);
             if (hp != f.Hp && !f.NoBlows) { f.Hp = hp; f.HurtAt = f.Game; }
-            if (f.Game - f.HurtAt < (f.NoBlows ? Between : Unhurt) || foes.Length == 0) return;
+            bool falling = units.Any(u => (u?.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 9) <= 1 && (u?.BattleUnitDataInfo?.Parameter?.ConfirmedMaxHp() ?? 0) > 1);
+            if (f.Game - f.HurtAt < (!f.NoBlows ? Unhurt : f.Acts != f.ActsThen && !falling ? Between : Alone) || foes.Length == 0) return;
             f.HurtAt = f.Game;
+            f.ActsThen = f.Acts;
             var who = (battle.GetPlayerUnits() ?? new BattlePlayerData[0]).FirstOrDefault(u => (u?.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 0) > 0);
             bool done = false;
             if (who != null) HitAll(battle, who, foes, ref done);
