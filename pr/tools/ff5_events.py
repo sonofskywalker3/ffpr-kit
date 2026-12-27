@@ -247,8 +247,10 @@ EXT_ROWS = {
 INC_PTR = 0xA628
 
 DIRS = ["up", "right", "down", "left"]
-# party actions (00-6F) and object actions (80-9F's operand): 01-04 move one cell; the rest are poses and effects
+# party actions (00-6F) and object actions (80-9F's operand): 01-04 move one cell; 06 makes the object's next step a leap of
+# two cells (05 only lifts the figure on its way: one cell as ever); the rest are poses and effects
 ACTIONS = [[]] + [["move", d, 1] for d in range(4)] + [["pose", k] for k in range(5, 0x70)]
+ACTIONS[0x06] = ["leap"]
 ACTIONS[0x09] = ["show"]
 ACTIONS[0x0A] = ["hide"]
 

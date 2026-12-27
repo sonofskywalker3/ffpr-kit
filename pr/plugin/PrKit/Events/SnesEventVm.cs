@@ -125,6 +125,7 @@ namespace PrKit.Events
         public Action<int> Said;
         readonly Stack<Frame> stack = new Stack<Frame>();
         readonly HashSet<int> toggledOff = new HashSet<int>();   // objects a "toggle" action hid in this run
+        readonly HashSet<int> leaping = new HashSet<int>();      // objects whose next step covers two cells ("leap")
         public Action<int> Began;             // an event begins, by its number: a trigger's, or one another event calls
         bool dark;                                               // a "fade_toggle" faded the screen out
         SnesEventWait wait;
@@ -150,6 +151,7 @@ namespace PrKit.Events
             Pc = addr; Steps = 0; Error = null; Running = true; LastDialog = -1;
             NpcList = Array.Empty<int>();
             toggledOff.Clear();
+            leaping.Clear();
             dark = false;
             Trace.Add("start", $"{addr:X6} map {SnesMap}");
         }
@@ -749,6 +751,9 @@ namespace PrKit.Events
                         if (!hide) toggledOff.Remove(ins.Object);
                         ins.Actions[i] = new SnesEventAction { Name = hide ? "hide" : "show", Args = Array.Empty<int>() };
                     }
+                    else if (ins.Actions[i].Name == "leap") leaping.Add(ins.Object);
+                    else if (ins.Actions[i].Name == "move" && ins.Actions[i].Args.Length > 1 && leaping.Remove(ins.Object))
+                        ins.Actions[i] = new SnesEventAction { Name = "move", Args = new[] { ins.Actions[i].Args[0], ins.Actions[i].Args[1] + 1 } };
             if (ins.Prim == "choice" && Answers.Count > 0)
             {
                 Choose(ins, Answers.Dequeue());

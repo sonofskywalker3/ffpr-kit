@@ -62,7 +62,7 @@ namespace PrKit.Events
     // One-byte actor commands (a game whose event code moves an object with one byte: object in the high bits, action in
     // the low): codes First..Last; object = code >> ObjShift, action = code & ActionMask, named by the object's own table
     // (Tables[object], else Tables[-1]): [name, args...] in the forms SnesEventPrHost's actors read (move dir n, face_up,
-    // show, hide, toggle ...).
+    // show, hide, toggle, leap: the object's next step covers one cell more ...).
     public sealed class SnesEventByteActions
     {
         public int First = -1, Last = -1, ObjShift = 4, ActionMask = 0x0F, ObjAdd;
