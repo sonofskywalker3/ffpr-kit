@@ -117,6 +117,7 @@ namespace PrKit.Ff6
             h.Patch(cad, prefix: new HarmonyMethod(typeof(SnesAiHost), nameof(CreateActData_Prefix)) { priority = Priority.First },
                 postfix: new HarmonyMethod(typeof(SnesAiHost), nameof(CaptureActLines_Postfix)));
             PatchTargets(h);   // a planned act keeps its script's targets (SnesAiTargets.cs)
+            PatchPossession(h);   // the possession ends with its script's victim (SnesAiHostOwnCasts.cs)
             var vm = AccessTools.Method(t, "ViewMes");
             if (vm != null) h.Patch(vm,
                 prefix: new HarmonyMethod(typeof(SnesAiHost), nameof(ViewMes_Prefix)),
@@ -158,6 +159,7 @@ namespace PrKit.Ff6
             // plans and kept targets are keyed by unit and act addresses, which a new battle's units and acts
             // reuse: none of the last battle's may reach this one (SnesAiTargets.cs)
             planned.Clear();
+            victims.Clear();
             actLines.Clear();
             ClearKept();
         }
@@ -464,7 +466,7 @@ namespace PrKit.Ff6
             var owner = units[4 + slot]?.TryCast<BattleEnemyData>();
             Dictionary<int, int> attackExits = null;
             if (lineEnds != null && owner != null) D?.AttackExits.TryGetValue(snesId, out attackExits);
-            foreach (var a in acts)
+            foreach (var a in SnesAi.LastOwnCasts(acts, attack => ActsOnUser(Mod.AbilityFor(snesId, attack))))
             {
                 if (prScene && (a.Op == SnesAiOp.Attack || a.Op == SnesAiOp.Item || a.Op == SnesAiOp.Throw || a.Op == SnesAiOp.Command || a.Op == SnesAiOp.Animation))
                 {
@@ -482,7 +484,7 @@ namespace PrKit.Ff6
                             int targets = a.Targets & ~exited;
                             if (targets == 0 && a.Targets != 0)
                                 targets = SnesAi.DefaultTargets(new View(f, units), 4 + slot, a.Attack, m.Rules) & ~exited;
-                            q.Add((ab, TargetsOf(targets, units)));
+                            q.Add((ab, ActsOnUser(ab) ? OwnTarget(units[4 + slot], targets, units) : TargetsOf(targets, units)));
                             if (attackExits != null && attackExits.TryGetValue(a.Attack, out int exitSlots))
                             {
                                 exited |= exitSlots << 8;
@@ -717,6 +719,13 @@ namespace PrKit.Ff6
                 else if (f.Monsters.TryGetValue(uid, out var m) && !f.Hidden.Contains(slot))
                 {
                     acts = SnesAi.RunMain(m, 4 + slot, new View(f, units));
+                    if (D.OpeningEvents.TryGetValue(snesId, out var opening) && SnesAi.HasEvent(acts, opening))
+                    {
+                        // the PR's battle script played this turn as the fight began: only its variables are left of it
+                        if (Verbose) Log($": monster {snesId}: its opening turn was the PR's; the next one now");
+                        foreach (var a in acts.Where(x => x.Op == SnesAiOp.ChangeVar || x.Op == SnesAiOp.ChangeSwitch)) ApplyVars(f, m, a);
+                        acts = SnesAi.RunMain(m, 4 + slot, new View(f, units));
+                    }
                     var entries = new List<SnesAiAction>();
                     q = Plan(f, m, snesId, slot, acts, units, lines, entries, lineEnds);
                     if (f.Next?.Source == uid) f.Next.Lines += lines.Count;

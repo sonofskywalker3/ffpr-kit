@@ -1019,6 +1019,13 @@ unsupported); nothing is compiled any more (`sc_ai_bnw_NNN` are all shims). What
   0f/0e -> 1. In that pass the script's own entries and battle end are the PR scene's (dropped).
   Events with no PR counterpart or played by the PR's script anyway (Tunnel Armor's intro 10,
   Kefka 298's 20, Ziegfried's 13, the Whelk's 05) are skipped and logged once.
+- **A turn the PR plays as the fight begins** (profile `snes_ai_opening_events`, data `opening_events`:
+  {monster: [events]}): `sc_b_0939` shows Wrexsoul's line and has him possess someone before the first turn, so his
+  script's own first turn (event 1F and the same possession) would be a second one. Its variables are
+  kept and the next turn runs instead.
+- **Moves that act on their user** (PR range Self: Barrier Change 330, Flee 331, the possession 355):
+  the user is always the target, whatever the script aimed at before. The possession's status (Fury) ends
+  when the unit it watches dies: the one the script named, else the PR's random pick.
 - **Bosses whose PR battle script is harmless alongside BNW's AI** (profile `snes_ai_hybrid_scripts`,
   read in `tools/decomp/bosses2`): Soul Train's MagicTrainAnimStart (party pose), Doom Gaze's HP
   save, Fiend's FiendCounterAttack and Ifrit/Shiva's IfritMoveCheck (both act only on the PR AI's

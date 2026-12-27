@@ -1230,6 +1230,10 @@ def snes_ai_data(van, mod, ab, vmo, scripts, mp=None, resolver=None, battle_line
     modes = {e: {ev: m for ev, m in evs.items() if m} for e, evs in profile_setting("snes_ai_events", {}).items()}
     if any(modes.values()):
         out["event_modes"] = {e: m for e, m in modes.items() if m}
+    # battle events whose whole turn the PR's battle script plays as the fight begins ({monster: [events]}: Wrexsoul's
+    # line and first possession): the plugin goes on with the script's next turn instead of playing it again
+    if opening := profile_setting("snes_ai_opening_events", {}):
+        out["opening_events"] = opening
     # battle events with only talk the PR has no scene for: their battle dialogues' keys (the profile's key
     # format, e.g. "BTLD_{:03d}", whose text the mod's dialogue data adds), shown as the monster's
     # battle lines when its script triggers the event (the kit's SnesAiHost)
