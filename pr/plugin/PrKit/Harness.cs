@@ -579,7 +579,8 @@ namespace PrKit
             {
                 var cheats = UserDataManager.Instance()?.CheatSettingsData;
                 if (cheats == null) return "error: no game loaded";
-                if (a.Length == 1) cheats.IsEnableEncount = a[0] == "on";
+                // (the client sets the saved setting and the switch the field reads; the setting alone does nothing)
+                if (a.Length == 1) CheatSettingsClient.Instance().SetIsEnableEncount(a[0] == "on");
                 return $"randomfights: {(cheats.IsEnableEncount ? "on" : "off")}";
             }, "randomfights [on|off]: the game's own switch for random battles (its Boost menu), for a case that walks to a scene; a loaded save brings its own");
             Add("log", _ => TakeLog(), "log: battle actions since the last log");
