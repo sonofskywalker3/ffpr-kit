@@ -4,11 +4,14 @@ using System.Collections.Generic;
 using System.Reflection;
 using Last.Battle;
 using Last.Data;
+using Last.Data.User;
+using Last.Management;
 
 namespace PrKit
 {
     // A fighter's numbers by name, as the battle's formulas read them (what is worn, jobs and statuses counted in), and
-    // writes to them that last the battle: the base moves by the difference, everything counted on top stays.
+    // writes to them that last the battle: the base moves by the difference, everything counted on top stays. A party member's
+    // numbers are the character's own, so their bases go back when the battle is over.
     public static class FighterStats
     {
         public static readonly string[] Names =
@@ -45,8 +48,45 @@ namespace PrKit
         public static int Set(CharacterParameterBase p, string name, int value)
         {
             if (p == null || Of(name) is not Accessor a) return 0;
-            if (a.Base != null) a.Base.SetValue(p, (int)a.Base.GetValue(p) + value - Get(p, name));
+            if (a.Base == null) return Get(p, name);
+            int was = (int)a.Base.GetValue(p), now = was + value - Get(p, name);
+            a.Base.SetValue(p, now);
+            if (p.TryCast<PlayerCharacterParameter>() != null && Owner(p) is int id)
+            {
+                if (moved.Count == 0) { BattleLifecycle.Exited -= Restore; BattleLifecycle.Exited += Restore; }
+                moved[(id, a.Base)] = (moved.TryGetValue((id, a.Base), out var m) ? m.From : was, now);
+            }
             return Get(p, name);
+        }
+
+        static readonly Dictionary<(int Character, PropertyInfo Number), (int From, int To)> moved = new();
+
+        static int? Owner(CharacterParameterBase p)
+        {
+            foreach (var u in BattleProbes.Players())
+                if (u.BattleUnitDataInfo?.Parameter?.Pointer == p.Pointer) return u.TryCast<BattlePlayerData>()?.ownedCharacterData?.Id;
+            return null;
+        }
+
+        // on the characters as they are now: the one who gained a level is a new object
+        static void Restore(BattleEndJugment.ResultType _)
+        {
+            foreach (var ((id, number), (from, to)) in moved)
+                try
+                {
+                    foreach (var c in UserDataManager.Instance().OwnedCharacterList)
+                        if (c?.Id == id && c.Parameter is CharacterParameterBase p) number.SetValue(p, Restored((int)number.GetValue(p), from, to));
+                }
+                catch (Exception e) { Hooks.WarnOnce("a fighter's number after the battle", e); }
+            moved.Clear();
+        }
+
+        // a base that moved from one number to another in a battle, once it's over: a level gained at its end stays, whether the
+        // game added it to the moved number or worked the base out anew
+        public static int Restored(int now, int from, int to)
+        {
+            int onMoved = now - to, onOwn = now - from;
+            return onMoved >= 0 && (onOwn < 0 || onMoved <= onOwn) ? from + onMoved : now;
         }
 
         public static int Set(BattleUnitData u, string name, int value) => Set(u?.BattleUnitDataInfo?.Parameter, name, value);

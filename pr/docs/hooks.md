@@ -74,6 +74,10 @@ For FF6, `PrKit.Ff6.SnesEsperEquip` owns the common `SetMagicStone` patch, finds
 
 `PrKit.MinimapMarks` draws a mod's own marks on the world map, on the corner minimap and on the map menu, in every game. The mod sets `On` (its option; nothing runs while it is false) and `Source` (a map id to the marks of that world, each a position in the game's `gps_point` table or a parked vehicle), and calls `Tick()` once a frame. `Refresh()` redraws at once after a change. The marks sit above the towns' points and below the vehicles' and the party's, and hold with the high contrast minimap on or off. `Size`, `Fill` and `Rim` set the look. It installs no hooks.
 
+### A mod's worlds on the map menu
+
+`PrKit.WorldPictures` shows a mod's changed world maps on the corner minimap and on the map menu. The game's pictures are drawings of its maps, cell for cell: `Load(file)` reads which cell of the game's picture each cell of the mod's world looks like (`world_pictures.json`, written by the porter with the worlds) and `Tick()`, once a frame, swaps the picture that is shown for one put together that way. No picture ships. It installs no hooks and works with the high contrast minimap.
+
 ### FF6 command usability
 
 `SnesCommandAvailability.Register` observes the FF6 engine's `IsAvailable` result. Return null to abstain. The highest-priority decision wins, and a denial wins at equal priority. Every policy sees the same incoming value. Source-built plugins share a dispatcher and policy order for each site. Use `RegisterRelease` for `IsCommandRelease`, which controls whether a command is listed.

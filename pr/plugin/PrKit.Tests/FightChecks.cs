@@ -29,6 +29,17 @@ static class FightChecks
         if (!EqualityComparer<T>.Default.Equals(want, got)) throw new Exception($"{what}: {got}, expected {want}");
     }
 
+    public static void Moved()
+    {
+        foreach (int by in new[] { 16, -7 })
+        {
+            Eq(20, PrKit.FighterStats.Restored(20 + by, 20, 20 + by), "as it was left");
+            Eq(23, PrKit.FighterStats.Restored(23 + by, 20, 20 + by), "3 gained on top of the moved number");
+            Eq(23, PrKit.FighterStats.Restored(23, 20, 20 + by), "3 gained on the character's own");
+            Eq(20, PrKit.FighterStats.Restored(20, 20, 20 + by), "back already");
+        }
+    }
+
     public static void Blows()
     {
         int n = 0;

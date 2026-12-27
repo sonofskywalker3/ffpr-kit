@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Linq;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Last.Battle;
+using Last.Data;
 using Last.Data.Master;
 using Last.Data.User;
 using Last.Defaine;
@@ -114,9 +115,11 @@ namespace PrKit
         static string Stats(string[] a)
         {
             var u = a.Length > 0 ? Unit(a[0]) : null;
-            var p = u?.BattleUnitDataInfo?.Parameter;
+            CharacterParameterBase p = u?.BattleUnitDataInfo?.Parameter;
+            string who = u == null ? null : Describe(a[0], u);
+            if (p == null && a.Length > 0 && Member(a[0]) is OwnedCharacterData m) (p, who) = (m.Parameter, $"{a[0]} {m.Name}, no battle");
             if (p == null) return "error: stats <unit>";
-            return $"{Describe(a[0], u)}: {string.Join(", ", FighterStats.Names.Where(FighterStats.Has).Select(n => $"{n} {FighterStats.Get(p, n)}"))}";
+            return $"{who}: {string.Join(", ", FighterStats.Names.Where(FighterStats.Has).Select(n => $"{n} {FighterStats.Get(p, n)}"))}";
         }
 
         static string SetStat(string[] a)
@@ -236,7 +239,7 @@ namespace PrKit
 
         static string Act(string[] a)
         {
-            const string usage = "error: act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm]";
+            const string usage = "error: act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm|normal]";
             if (a.Length < 4 || !int.TryParse(a[1], out int command)) return usage;
             bool useItem = a[2].StartsWith("item:", StringComparison.OrdinalIgnoreCase);
             if (!int.TryParse(a[2].AsSpan(useItem ? 5 : 0), out int selection)) return usage;
@@ -261,7 +264,8 @@ namespace PrKit
             bool foes = party != (targets[0].TryCast<BattlePlayerData>() != null);
             var tt = targets.Count > 1 ? (foes ? BattleActData.TargetType.AllEnemy : BattleActData.TargetType.AllMember)
                                        : (foes ? BattleActData.TargetType.SingleEnemy : BattleActData.TargetType.SingleMember);
-            var actType = party && !confirm ? BattleActData.ActType.Interrupt : BattleActData.ActType.Normal;
+            // "normal": in the queue the menu's acts go to (a pair's skill and the like refuse to follow an interrupting act)
+            var actType = party && !confirm && !a.Skip(4).Contains("normal") ? BattleActData.ActType.Interrupt : BattleActData.ActType.Normal;
             BattleActData act;
             string action;
             if (useItem)

@@ -10,6 +10,7 @@ flags, width, height, complete image size, format (4 = RGBA32), ..., the image b
 length and the bytes) or, when that length is 0, in the bundle's .resS file (m_StreamData: offset,
 size, path). Rows are stored bottom-up; returned top-down (as a PNG has them).
 """
+import functools
 import glob
 import os
 import struct
@@ -20,6 +21,7 @@ BUNDLES = os.path.join("FINAL FANTASY *_Data", "StreamingAssets", "aa", "Standal
 RGBA32, RGB24 = 4, 3
 
 
+@functools.lru_cache(maxsize=None)
 def bundle_for(game_dir, group):
     hits = glob.glob(os.path.join(game_dir, BUNDLES, f"{group}_assets_all_*.bundle"))
     if not hits:

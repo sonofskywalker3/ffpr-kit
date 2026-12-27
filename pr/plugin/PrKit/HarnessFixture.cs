@@ -263,7 +263,7 @@ namespace PrKit
                 }
                 case "level":
                 {
-                    if (a.Length != 3 || !int.TryParse(a[2], out int lv) || lv < 1 || lv > 99) return "error: fixture level ID|party LV";
+                    if (a.Length != 3 || !int.TryParse(a[2], out int lv) || lv < 1 || lv > 255) return "error: fixture level ID|party LV";   // the game stops at its own highest
                     var who = Pick(a[1]);
                     if (who == null || who.Count == 0) return $"error: no owned character {a[1]}";
                     return "fixture level: " + string.Join("; ", who.Select(c => Level(c, lv)));

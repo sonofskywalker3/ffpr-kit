@@ -698,8 +698,20 @@ def _twins():
 
 def alignment(twins=True):
     """{SNES map (0-382; 0x1FB+ world maps): [(PR id, PR room name, dx, dy, aligned)]}: PR cell = SNES cell + (dx, dy).
-    twins: the maps the tile alignment left without a room get their twins' rooms, as copies."""
-    return _twins()[0] if twins else _tile_alignment()
+    twins: the maps the tile alignment left without a room get their twins' rooms, as copies; and a port's maps have the
+    rooms it gave them (use_rooms)."""
+    return {**_twins()[0], **_PORT_ROOMS} if twins else _tile_alignment()
+
+
+_PORT_ROOMS = {}
+
+
+def use_rooms(places, folders, ids):
+    """A port's own rooms (ff4_map_port): {SNES map: its rows in alignment()}, {room: the folder with the port's files},
+    {new room: PR map id}. Empty ones: the game's own again."""
+    _PORT_ROOMS.clear()
+    _PORT_ROOMS.update(places)
+    FE.use_rooms(folders, ids)
 
 
 def _room_ids():

@@ -28,6 +28,7 @@ static class Program
         Test("effect layers in a ramp's colors, by name", ArtChecks.Ramps);
         Test("weapon sprites: the mod's colors and pixels over the game's", ArtChecks.Weapons);
         Test("rooms in a mod's colors: the file", ArtChecks.Rooms);
+        Test("the map menu's worlds in a mod's land", ArtChecks.Worlds);
         Test("SNES encounter rules: vanilla", EncountersVanilla);
         Test("SNES encounter rules: a mod's own roll and tables", EncountersOwn);
         Test("SNES battle openings: weighted layouts, relics and forced layouts", BattleOpenings);
@@ -78,6 +79,7 @@ static class Program
         Test("SNES dice: the faces of one number, a pair and three alike", SpellEffectChecks.Dice);
         Test("FF IV: a blow's arithmetic, against the ROM's routine", FightChecks.Blows);
         Test("FF IV: the attack on every monster, and a thief's chance", FightChecks.Sweeps);
+        Test("a number that moved in a battle goes back, a level gained stays", FightChecks.Moved);
         Test("SNES morph selectors: revealed slots and valid pairs", SnesMorphSelectors);
         Test("SNES AI: target a member just revealed by the same script", SnesRevealTargets);
         Test("SNES AI: a formation change, animation commands, a free cell", SnesFormationChange);
