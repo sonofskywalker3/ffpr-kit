@@ -19,8 +19,8 @@ tools/event_vm_data.py gives it FF6:
 
 FF IV's event state: event switches 0-255 are VM bits 0-255; NPC switches (NPC ids 0-511) are bits 256-767. A map's
 NPC slot n is event object n. NPC lists, NPC scripts and NPC switches come in two banks of 256: the second is for maps
-256 and up and for the maps whose own properties say so (Rom.second_bank); a world map keeps the bank of the room the
-party left. Battles have their two banks by the map's number alone.
+256 and up and for the maps whose own properties say so (Rom.second_bank); on the overworld the last room's properties
+alone say it. Battles have their two banks by the map's number alone.
 
 Dialogue ids (the dialect's operand adjustments make them): event dialogue 1 = 0-511 (F0, F1 = 256+, F8), event
 dialogue 2 = 0x1000+, battle = 0x8000+, map dialogue = 0x10000 + map * 256 + n (EF; EE indexes the talking NPC's
@@ -42,6 +42,7 @@ from functools import lru_cache
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import ff4_layout as FL  # noqa: E402
 import ff4snes as F4  # noqa: E402
 import snes_event_common as C  # noqa: E402
 import snes_native_scripts  # noqa: E402
@@ -82,36 +83,43 @@ def _a(key, **mods):
     return [key, "b", mods] if mods else [key, "b"]
 
 
+# The sound program steps a fading song's volume (0-FFFF) every 4.5 ms (timer 0 = 24h of 8 kHz): a song's end (D8, sound
+# command 85) and its slow start (EA, 04) by 70h a step; the scenes FD 3D to half (87) and FD 3E up again (89) by 38h.
+STEP_SECONDS = 0x24 / 8000
+SONG_FADE = round(0x10000 / 0x70 * STEP_SECONDS * 60.0988)
+SONG_SCENES = {0x3D: 0.5, 0x3E: 1.0}
+SCENE_FADE = round(0x8000 / 0x38 * STEP_SECONDS, 2)
+
 # code -> (name, primitive, args): the kit's reading of each command (the rip gives sizes and operand places; the
 # handlers in the disassembly's field/event.asm give what they do)
 OPS = {
     0xD0: ("shake", "shake", []),
     0xD1: ("flash", "flash", []),
-    0xD2: ("mosaic", "unsupported", []),
+    0xD2: ("mosaic", "mosaic", [_a("frames", at=0, mask=0, add=64)]),
     0xD3: ("moon_travel", "unsupported", []),
     0xD4: ("fat_chocobo", "unsupported", []),
-    0xD5: ("secret_door", "unsupported", []),
-    0xD6: ("d6", "unsupported", []),
+    0xD5: ("secret_door", "open_door", []),
+    0xD6: ("jolt", "shake", [_a("frames", at=0, mask=0, add=2)]),       # (two frames, the picture up half the time)
     0xD7: ("speed_toggle", "nop", []),
-    0xD8: ("song_fade_out", "song_stop", []),
-    0xD9: ("namingway", "unsupported", []),
+    0xD8: ("song_fade_out", "song_stop", [_a("fade_frames", at=0, mask=0, add=SONG_FADE)]),
+    0xD9: ("namingway", "naming", []),
     0xDA: ("fade_toggle", "fade_toggle", []),
-    0xDB: ("status_toggle", "status", [_a("status")]),
-    0xDC: ("inn", "inn", [_a("price")]),
+    0xDB: ("status_toggle", "party_status", [_a("status")]),
+    0xDC: ("inn", "offer", [_a("price")]),
     0xDD: ("char_graphics", "unsupported", [_a("gfx")]),
-    0xDE: ("hp_restore", "restore", [_a("hp", mul=10)]),
-    0xDF: ("mp_restore", "restore", [_a("mp", mul=10)]),
+    0xDE: ("hp_restore", "party_restore", [_a("amount", mul=10)]),
+    0xDF: ("mp_restore", "party_restore", [_a("amount", mul=10)]),
     0xE0: ("item_add", "item", [_a("item")]),
-    0xE1: ("item_remove", "item", [_a("item")]),
+    0xE1: ("item_take_all", "item", [_a("item")]),   # the whole stack, else out of the hand of who holds it
     0xE2: ("spell_learn", "spell", [_a("list"), _a("spell")]),
-    0xE3: ("status_remove", "status", [_a("status")]),
-    0xE4: ("status_set", "status", [_a("status")]),
+    0xE3: ("status_keep", "party_status", [_a("status")]),
+    0xE4: ("status_set", "party_status", [_a("status")]),
     0xE5: ("gil_add", "gil", [_a("gil", mul=100)]),
     0xE6: ("gil_remove", "gil", [_a("gil", mul=100)]),
     0xE7: ("party_add", "party_add", [_a("char", add=-1)]),
     0xE8: ("party_remove", "party_remove", [_a("char", add=-1)]),
     0xE9: ("wait_frames", "wait", [_a("frames", mul=8)]),
-    0xEA: ("song_fade_in", "song", [_a("song")]),
+    0xEA: ("song_fade_in", "song", [_a("song"), _a("fade_frames", at=0, mask=0, add=SONG_FADE)]),
     0xEB: ("block", "block", [_a("count"), _a("length")]),
     0xEC: ("battle", "battle", [_a("pack", map_bank=[MAP_BANK, 256, WORLD_MAP])]),
     0xED: ("shop", "shop", [_a("shop")]),
@@ -124,9 +132,11 @@ OPS = {
     0xF4: ("npc_bit_set", "event_bit", [_a("bit", add=NPC_BIT, map_set=["second_bank", 256])]),
     0xF5: ("npc_bit_clear", "event_bit", [_a("bit", add=NPC_BIT, map_set=["second_bank", 256])]),
     0xF6: ("line2", "message", [_a("dlg", add=DLG_EVENT2)]),
-    0xF7: ("item_select", "unsupported", [_a("item")]),
+    0xF7: ("item_select", "item_ask", [_a("item"), *(_a(k, at=0, mask=0, add=v) for k, v in
+                                                     (("wrong", 0x14), ("keep_from", 0xEC), ("keep_to", 0xFD)))]),
     0xF8: ("ask", "ask", [_a("dlg", add=256)]),
-    0xF9: ("tint", "tint", [_a("color")]),
+    0xF9: ("tint", "tint_toggle", [_a("red", at=1, mask=0x20), _a("green", at=1, mask=0x40), _a("blue", at=1, mask=0x80),
+                                   _a("level", at=1, mask=0x0F, mul=2), _a("frames", at=1, mask=0x10, shift=4, mul=7, add=1)]),
     0xFA: ("song", "song", [_a("song")]),
     0xFB: ("sound", "sound", [_a("sound")]),
     0xFC: ("fc", "unsupported", [_a("value")]),
@@ -140,7 +150,17 @@ OPS = {
 
 # More of a command's row. "no_after": a yes/no line answered "no" goes on after the next byte of this value ("no_from"
 # bytes past the command), whatever command that byte belongs to (FindEventTerminator)
+# the status byte's bits -> the PR's conditions (ConditionType): poison, darkness, silence, pig, mini, toad, stone, a fall
+STATUSES = [10, 9, 6, 403, 401, 402, 11, 5]
+ALL_OF_IT = 0xFE * 10           # DE and DF: all the HP or MP there is
+INN_PRICES = 0x00EA83, 9        # DC's prices (InnGilTbl)
+INN_LINES = {"ask": 0x1A, "refused": 0x1B, "poor": 0x19, "paid": -1}
+SCENES = 0x41                    # FD's scenes
+NAMING = "ネミングウェイ"        # the PR's own naming window
+
 ROW_EXTRA = {0xF8: {"no_after": 0xFF, "no_from": 1},
+             0xDB: {"statuses": STATUSES}, 0xE3: {"statuses": STATUSES}, 0xE4: {"statuses": STATUSES},
+             0xDE: {"full": ALL_OF_IT}, 0xDF: {"full": ALL_OF_IT},
              # the scenes that end with the screen black ($80 = 0, where the next DA fades in; field/special.asm), or lit
              0xFD: {"leaves_dark": [0x00, 0x01, 0x04, 0x09, 0x0E, 0x14, 0x17, 0x18, 0x27, 0x2B, 0x32, 0x40], "leaves_lit": [0x2C]}}
 
@@ -204,7 +224,7 @@ def dialect(ext=None):
         "game": "ff4", "version": VERSION,
         "address_bank": 0, "dialog_mask": 0xFFFFFF,
         "bit_count": NPC_BIT + 512,
-        "case_first_bit": -1, "word_count": 0, "battle_lost_bit": -1,
+        "case_first_bit": -1, "word_count": 1, "battle_lost_bit": -1,
         "frame_rate": 60.0988,
         # no object queues; the party is object 12 (C0-CF), NPC slots 0-11
         "queue": {"first": -1, "last": -1, "party_first": 12, "camera": -1, "npc_first": 0},
@@ -349,6 +369,21 @@ def lorom(addr):
     return ((addr >> 16) & 0x7F) * 0x8000 + (addr & 0x7FFF)
 
 
+SPELL_LISTS = 0x1560, 24, 13    # the party's spell lists in RAM: address, spells in one, lists
+COPY = re.compile(rb"\xBF(...)\x9D(..)\xE8\xE0(..)\xD0", re.S)       # LDA long,X / STA abs,X / INX / CPX # / BNE
+
+
+def list_written(data, code):
+    """(spell list, [its spells]) that a piece of the mod's code writes whole from a table in the ROM, or None."""
+    first, size, lists = SPELL_LISTS
+    for m in COPY.finditer(code):
+        to, n = (int.from_bytes(m.group(k), "little") for k in (2, 3))
+        if n == size and (to - first) % size == 0 and 0 <= to - first < size * lists:
+            at = lorom(int.from_bytes(m.group(1), "little"))
+            return (to - first) // size, [s for s in data[at:at + n] if s]
+    return None
+
+
 class Rom:
     """One FF IV ROM's event data, its tables found where its own field code reads them (vanilla's places from the rip)."""
 
@@ -376,6 +411,25 @@ class Rom:
                 p, _op, n = w[-1]
                 end = max(end, p + max(n, 1))
         self.code = bytes(window[:end])
+
+    def scene_lists(self):
+        """{FD's number: (spell list, [spells])}: the scenes that end in code of the mod's which fills a spell list."""
+        d, van = self.data, self.van
+        i = van.find(DISPATCH, 0, 0x8000)
+        if i < 0 or d is van:
+            return {}
+        handler = self.word((self.word(i + len(DISPATCH)) & 0x7FFF) + 2 * (0xFD - 0xD0)) & 0x7FFF
+        table = self.word(d.index(b"\xBD", handler) + 1) & 0x7FFF               # LDA table,X
+        starts = {k: self.word(table + 2 * k) & 0x7FFF for k in range(SCENES)}
+        out = {}
+        for k, at in starts.items():
+            end = min((a for a in starts.values() if a > at), default=at + 0x200)
+            for p in range(at, end):
+                if d[p] in (0x5C, 0x22) and d[p:p + 4] != van[p:p + 4]:         # (a jump the mod put there)
+                    to = lorom(int.from_bytes(d[p + 1:p + 4], "little"))
+                    if to + 0x40 <= len(d) and (row := list_written(d, d[to:to + 0x40])):
+                        out[k] = row
+        return out
 
     def word(self, off):
         return self.data[off] | self.data[off + 1] << 8
@@ -407,6 +461,11 @@ class Rom:
         """[13 bytes] of every room's properties, where the ROM's own loader reads them."""
         a = lorom(relocated(self.data, self.van, MAP_PROPS))
         return [bytes(self.data[a + MAP_PROP_SIZE * m:a + MAP_PROP_SIZE * (m + 1)]) for m in range(MAP_COUNT)]
+
+    def inn_price(self, k):
+        """An inn's price, by DC's operand."""
+        a = lorom(relocated(self.data, self.van, INN_PRICES[0]))
+        return int.from_bytes(self.data[a + 2 * k:a + 2 * k + 2], "little") if k < INN_PRICES[1] else 0
 
     @lru_cache(maxsize=None)
     def second_bank(self):
@@ -527,6 +586,28 @@ class Rom:
                 out["event2", n] = codec.decode(self.data[s:e])
         return out
 
+    def lines_past(self, listed):
+        """{("map", map, line): text}: the lines that events show of a map whose own list is shorter (EF). The ROM counts
+        ends from the map's first line, so it goes on into what is stored behind them: the next map's lines, or an empty
+        one (nothing to show). listed: dialogue()'s."""
+        spec = self.img.rip.spec("mapDialog")
+        codec = self.img.codec(spec["assembly"]["assembly"].get("encoding", "nullTerminated"))
+        starts, stop = [s for s, _e in self.img.offsets("mapDialog")], self.img.rip.span("mapDialog")[1]
+        out, lines = {}, {}
+        for m, events in map_events(self).items():
+            for e in events:
+                rows = [(pos, op, n) for pos, op, n in walk(self.code, self.events[e], self.dl) if op in (0xEF, 0xFE)]
+                maps = {m} | {at[0] for pos, op, n in rows if op == 0xFE and (at := warp_at(self.code, pos, op, n))}
+                for pos, op, _n in rows:
+                    for at in maps if op == 0xEF else ():
+                        key = ("map", at, self.code[pos + 1])
+                        if key in listed or key in out or at >= len(starts) or is_world(at):
+                            continue
+                        if at not in lines:
+                            lines[at] = codec.decode(self.data[starts[at]:min(stop, starts[at] + 0x4000)], stop=False).split("\\0")
+                        out[key] = lines[at][key[2]] if key[2] < len(lines[at]) else ""
+        return out
+
 
 def dialog_id(key):
     tag = key[0]
@@ -544,6 +625,14 @@ def dialog_id(key):
 def is_world(m):
     """Whether an SNES map is one of the worlds."""
     return m >= WORLD_MAP
+
+
+def wrapped(m, x, y, row):
+    """An SNES cell of map m as one its PR room (a room row) has: the moon goes round at its edges, and the PR cut it elsewhere."""
+    if m != WORLD_MAP + 2:
+        return x, y
+    w, h = room_size(row["name"])
+    return (x + row["dx"]) % w - row["dx"], (y + row["dy"]) % h - row["dy"]
 
 
 def warp_at(code, pos, op, n):
@@ -686,6 +775,58 @@ def _same_triggers(mod, van):
 NEW_GAME_EVENT = 0x10          # the event a new game runs (field.asm, after InitNPCSwitch and InitEventSwitch)
 
 
+SECRET_DOOR = 0x60              # the tile of a door D5 opens (field/event.asm, EventCmd_d5)
+DOOR_SE = 11                   # the sound the remaster's own scripts for those doors play
+
+
+@lru_cache(maxsize=None)
+def door_scripts(room):
+    """[(x, y, script, flag category, flag)]: a PR room's scripts that open one of its shut doors and do nothing else (the
+    sound, the shut door's objects hidden, the door that swings open), the cell of that door, and the story flag that
+    keeps it open (None, 0 without one). A script of several doors opens them in turn, each with its flag."""
+    path, out = room_dir(room), {}
+    at = {p["entity_id"]: (x, y) for _fn, _t, x, y, p in room_objects(room) if p.get("entity_id")}
+    for fn in sorted(os.listdir(path)) if os.path.isdir(path) else ():
+        if not re.fullmatch(r"sc_(s_|\w*door)\w*\.json", fn.lower()):
+            continue
+        with open(os.path.join(path, fn), encoding="utf-8-sig") as f:
+            code = json.load(f)["Mnemonics"]
+        kinds = {c["mnemonic"] for c in code}
+        if not any(c["mnemonic"] == "PlaySE" and c["operands"]["iValues"][0] == DOOR_SE for c in code) or \
+                kinds & {"Msg", "Move", "ChangeMap", "Encount"}:
+            continue
+        flags = [(c["operands"]["sValues"][0], c["operands"]["iValues"][0]) for c in code if c["mnemonic"] == "SetFlag"]
+        opens = [c["operands"]["iValues"][1] for c in code if c["mnemonic"] == "SetPuppet" and
+                 code[c["operands"]["iValues"][2] + 1]["mnemonic"] == "PlayAnim"]
+        for k, who in enumerate(opens):
+            if who in at:
+                flag = flags[k] if len(flags) == len(opens) else flags[0] if flags else (None, 0)
+                out.setdefault(at[who], (*at[who], fn[:-5], *flag))
+    return list(out.values())
+
+
+def secret_doors(maps, layouts, props):
+    """Give each room row of the package the doors D5 can open in it: "doors": [[SNES x, y, script, flag category, flag]],
+    each on a door tile of the mod's own map. -> how many."""
+    n = 0
+    for m, row in maps.items():
+        if is_world(int(m)) or int(m) >= len(props):
+            continue
+        p, tiles = props[int(m)], None
+        for r in row["rooms"]:
+            doors = []
+            for x, y, *rest in door_scripts(r["name"]):
+                if tiles is None:
+                    tiles = layouts.cells(p[1], p[10] & 1, int(m) >= MAP_BANK)
+                x, y = x - r["dx"], y - r["dy"]
+                if 0 <= x < 32 and 0 <= y < 32 and tiles[y][x] & 0x7F == SECRET_DOOR:
+                    doors.append([x, y, *rest])
+            if doors:
+                r["doors"] = sorted(doors, key=lambda d: (d[1], d[0]))
+                n += len(doors)
+    return n
+
+
 TEXT_FRAMES = 8                 # frames a count of a text's \\wait is worth
 
 
@@ -705,24 +846,26 @@ def line_play(text):
 
 
 def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key=None, texts=None, parties=None,
-            items=None, songs=None, sounds=None, ambience=None):
+            items=None, songs=None, sounds=None, ambience=None, spells=None, spell_lists=None, shops=None):
     """The VM package (a dict) for FF IV ROM bytes `data`.
     vanilla: the vanilla ROM's bytes (owned maps = those the mod changed; own="all" owns every map and the new game, a list
     owns those);
     dialog_key: fn(dialogue key tuple) -> the PR message key holding the line (a port's), else None (the text rides along);
     texts: fn(SNES text) -> PR text; parties: the PR monster_party ids that exist (formation f -> party f + 1);
     items: {SNES item id: PR content id}; songs / sounds: {SNES song / sound: PR bgm / SE} (tools/ff4_song_map.py),
-    ambience: {SNES song: the PR SE its place's ambient channel plays}."""
+    ambience: {SNES song: the PR SE its place's ambient channel plays}; spells: fn(spell list, SNES spell) -> PR ability, spell_lists:
+    {spell list: the PR characters it is}, shops: {SNES shop: PR product group}."""
     rom = Rom(data, vanilla)
     dl, tally = rom.dl, Counter()
     # dialogue
     asks = FE.asks(rom.code, rom.events, dl,
                    lambda code, pos, op, n: 256 + code[pos + 1] if op == 0xF8 and n else None)
     dialog = {}
-    for key, text in rom.dialogue().items():
+    said = rom.dialogue()
+    for key, text in (*said.items(), *rom.lines_past(said).items()):
         n = dialog_id(key)
         row = {"text": texts(text) if texts else text, **line_play(text)}
-        k = dialog_key(key) if dialog_key else None
+        k = dialog_key(key) if dialog_key and key in said else None
         if k:
             row["key"] = k
         dialog[str(n)] = FE.ask_row(row) if n in asks else row
@@ -732,6 +875,7 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     for m, props in enumerate(rom.map_props()):         # the song a map starts when the party walks into it
         if str(m) in maps and not is_world(m):         # (a world's is the PR's own, by the vehicle)
             maps[str(m)]["song"] = props[7]
+    tally["secret_doors"] = secret_doors(maps, FL.MapLayouts(data), list(rom.map_props()))
     owned = FE.owned(own, maps, rom, vanilla)
     vrom = Rom(vanilla) if vanilla is not None else None
     whole = own == "all"
@@ -759,22 +903,52 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     if vrom is not None:
         tally["people_gone"] = NS.left_behind(rom, vrom, maps, owned)
     # warps and PR ops, per command
-    warps, ops, added_points = {}, {}, {}
+    warps, ops, added_points, scene_lists = {}, {}, {}, rom.scene_lists()
+
+    def teach(k, spells_, comment):
+        who = ",".join(map(str, (spell_lists or {}).get(k, ())))
+        tied = [a for s in spells_ if spells and (a := spells(k, s))]
+        tally["spells_untied"] += len(spells_) - (len(tied) if who else 0)
+        return [_op("SysCall", s=[f"KIT:teach {who} {a}"], comment=comment) for a in tied if who]
     for pos, op, n in FE.each_command(rom.code, rom.events, dl):
         if at := warp_at(rom.code, pos, op, n):
             dest, x, y = at
             # (a world: its first room, at the cell as it is; the command names no facing there)
             rows = maps.get(str(dest), {}).get("rooms", [])[:1 if is_world(dest) else None]
+            if rows:
+                x, y = wrapped(dest, x, y, rows[0])
             w = FE.landing(rows, dest, x, y, added_points, None if is_world(dest) else rom.code[pos + 2] >> 6) or warp(dest, x, y)
             if w:
                 warps[str(pos)] = w
+        elif op == 0xD9:
+            ops[str(pos)] = {"ops": [_op("SysCall", s=[NAMING], comment="SNES naming")]}
+        elif op == 0xDC and n == 2:
+            ops[str(pos)] = {"ops": [], "offer": {"price": rom.inn_price(rom.code[pos + 1]), **INN_LINES}}
+            ask = str(INN_LINES["ask"])
+            dialog[ask] = FE.ask_row(dict(dialog.get(ask, {})))
+        elif op == 0xE2 and n == 3:
+            if row := teach(rom.code[pos + 1], [rom.code[pos + 2]], f"SNES spell {rom.code[pos + 2]:02X} to list {rom.code[pos + 1]}"):
+                ops[str(pos)] = {"ops": row}
+        elif op == 0xFD and n == 2 and rom.code[pos + 1] in scene_lists:
+            k, learned = scene_lists[rom.code[pos + 1]]
+            ops[str(pos)] = {"ops": teach(k, learned, f"SNES scene {rom.code[pos + 1]:02X}: spell list {k}"),
+                             "learn": [[k, s] for s in learned]}
+        elif op == 0xFD and n == 2 and rom.code[pos + 1] in SONG_SCENES:
+            ops[str(pos)] = {"ops": [], "bgm_fade": [SONG_SCENES[rom.code[pos + 1]], SCENE_FADE]}
+        elif op == 0xED and n == 2:
+            if (group := (shops or {}).get(rom.code[pos + 1])) is not None:
+                ops[str(pos)] = {"ops": [_op("SysCall", s=[f"KIT:shop {group}"], comment=f"SNES shop {rom.code[pos + 1]:02X}")]}
+            else:
+                tally["shops_untied"] += 1
         elif op in (0xE7, 0xE8) and n == 2:
             c = rom.code[pos + 1] - 1
             nm = CHAR_NAMES.get(c)
             if nm:
                 ops[str(pos)] = {"ops": [_op("SysCall", s=[nm + ("加入" if op == 0xE7 else "離脱")],
                                              comment=f"SNES party {'add' if op == 0xE7 else 'remove'} {c}")]}
-    extra = {"map_sets": {"second_bank": sorted(rom.second_bank())}, "init_bits": {"first": 0, "hex": rom.init_bits().hex()}}
+    second = rom.second_bank()
+    extra = {"map_sets": {"second_bank": sorted(second), "second_bank_kept": sorted(m for m, p in enumerate(rom.map_props()) if p[10] & 0x80)},
+             "init_bits": {"first": 0, "hex": rom.init_bits().hex()}}
     if whole and (start := FE.start(rom.code, rom.events, dl, warps, NEW_GAME_EVENT)):
         extra["start"] = start
     if added_points:

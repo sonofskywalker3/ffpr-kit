@@ -170,6 +170,7 @@ namespace PrKit
         partial void RegisterGameEngine();
         partial void RegisterGameRewards();     // PortRewards.Install
         partial void StartGameHosts();
+        partial void UpdateGameHosts();   // every frame, with a port installed
 
         // the kit's port hosts, only when an installed mod's data has a port package (PortData): off for every other plugin
         bool portHostsStarted;
@@ -243,6 +244,10 @@ namespace PrKit
                 RegisterGameRewards();
                 PortRewards.Start(Harmony);
                 PortEncounters.Start(Harmony);
+                SwitchRows.Start();
+                CommandLists.Start();
+                BattleTally.Start();
+                AnyGear.Start(Harmony);
             }
             catch (Exception e) { Kit.Error($"[port] rules: {e}"); }
         }
@@ -264,6 +269,10 @@ namespace PrKit
             {
                 Safe("event host", Events.SnesEventHost.Update);
                 Safe("ai host", Ai.SnesAiPort.Update);
+                Safe("switch rows", SwitchRows.Update);
+                Safe("command lists", CommandLists.Update);
+                Safe("battle tally", BattleTally.Update);
+                UpdateGameHosts();
             }
             Safe("room overlays", Events.RoomOverlays.Update);
 #endif

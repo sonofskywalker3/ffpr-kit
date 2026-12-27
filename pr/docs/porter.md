@@ -1161,3 +1161,24 @@ the ROM (per game: FF V map_prop byte 5 = tile properties, LZ-packed `map_tile_p
 bits at `$1186`; layouts from bytes 12-14) instead of an emulator walk; (3) a room to copy: any room of the game (the
 tiles are hidden by a RoomBackdrops picture of the SNES map, or drawn from PR tiles by snes_rooms.Model where the
 SNES tileset has PR counterparts); (4) FF IV / FF VI porters call own_map the same way.
+
+## FF IV: a mod that reworked the whole game (`tools/ff4_rows.py`, 2026-12-27)
+
+`port_ff4.Port` writes what changed between vanilla's record and the mod's. A mod that gave the ids new meanings uses
+`ff4_rows.WholePort` instead: every record of the ROM is written whole onto its PR row.
+
+- **Where the tables are** (`tools/ff4_layout.py`): asked of the ROM's own code, table by table (the operand of the instruction that
+  reads it), never by a mod's address. Vanilla's old bytes stay in a moved table's old place, so a place that can't be proved stops the
+  port (`LayoutError`). `tools/snes_cpu.py` runs the ROM's own routines where a value is made by code (names, level tables).
+- **Whose row** (the mod's tables): `Is(row)` = the PR's own thing, `Like(row, name)` = a new row that looks like that one. What the
+  thing does comes from its record (`tools/ff4_effects.py`), and so does the second line of its description.
+- **Ids of new rows** are fixed: 1000 + the SNES id (attacks, items, shops, map battle sets, places), 1300 + slot for a monster in its
+  egg (when the PR has no row of it), 2000 + weapon for its cast, 1200/1400/1600/1800/2200 + attack for a list's own copy of an attack.
+- **For whoever builds rooms and events** (a `Port` after `run`): `content_of_item(item)`, `spell_row(attack)`, `monster_row(slot)`,
+  party = formation + 1 (a chest's formation: `mod.chests()`, 1C0 + n, on maps from 256 up 1E0 + n), `map_battles(m)` (map.csv's random battle
+  columns), `map_names(m)` (map.csv's title and area). The port's folder has the same as `snes_ids.json`, and `snes_battles.json` for
+  what no PR column says (who hides, fights that play themselves, a map's background).
+- **Text** (`tools/ff4_text.py`, `ff4_places.py`): lines in the PR's pages and name tags, words joined that the SNES window cut,
+  battle messages, map titles and areas, the credits' head. The PR's own places, people and things get the PR's names by the mod's table
+  (`phrases`); a name nobody spelled out is reported.
+- **Tests**: `tests/test_ff4_rows.py`, `test_ff4_text.py`; a mod's own test reads each row back and compares it with the ROM.

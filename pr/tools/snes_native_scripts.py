@@ -92,8 +92,10 @@ class NativeScripts:
     def left_behind(self, rom, vrom, maps, owned):
         """Writes each room row's "gone": the remaster's people (entity ids) who stand where the original game has an NPC
         and the mod's map has none, and who stand for no NPC of the mod's elsewhere. On the SNES nobody is there; in the
-        game they would stand in the way, and on a step trigger's cell nobody could set it off. -> how many."""
+        game they would stand in the way, and on a step trigger's cell nobody could set it off. An object of another
+        kind with a scene of its own is one of them too (FF IV's doors that attack). -> how many."""
         mine, theirs, count = rom.npcs(), vrom.npcs(), 0
+        names, weights = self.names(), self.weights()
         for m in owned:
             if self.g.is_world(m):
                 continue
@@ -103,7 +105,8 @@ class NativeScripts:
                 cells = {C.row_cell(r, x, y) for x, y in left}
                 used = {t[6] for t in r["triggers"]} | set(r["entities"].values())
                 gone = sorted({p["entity_id"] for _fn, t, x, y, p in self.fe.room_objects(r["name"])
-                               if t == C.NPC_TYPE and (x, y) in cells and p.get("entity_id", 0) > 0} - used)
+                               if (t == C.NPC_TYPE or names.get(p.get("script_id") or 0) in weights)
+                               and (x, y) in cells and p.get("entity_id", 0) > 0} - used)
                 if gone:
                     r["gone"] = gone
                     count += len(gone)

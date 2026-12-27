@@ -13,7 +13,7 @@ the vanilla PR data and kept in data/ff4_idmap.json.
     m.content(("weapon", 36))   # its content.csv id
 
 How rows are linked (snes_pr_map.match): weapons by attack, hit% and name; armor by defense,
-evasion and magic defense; items by name and price; spells by MP, power, hit%, element and name (the US names'
+evasion and magic defense; consumables and key items by a written list (CONSUMABLES), checked by use and price; spells by MP, power, hit%, element and name (the US names'
 real spells: US_SPELLS); enemy attacks by the monsters that use them (the SNES scripts beside the PR's own AI scripts,
 ff4_ai.users), then name and power; characters by level, HP, MP and stats. Monsters keep their order (PR monster =
 SNES + 1), checked by level. Every pair is scored; --check lists the weak ones.
@@ -41,6 +41,13 @@ US_SPELLS = {"Charm": "Confuse", "Mute": "Silence", "Armor": "Protect", "Fast": 
              "Indra": "Ramuh", "Jinn": "Ifrit", "Mist": "Mist Dragon", "Levia": "Leviathan", "Leviatan": "Leviathan", "Baham": "Bahamut", "Flare": "Pyro"}
 # enemy attacks few vanilla monsters use, so nothing but the name ties them
 US_ATTACKS = {"Count": "Doom", "Tongue": "Lick", "Hug": "Embrace", "Blk.Hole": "Black Hole"}
+# consumables and key items: SNES item -> PR item row
+CONSUMABLES = {176: 35, 177: 36, 178: 37, 179: 38, 180: 39, 181: 40, 182: 41, 183: 44, 184: 45, 185: 53, 186: 54, 187: 50, 188: 51, 189: 52,
+               190: 46, 191: 55, 192: 32, 193: 33, 194: 34, 195: 56, 196: 42, 197: 57, 198: 47, 199: 43, 200: 58, 201: 48, 202: 126,
+               203: 49, 204: 18, 205: 19, 206: 1, 207: 2, 208: 3, 209: 4, 210: 5, 211: 6, 212: 8, 213: 9, 214: 10, 215: 11, 216: 12,
+               217: 13, 218: 14, 219: 15, 220: 16, 221: 17, 222: 29, 223: 26, 224: 27, 225: 28, 226: 20, 227: 21, 229: 22, 230: 23,
+               231: 75, 232: 76, 233: 77, 234: 78, 235: 24, 236: 59, 237: 25, 238: 70, 239: 67, 240: 63, 241: 65, 242: 71, 243: 73,
+               244: 68, 245: 72, 246: 66, 247: 62, 248: 61, 249: 69, 250: 74}
 PARTS = ("shield", "helmet", "body", "arms")
 KEYS = ("items", "spells", "monsters", "characters", "spell_lists", "level_tables", "shops")
 
@@ -102,33 +109,23 @@ def build(rom_path=None, gd=None, verbose=True):
     part_type = usual(first, "armor", "type_id", lambda s: s.part)         # shield, helmet, body, arms
     feats.append((lambda s: part_type.get(s.part), "type_id", 4))
     take(SM.match_ordered(arms, A, feats, snes_name=lambda s: s.name, pr_name=pn("armor"), name_weight=4), "armor")
-    # consumables: US names are unreliable here (several real items are called "Dummy") and the PR
-    # re-priced some, so battle power, hit and the order the tables share decide
-    I = list(gd.table("item"))
-    its = [it for it in items if it.id in range(lay.consumables.start, 256) and (it.price or (it.name and it.name != "Dummy"))
-           and not it.name.startswith("-") and it.name != "TrashCan"]   # menu entries, not items
-
-    def use(k):
-        return lambda s: s.use.get(k) if s.use else None
-    # evidence from the tables that keep their order: monster drops/steals (PR monster = SNES + 1)
-    Mt = gd.table("monster")
-    sets = []
-    for m in g.monsters():
-        r = Mt.rows.get(m.id + 1)
-        if r is None:
-            continue
-        sets.append(([d for d in m.drops if d not in (0, 255)],
-                     [int(r[f"drop_content_id{k}"]) for k in range(1, 9) if int(r[f"drop_content_id{k}"])]
-                     + [int(r[f"steal_content_id{k}"]) for k in range(1, 5) if int(r[f"steal_content_id{k}"])]))
-    vote = SM.votes(sets)
-    cid = {(t, int(i)): c for t, i, c in ((k.split(":")[0], k.split(":")[1], v) for k, v in content.items())}
-
-    def drop_vote(s, r):
-        return 6 * vote.get((s.id, cid.get(("item", int(r["id"])))), 0.0)
-    take(SM.match_ordered(its, I, [(lambda s: s.price, "buy", 2), (use("power"), "standard_value", 1),
-                                   (use("hit"), "accuracy_rate", 1)],
-                          snes_name=lambda s: "" if s.name == "Dummy" else s.name, pr_name=pn("item"),
-                          name_weight=4, min_score=2.5, pair_score=drop_vote), "item")
+    # consumables: the US names are unreliable (a dozen real items are called "Dummy"), the PR re-priced some and gave
+    # others new powers, so the pairs are written down (CONSUMABLES) and only checked here: what the item does
+    # (ff4_effects) or its price must be the PR row's too
+    import ff4_effects as FX
+    I = gd.table("item")
+    es, fg = g.img.read("attackElementStatus"), gd.table("function_group")
+    for s, pid in CONSUMABLES.items():
+        it, r = items[s], I.rows[pid]
+        does = False
+        if it.use and int(r["battle_function_group_id"]) in fg.rows:
+            f = fg[int(r["battle_function_group_id"])]
+            u = FX.use(it.use, es, item=s, exceptions=lay.exceptions())
+            does = [int(f[f"function{k}_id"]) for k in (1, 2, 3) if int(f[f"function{k}_id"])] == [x[0] for x in u.functions]
+        out["items"][str(s)] = ["item", pid]
+        out["score"][f"items:{s}"] = float(4 * does + 2 * (it.price == int(r["buy"])) + 4 * SM.name_score(it.name, names.get(("item", pid), "")))
+        if not does and it.price != int(r["buy"]):
+            out["weak"].append(f"items {s} {it.name} -> item {pid} {names.get(('item', pid), '')}: neither its use nor its price")
 
     # spells: SNES attack ids (0-71 player magic, 72+ enemy attacks) -> PR ability rows
     spells = g.spells()
@@ -181,6 +178,8 @@ def build(rom_path=None, gd=None, verbose=True):
     take(SM.match(enemy, named, feats[1:], snes_name=lambda s: US_ATTACKS.get(s.name, s.name), pr_name=ab_name, name_weight=5,
                   min_score=6.6, pair_score=used),
          "ability", "spells", threshold=6.0)
+
+    out["spells"]["131"] = 214                        # Hatch, which only the PR's own scripts for the eggs name
 
     # characters: CharProp slots -> character_status rows
     cs = list(gd.table("character_status"))

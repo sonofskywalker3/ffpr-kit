@@ -57,6 +57,9 @@ namespace PrKit.Events
             // the PR objects whose SNES event changes the map's tiles (a wall opens, a switch turns), which the PR's room
             // shows with a script of its own: entity id -> the script, and the events that make the change
             public readonly Dictionary<int, (string Script, HashSet<int> Events)> Shows = new Dictionary<int, (string, HashSet<int>)>();
+            // the shut doors an event can open here: the SNES cell, the room's own script that opens it, and the flag that
+            // keeps it open (null: none)
+            public readonly List<(int X, int Y, string Script, string Category, int Flag)> Doors = new List<(int, int, string, string, int)>();
             // a room that holds several parts of the SNES map moved apart: the SNES cells each takes (inclusive) and its offset
             public readonly List<(int Dx, int Dy, int X0, int Y0, int X1, int Y1)> Parts = new List<(int, int, int, int, int, int)>();
             // the PR cell of an SNES cell of the map
@@ -176,7 +179,7 @@ namespace PrKit.Events
 
         // A yes/no line with a price (an inn's): "no" ends the event; "yes" with too little gil says Poor and ends it;
         // else Paid is said, the price paid (not when Free: the event charges it itself) and the event goes on
-        public sealed class Offer { public int Price, Ask = -1, Paid = -1, Poor = -1; public bool Free; }
+        public sealed class Offer { public int Price, Ask = -1, Paid = -1, Poor = -1, Refused = -1; public bool Free; }
 
         // On these SNES maps a step trigger answers only while the party rides one of these transportations (0: on foot);
         // a cell may take more ("step_riding": {"maps", "riding", "cells": [[map, x, y, [transportation, ...]]]})
@@ -425,6 +428,9 @@ namespace PrKit.Events
                             if (r.TryGetProperty("shows", out var sh))
                                 foreach (var v in sh.EnumerateObject())
                                     pr2.Shows[int.Parse(v.Name)] = (v.Value[0].GetString(), v.Value[1].EnumerateArray().Select(n => n.GetInt32()).ToHashSet());
+                            if (r.TryGetProperty("doors", out var drs))
+                                foreach (var t in drs.EnumerateArray())
+                                    pr2.Doors.Add((t[0].GetInt32(), t[1].GetInt32(), t[2].GetString(), t[3].GetString(), t[4].GetInt32()));
                             if (r.TryGetProperty("parts", out var pts))
                                 foreach (var t in pts.EnumerateArray())
                                     pr2.Parts.Add((t[0].GetInt32(), t[1].GetInt32(), t[2].GetInt32(), t[3].GetInt32(), t[4].GetInt32(), t[5].GetInt32()));
@@ -601,6 +607,7 @@ namespace PrKit.Events
                 {
                     Price = offer.GetProperty("price").GetInt32(), Ask = offer.GetProperty("ask").GetInt32(),
                     Paid = offer.GetProperty("paid").GetInt32(), Poor = offer.GetProperty("poor").GetInt32(),
+                    Refused = offer.TryGetProperty("refused", out var refused) ? refused.GetInt32() : -1,
                     Free = offer.TryGetProperty("free", out var free) && free.ValueKind == JsonValueKind.True,
                 };
             ops.Ends = v.TryGetProperty("ends", out var ends) && ends.ValueKind == JsonValueKind.True;

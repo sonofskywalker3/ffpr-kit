@@ -38,7 +38,7 @@ namespace PrKit.Events
     // other bytes that add to it, and adjustments by the map the script runs on (a game whose maps come in banks numbers
     // its battles, NPCs and map texts per bank). All optional; a dialect row's third element: {"at", "mask", "shift",
     // "mul", "mul_if": [mask, factor] (another factor when the operand has that bit), "add", "plus": [[at, mask, add]], "map_bank": [first map, add, a map past it that has none], "map_set": [name, add] (on the maps of
-    // the package's map_sets[name]; SnesEventVm.SetMap), "means": {"value": number} (a value with a meaning of its own, taken as it is), "map_shift": n (adds map << n), "whole_if": [at, first] (all of the byte when the one at `at` is `first` or more), "npc_list": true
+    // the package's map_sets[name]; SnesEventVm.InSet), "means": {"value": number} (a value with a meaning of its own, taken as it is), "map_shift": n (adds map << n), "whole_if": [at, first] (all of the byte when the one at `at` is `first` or more), "npc_list": true
     // (the byte indexes the talking NPC's own list, SnesEventVm.NpcList)}.
     public sealed class SnesEventArg
     {

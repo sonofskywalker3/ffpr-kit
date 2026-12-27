@@ -333,19 +333,20 @@ namespace PrKit.Events
             foreach (var (at, mask, add) in m.Plus)
                 if ((B(addr + at) & mask) != 0) v += add;
             if (m.MapBankFirst >= 0 && SnesMap >= m.MapBankFirst && SnesMap != m.MapBankNot) v += m.MapBankAdd;
-            if (m.MapSet != null && Package.MapSets.TryGetValue(m.MapSet, out var maps) && maps.Contains(SetMap)) v += m.MapSetAdd;
+            if (m.MapSet != null && InSet(m.MapSet)) v += m.MapSetAdd;
             if (m.MapShift >= 0) v += Math.Max(0, SnesMap) << m.MapShift;
             return v + m.Add;
         }
 
-        // the map whose properties hold: the one the script runs on, or on a map that keeps the last one's, that one
-        int SetMap
+        // whether the map the script runs on is one of the package's set `name`. On a map that keeps the last room's properties
+        // it goes by that room: by the set `name`_kept where there is one (the rooms whose properties say so, without
+        // those that are in the set by their number)
+        bool InSet(string name)
         {
-            get
-            {
-                State.Entered(SnesMap, Dialect.MapSetKeeps);
-                return Array.IndexOf(Dialect.MapSetKeeps, SnesMap) >= 0 ? State.PropsMap : SnesMap;
-            }
+            State.Entered(SnesMap, Dialect.MapSetKeeps);
+            bool keeps = Array.IndexOf(Dialect.MapSetKeeps, SnesMap) >= 0;
+            return (keeps && Package.MapSets.TryGetValue(name + "_kept", out var maps) || Package.MapSets.TryGetValue(name, out maps)) &&
+                   maps.Contains(keeps ? State.PropsMap : SnesMap);
         }
 
         // the end of the innermost block being run (a length-bounded repeat), or -1
@@ -703,6 +704,7 @@ namespace PrKit.Events
                             return;
                         }
                         Host.Run(this, ins);        // (what the line needs first: the command's PR ops)
+                        ins.Args["number"] = ops.Offer.Price;       // (a line that names it)
                         Say(ins, ops.Offer.Ask);
                         ins.Prim = "choice";
                         var answer = Answers.Count > 0 ? null : Host.Run(this, ins);
@@ -730,6 +732,17 @@ namespace PrKit.Events
                         else After(ins, null);
                         return;
                     }
+                case "item_ask":
+                    {
+                        // the player picks one of the party's items: the one asked for goes on (and is used up, unless it
+                        // is one of `keep_from` to `keep_to`), another gets the `wrong` line, and the event ends there; so
+                        // does one that is picked by nobody
+                        if (Answers.Count > 0) { Picked(ins, Answers.Dequeue() == 0 ? ins.Arg("item") : -1); return; }
+                        var wi = Host.Run(this, ins);
+                        if (wi != null) { wait = wi; waitFor = ins; }
+                        else Picked(ins, ins.Arg("item"));
+                        return;
+                    }
                 case "fade_toggle":
                     {
                         // a fade that goes the other way each time; the screen is lit as an event starts
@@ -745,7 +758,8 @@ namespace PrKit.Events
                 case "message":
                     Told(ins.Arg("dlg"));
                     break;
-                case "item": Trace.Add("item", (ins.Name.EndsWith("remove") ? "-" : "+") + ins.Arg("item")); break;
+                case "item": Trace.Add("item", (ins.Name.EndsWith("remove") || ins.Name == "item_take_all" ? "-" : "+") + ins.Arg("item")); break;
+                case "spell": Trace.Add("learn", $"{ins.Arg("list")} {ins.Arg("spell")}"); break;
                 case "gil": Trace.Add("gil", (ins.Name.EndsWith("remove") ? "-" : "+") + ins.Arg("gil")); break;
                 case "esper": Trace.Add("esper", (ins.Name.EndsWith("remove") ? "-" : "+") + ins.Arg("esper")); break;
                 case "battle": Trace.Add("battle", ins.Arg("pack").ToString()); break;
@@ -828,9 +842,14 @@ namespace PrKit.Events
         void Settle(SnesEventInstr ins, SnesEventPackage.Offer offer, int answer)
         {
             Trace.Add("choice", $"{answer} of 2");
-            if (answer != 0) { Stop("answer " + answer); return; }
+            if (answer != 0)
+            {
+                if (offer.Refused >= 0) Say(ins, offer.Refused);
+                Stop("answer " + answer);
+                return;
+            }
             if (Quantity("gil") is { } gil && gil < offer.Price) { Say(ins, offer.Poor); Stop($"{gil} gil of {offer.Price}"); return; }
-            Say(ins, offer.Paid);
+            if (offer.Paid >= 0) Say(ins, offer.Paid);
             Next(ins);
             if (offer.Free) return;
             ins.Op = new SnesEventOp { Code = ins.Code, Name = "gil_remove", Prim = "gil", Size = ins.Size };
@@ -838,6 +857,24 @@ namespace PrKit.Events
             ins.Args["gil"] = offer.Price;
             Trace.Add("gil", "-" + offer.Price);
             if (Host.Run(this, ins) is { } paid) { wait = paid; waitFor = ins; }
+        }
+
+        // an item picked for an "item_ask" (its SNES number, below 0: none)
+        void Picked(SnesEventInstr ins, int item)
+        {
+            Trace.Add("picked", item.ToString());
+            if (item != ins.Arg("item"))
+            {
+                if (item >= 0) Say(ins, ins.Arg("wrong"));
+                Stop("not item " + ins.Arg("item"));
+                return;
+            }
+            Next(ins);
+            if (item >= ins.Arg("keep_from", int.MaxValue) && item <= ins.Arg("keep_to", -1)) return;
+            Trace.Add("item", "-" + item);
+            ins.Op = new SnesEventOp { Code = ins.Code, Name = "item_remove", Prim = "item", Size = ins.Size };
+            ins.Prim = "item";
+            Host.Run(this, ins);
         }
 
         void Choose(SnesEventInstr ins, int k)
@@ -857,6 +894,7 @@ namespace PrKit.Events
                 case "choice":
                     Choose(ins, w?.Value ?? 0);
                     break;
+                case "item_ask": Picked(ins, w?.Value ?? -1); break;
                 case "offer":
                     if (Package.TryOps(ins.Addr, -1, out var ops)) Settle(ins, ops.Offer, w?.Value ?? 0);
                     break;

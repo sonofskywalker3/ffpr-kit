@@ -197,8 +197,9 @@ def with_creatures(mod, van):
 def original(port):
     """{vanilla attack: its battle_effect_asset id}: those the PR gives an effect."""
     ability, out = port.gd.table("ability"), {}
+    ties = getattr(port, "pristine", port.idm)               # (a whole port's own id map names the mod's attacks)
     for attack in range(1, ATTACKS + 1):
-        row = ability.rows.get(port.idm.spell(attack))
+        row = ability.rows.get(ties.spell(attack))
         if attack not in CALLS and row and int(row["battle_effect_asset_id"] or 0):
             out[attack] = int(row["battle_effect_asset_id"])
     return out

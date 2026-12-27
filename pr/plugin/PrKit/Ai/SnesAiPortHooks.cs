@@ -53,6 +53,10 @@ namespace PrKit.Ai
             if (builder != null)
                 h.Patch(builder, prefix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(ActData_Prefix)) { priority = Priority.First });
             else Log("no act-data builder to hook: the PR picks the targets");
+            // a turn that goes on (SnesAiPlan.Again): the gauge the game empties at an act's end is full again
+            var end = AccessTools.Method(typeof(BattleProgressATB), "ActExectionEndDelegate", new[] { typeof(BattleUnitData) });
+            if (end != null) h.Patch(end, postfix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(ActEnd_Postfix)));
+            else Log("no act end to hook: a turn's further acts come one gauge apart");
         }
 
         public static void SyncAI_Prefix() => Passes++;
@@ -61,9 +65,33 @@ namespace PrKit.Ai
         {
             battleSerial++;
             planned.Clear();
+            goesOn.Clear();
             party = __0;
         }
         static int party;
+
+        static readonly HashSet<IntPtr> goesOn = new HashSet<IntPtr>();
+        const float FullGauge = 100f;
+
+        public static void ActEnd_Postfix(BattleProgressATB __instance, BattleUnitData __0)
+        {
+            try { if (__0 != null && goesOn.Remove(__0.Pointer)) __instance.ChangeATBGaugeByUnitData(__0, FullGauge); }
+            catch (Exception e) { Hooks.WarnOnce("snesai-again", e); }
+        }
+
+        // what a plan does beside its act
+        static void Beside(SnesAiPlan plan, BattleUnitData me, bool turn)
+        {
+            foreach (var change in plan.Changes)
+            {
+                try { SnesAiPort.Changer?.Invoke(me, change); }
+                catch (Exception e) { Hooks.WarnOnce("snesai-change-" + change.What, e); }
+            }
+            if (plan.Song == 0) Last.Management.AudioManager.Instance?.Stop(Last.Management.BgmChannel.Primary, 0.5f);
+            else if (plan.Song > 0) Last.Management.AudioManager.Instance?.PlayBgm(plan.Song);
+            if (!turn) return;
+            if (plan.Again) goesOn.Add(me.Pointer); else goesOn.Remove(me.Pointer);
+        }
 
         // a monster the port gave a SNES script (the dialect's ties): its shim rows are the host's
         static bool Ours(BattleAICore bc, out ActSelectEnemyController c, out BattleEnemyData me)
@@ -195,6 +223,7 @@ namespace PrKit.Ai
                 Turns++;
                 LastTurn = $"{self}: {plan}";
                 if (Verbose) Log("turn " + LastTurn);
+                Beside(plan, me, true);
                 if (plan.Acts.Count == 0) return true;   // the row's own operands (the shim's idle act)
                 var act = plan.Acts[0];
                 var targets = Targets(act);
@@ -238,6 +267,7 @@ namespace PrKit.Ai
                 LastCounter = $"{self} hit by {hit.Attacker?.ToString() ?? "?"} (ability {hit.Ability}, item {hit.Item}): {plan?.ToString() ?? "none"}";
                 if (Verbose) Log("counter " + LastCounter);
                 if (plan == null || plan.Acts.Count == 0) { __result = 0; return false; }
+                Beside(plan, me, false);
                 var act = plan.Acts[0];
                 var op = __0.op;
                 op.iValues = new Il2CppStructArray<int>(new[] { act.Ability });

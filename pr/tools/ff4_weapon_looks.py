@@ -218,8 +218,8 @@ class Looks:
     def same_colors(self, r, weapon):
         return self.mod.palette(r.palette)[1:] == self.van.palette(self.art.weapons[weapon].palette)[1:]
 
-    def twin(self, slot, r):
-        """The vanilla weapon it is drawn like."""
+    def twin(self, slot, r, row=None):
+        """The vanilla weapon it is drawn like: the one of its own PR row among several with the same picture."""
         if slot in self.likes:
             return self.likes[slot]
         mine, colors = self.mod.drawing(r.picture), self.mod.palette(r.palette)
@@ -227,13 +227,13 @@ class Looks:
         def score(weapon):
             v = self.art.weapons[weapon]
             shape = 1.0 if shift(mine, self.van.drawing(v.picture)) else alike(mine, self.van.drawing(v.picture))
-            return -round(shape, 3), not self.same_colors(r, weapon), D.distance(self.van.palette(v.palette), colors), weapon
+            return -round(shape, 3), not self.same_colors(r, weapon), D.distance(self.van.palette(v.palette), colors), self.art.rows[weapon]["id"] != str(row), weapon
         kin = [w for w, v in self.art.weapons.items() if v.routine == r.routine]
         return min(kin or self.art.weapons, key=score)
 
     # -- the picture
     def sprite(self, slot, row, r):
-        like = self.like[row] = self.twin(slot, r)
+        like = self.like[row] = self.twin(slot, r, row)
         v, art, colors = self.art.weapons[like], self.art, self.mod.palette(r.palette)
         self.assets[row] = art.asset(like)
         look, table = {"asset": art.group(like)}, art.indexes(like)

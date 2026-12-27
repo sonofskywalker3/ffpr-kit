@@ -34,10 +34,9 @@ GIDS = {POINT: 2021, DOOR: 2020, TO_LAYER: 2018, CHEST: 2047, OPENER: 2023, SAVE
 LAYER_NO = {"Bottom": 0, "Ground": 1, "Upper": 2}       # MapConstants.ChangeLayer
 DECOR = {REGION, OPENER, EFFECT, COUNTER}       # objects that belong to a tile of the room, whichever room it is
 OWN_PROPS = ("entity_id", "object_id", "link_object_id")
-AREA_MAP, MAP_NAME, SILENT = 1, 3, 3            # MapTitleType: area and map, the map's name; + 3: known, but not shown
+AREA_MAP, AREA, SILENT = 1, 2, 3                # MapTitleType: place and room, the place; + 3: known, but not shown
 STAIRS, OUTSIDE = 2, 3                          # a map icon's kind
 CHEST_FLAGS = 480                               # the treasure flags of chests the remaster doesn't have start here (it uses 0-392)
-UNUSED = "D"                                    # what the game calls a map without a name (a dummy)
 GIL = 1                                         # content.csv: money
 FOUND = {(True, False): "S0005_999_a_02", (False, False): "S0005_999_a_01", (True, True): "S0005_999_a_03", (False, True): "S0005_999_a_04"}
 MONSTERS = "S0005_999_a_05"
@@ -405,6 +404,7 @@ class MapPort:
         copies, rows = self.world.copies(m), []
         for k, source in enumerate(copies):
             room = self.new_room(m, built.like)
+            self.rows(m, room)
             tm = room.doc("tilemap")
             room.docs["tilemap"] = self.R.drawn_map(tm, built.room, far=built.far, water=built.water)
             room.touched |= {"collision", "entity_default"}
@@ -714,13 +714,13 @@ class MapPort:
         if way.source is not None and any(c == at for _l, _o, _p, c in room.objects(OPENER)):
             at = at[0], at[1] + 1               # out of a door that opens: before it, as the remaster has it
         at = self.stand(room, at)
-        direction, title = 1 << face, self.title(to)
+        direction = 1 << face
         for _lay, o, p, c in room.objects(POINT):
             if c == at and p.get("direction") == direction:
                 return room.pid, p["object_id"]
         new = room.next_id((POINT,))
-        room.add(POINT, at, {"direction": direction, "link_object_id": 0, "object_id": new, "title_id": title or "",
-                             "title_type": 0 if not title else MAP_NAME if way.source is None else MAP_NAME + SILENT})
+        titles = {"title_id": "", "title_type": 0} if E.is_world(to) else self.title(room, way.source is not None)
+        room.add(POINT, at, {"direction": direction, "link_object_id": 0, "object_id": new, **titles})
         self.stats["arrival points added"] += 1
         return room.pid, new
 
@@ -820,116 +820,42 @@ class MapPort:
 
     # --- the maps' rows ---
 
-    @functools.lru_cache(maxsize=None)
-    def titles(self):
-        """[each map's name] of the mod and of the game ("": none is shown)."""
-        def read(game):
-            names, rows = game.img.texts("mapTitle"), game.img.read("mapProperties")
-            return ["" if r["hideTitle"] or r["title"] >= len(names) or names[r["title"]] == UNUSED else names[r["title"]] for r in rows[:FM.MAPS]]
-        return read(self.port.mod), read(self.port.van)
-
-    def title(self, m):
-        """The message key of map m's name, None without one."""
-        if m >= FM.MAPS:
-            return None
-        mine, theirs = (t[m] for t in self.titles())
-        if not mine:
-            return None
-        rows = self.gd.table("map").rows
-        for pid, name, _dx, _dy in self.place.get(m, ()):
-            if mine == theirs and pid in rows and rows[pid]["map_title"] not in ("None", ""):
-                return rows[pid]["map_title"]
-        texts = self.gd.messages("system")
-        if mine not in self.keys:
-            same = sorted(k for k, v in texts.items() if v == mine and k.startswith(("MSGARA_NAME", "MSG_MAP_NAME")))
-            self.keys[mine] = same[0] if same else f"MSGARA_{self.port.name.upper()}_{len(self.keys)}"
-            if not same:
-                self.mm.text("system_en")[self.keys[mine]] = mine
-        return self.keys[mine]
-
-    keys = {}
-
-    def name_rooms(self, m):
-        """The name shown on the way into a map the mod renamed, and in its row."""
-        mine, theirs = (t[m] for t in self.titles())
+    def rows(self, m, room):
+        """The map.csv row of a room drawn anew: its place and title, and the monsters met there."""
         table = self.mm.table("map")
-        for pid, name, _dx, _dy in self.place[m]:
-            room = self.room(name)
-            if mine == theirs and not room.new:
-                continue
-            key = self.title(m)
-            table.set(pid, "map_title", key or "None")
-            for _l, o, p, _c in room.objects(POINT):
-                shown = p.get("title_type") or 0
-                if shown:
-                    room.set(o, title_id=key or "", title_type=0 if not key else MAP_NAME + SILENT if shown > SILENT else MAP_NAME)
-            self.stats["rooms named"] += 1
+        battles = getattr(self.port, "map_battles", self._like_vanilla)
+        for k, v in {**self.port.map_names(m), **battles(m)}.items():
+            table.set(room.pid, k, v)
 
-    @functools.lru_cache(maxsize=None)
-    def monster_sets(self):
-        """{battle group: the map.csv row whose rooms meet it in the remaster}, by the maps the mod's rooms are aligned with."""
-        rows, votes = self.gd.table("map").rows, collections.defaultdict(collections.Counter)
-        groups = [g for g, _rate in self.battles(self.port.van)]
-        for m, places in E.alignment(twins=False).items():
-            for pid, _name, _dx, _dy, aligned in places if m < FM.MAPS else ():
-                if aligned and int(rows[pid]["monster_set_id"]) and m in self.old.reached:
-                    votes[groups[m]][int(rows[pid]["monster_set_id"])] += 1
-        return {g: c.most_common(1)[0][0] for g, c in votes.items()}
+    def _like_vanilla(self, m):
+        """The monsters of a map for a port that leaves the game's battle groups where they are: a vanilla map's with the same
+        group that brings them as often."""
+        groups = [list(zip(g.img.read("mapBattle"), g.img.read("mapBattleProbability"))) for g in (self.port.mod, self.port.van)]
+        rows, keys = self.gd.table("map").rows, ("monster_set_id", "required_steps_min", "required_steps_max")
+        for v, places in E.alignment(twins=False).items():
+            if v < FM.MAPS and groups[1][v] == groups[0][m] and groups[0][m][1]:
+                return {k: rows[places[0][0]][k] for k in keys}
+        return dict.fromkeys(keys, 0)
 
-    def monsters(self, m):
-        """Which monsters a map has and how often they come: the group's row, and steps by the SNES's chance of a battle."""
-        mod, van, table = self.port.mod, self.port.van, self.mm.table("map")
-        group, rate = self.battles(mod)[m]
-        for pid, name, _dx, _dy in self.place[m]:
-            room = self.room(name)
-            if not room.new and (group, rate) == self.battles(van)[m]:
-                continue
-            if not rate or not self.fights(m):
-                table.set(pid, "monster_set_id", 0)
-                table.set(pid, "required_steps_min", 0)
-                table.set(pid, "required_steps_max", 0)
-                continue
-            found = self.monster_sets().get(group)
-            if not found:
-                self.notes.append(f"map {m}: battle group {group} has no monster_set")
-                continue
-            low, high = self.steps(rate)
-            for k, v in (("monster_set_id", found), ("required_steps_min", low), ("required_steps_max", high)):
-                table.set(pid, k, v)
-            self.stats["rooms with other monsters"] += 1
+    def title(self, room, back=False):
+        """What an arrival point says of its room: the place and the room's title, the place alone, nothing on a world; back: a
+        step back into it shows nothing."""
+        row = self.mm.table("map").rows[room.pid]
+        named = row["map_title"] not in ("None", "", 0)
+        return {"title_id": row["map_title"] if named else "", "title_type": (AREA_MAP if named else AREA) + SILENT * back}
 
-    @staticmethod
-    @functools.lru_cache(maxsize=None)
-    def battles(game):
-        """[(battle group, the chance of a battle a step, of 256)] of every map."""
-        return list(zip(game.img.read("mapBattle"), game.img.read("mapBattleProbability")))
-
-    def fights(self, m):
-        """Whether any floor of a map brings monsters (a tile's second byte, $40)."""
-        tiles = self.world.tiles(m)
-        return any(tiles[y][x][1] & 0x40 for x, y in self.world.floor[m])
-
-    @functools.lru_cache(maxsize=None)
-    def rates(self):
-        """[(the SNES's chance, the remaster's steps)] of the maps that have both."""
-        rows, out = self.gd.table("map").rows, collections.defaultdict(collections.Counter)
-        for m, places in E.alignment(twins=False).items():
-            for pid, _n, _dx, _dy, aligned in places if m < FM.MAPS else ():
-                rate = self.battles(self.port.van)[m][1]
-                if aligned and int(rows[pid]["monster_set_id"]) and rate:
-                    out[rate][int(rows[pid]["required_steps_min"]), int(rows[pid]["required_steps_max"])] += 1
-        return {r: c.most_common(1)[0][0] for r, c in out.items()}
-
-    def steps(self, rate):
-        known = self.rates()
-        near = min(known, key=lambda r: (abs(r - rate), r))
-        low, high = known[near]
-        return (low, high) if near == rate else (max(1, round(low * near / rate)), max(2, round(high * near / rate)))
+    def renamed(self, room):
+        """The arrival points of one of the game's rooms say its new title."""
+        now, was = (t.rows[room.pid]["map_title"] for t in (self.mm.table("map"), self.gd.table("map")))
+        for _l, o, p, _c in room.objects(POINT) if now != was else ():
+            kind = p.get("title_type") or 0
+            if kind and p.get("title_id") in (was, "", None):
+                room.set(o, **self.title(room, kind > SILENT))
+                self.stats["arrival points with another title"] += 1
 
     # --- all of it ---
 
     def run(self):
-        self.keys = {}
         self.how = self.plan()
         for w in range(3):
             self.place[E.WORLD_MAP + w] = [r[:4] for r in E.alignment().get(E.WORLD_MAP + w, ())]
@@ -952,11 +878,10 @@ class MapPort:
             self.decorate(m, None if how == "build" else cells)
             self.put_chests(m)
             self.saves(m)
-            self.monsters(m)
+        for room in [f for f in self.files.values() if not f.new]:
+            self.renamed(room)
         for m in list(self.how) + [w for w in range(E.WORLD_MAP, E.WORLD_MAP + 3) if self.place[w]]:
             self.doors(m)
-        for m in self.how:
-            self.name_rooms(m)
         self.write()
         for line in self.notes:
             self.log("  rooms: " + line)
