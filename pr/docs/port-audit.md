@@ -415,6 +415,13 @@ mod gives nothing but its ROM:
    `NativeScripts.left_behind`). FF V's Exdeath stands on the cell that starts his fight; Career Day's map doesn't have him,
    and while the remaster's figure stood there nobody could finish the game. `native/unfired` lists a step trigger with
    such a figure on its cell.
+
+   So are the people who wait off the room's cells, where their own script gives, fights or plays a scene and they act
+   for none of the mod's NPCs: they are cut and hidden both. The player never walks up to them, but the room's own timer
+   or a scene brings them in, and then they start their script when they touch the party. In the Pyramid of Moore the
+   remaster's snakes come out of the wall a second after the party is in; their fight is party 478, which Career Day,
+   without snakes, gave its last battle: Exdeath and Neo Exdeath in the middle of the dungeon. `native/live-reward` lists
+   such a person now (`audit/native.py` `acts`).
 5. **Maps the mod left alone can still be the port's.** One whose own objects give, fight or play a scene by the
    remaster's story flags (`NativeScripts.flag_driven`: a port sets those only where the mod's bits say so), and one an event of an
    owned map warps the party onto a step trigger of (`NativeScripts.landed_on`: FF V's Fork Tower sets each half of the party up

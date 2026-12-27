@@ -1047,7 +1047,7 @@ class OwnedMapsTest(unittest.TestCase):
         stack = [unittest.mock.patch.object(EV.NS, "doc", lambda: self.WEIGHTS),
                  unittest.mock.patch.object(EV.NS, "names", lambda: self.NAMES)]
         # (the game's own part, and the front end's where the shared rules read it there)
-        stack += [unittest.mock.patch.object(o, k, v) for k, v in more.items() for o in (EV, EV.FE) if hasattr(o, k)]
+        stack += [unittest.mock.patch.object(o, k, v) for k, v in more.items() for o in (EV, EV.FE, EV.NS) if hasattr(o, k)]
         for p in stack:
             p.start()
             self.addCleanup(p.stop)
@@ -1099,15 +1099,19 @@ class OwnedMapsTest(unittest.TestCase):
 
     def test_people_the_mod_took_off_a_map_are_gone(self):
         from types import SimpleNamespace
-        people = lambda *rows: lambda name: [("f", t, x, y, {"entity_id": e}) for t, e, x, y in rows]      # noqa: E731
+        people = lambda *rows: lambda name: [("f", t, x, y, {"entity_id": e, "script_id": e}) for t, e, x, y in rows]      # noqa: E731
         # 1 stood for an NPC the mod removed; 2 for one it kept; 3 stands for the mod's own elsewhere; 4 isn't a person;
-        # 5 is on the removed NPC's cell in another layout; 6 stands where the original game has nobody
-        EV = self.patched(room_objects=people((6, 1, 8, 5), (6, 2, 9, 9), (6, 3, 7, 7), (2, 4, 8, 5), (6, 5, 8, 5), (6, 6, 1, 1)))
+        # 5 is on the removed NPC's cell in another layout; 6 stands where the original game has nobody. Off the room: 7
+        # fights when a scene brings them in, 8 only talks, 9 acts for an NPC of the mod's, 10 isn't a person
+        EV = self.patched(room_objects=people((6, 1, 8, 5), (6, 2, 9, 9), (6, 3, 7, 7), (2, 4, 8, 5), (6, 5, 8, 5), (6, 6, 1, 1),
+                                              (6, 7, -1, 8), (6, 8, -1, 9), (6, 9, -1, 4), (2, 10, 3, -1)),
+                          names=lambda: {7: "sc_snake", 8: "sc_talk", 9: "sc_snake", 10: "sc_snake"},
+                          weights=lambda: {"sc_snake": "reward"})
         rom = lambda *cells: SimpleNamespace(npcs=lambda: {30: [(i, 7, x, y) for i, (x, y) in enumerate(cells)]})      # noqa: E731
-        room = {"name": "R", "dx": 2, "dy": 0, "entities": {"01": 3}, "triggers": []}
-        maps = {"30": {"rooms": [room]}, "31": {"rooms": [{"name": "R", "dx": 2, "dy": 0, "entities": {}, "triggers": []}]}}
-        self.assertEqual(EV.NS.left_behind(rom((7, 9), (0, 0)), rom((6, 5), (7, 9), (5, 7), (0, 0)), maps, {30, 31}), 2)
-        self.assertEqual(room["gone"], [1, 5])
+        room = {"name": "R", "dx": 2, "dy": 0, "entities": {"01": 3, "02": 9}, "triggers": [], "cut": [4]}
+        maps = {"30": {"rooms": [room]}, "31": {"rooms": [{"name": "R", "dx": 2, "dy": 0, "entities": {"02": 9, "03": 7}, "triggers": []}]}}
+        self.assertEqual(EV.NS.left_behind(rom((7, 9), (0, 0)), rom((6, 5), (7, 9), (5, 7), (0, 0)), maps, {30, 31}), 3)
+        self.assertEqual((room["gone"], room["cut"]), ([1, 5, 7], [4, 7]))
         self.assertNotIn("gone", maps["31"]["rooms"][0])
 
 
