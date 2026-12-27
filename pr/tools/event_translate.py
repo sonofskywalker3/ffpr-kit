@@ -1193,12 +1193,13 @@ class Translator:
     party_lookup = None  # a port's own parties: formation -> PR party, None (no party yet) or False (party_for's own)
 
     def npc_entity(self, n):
-        """SNES NPC n of this map -> an entity a builder added for it (`created`), else npc_object's; or None."""
+        """SNES NPC n of this map -> an entity a builder added for it (`created`), else npc_object's; or None. A thing the
+        PR's scripts never name has the id -1 in its room, which in a script is Terra."""
         e = self.created.get((self.pr_map, self.snes_map, n)) if self.created and self.snes_map is not None else None
         if e is not None:
             return e
         found = self.npc_object(n)
-        return found and found[0]
+        return found[0] if found and found[0] > 0 else None
 
     def npc_object(self, n):
         """SNES NPC n of this map -> (entity id, x, y, asset id) of the PR entity standing on its

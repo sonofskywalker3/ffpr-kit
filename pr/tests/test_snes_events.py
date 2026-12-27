@@ -429,6 +429,15 @@ class EventPorting(unittest.TestCase):
         import event_translate as T
         self.assertEqual(B.patched(T.Translator, {"CA/0010": {"case": "case_party"}}).case_words, {0x10: "case_party"})
 
+    def test_a_thing_of_the_room_without_a_number_is_nobody(self):
+        """The Guardian's save point has the id -1 in its room: to a script that is Terra."""
+        import event_translate as T
+        t = object.__new__(T.Translator)
+        t.created, t.snes_map, t.pr_map = {}, 7, "Map_1"
+        for found, entity in (((48, 3, 4, "mo"), 48), ((-1, 3, 4, "mo"), None), (None, None)):
+            t.npc_object = lambda n, found=found: found
+            self.assertEqual(t.npc_entity(0), entity)
+
     def test_where_the_objects_of_a_scene_stand(self):
         import snes_stage as ST
 

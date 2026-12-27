@@ -240,6 +240,28 @@ class Placed(unittest.TestCase):
                 plan._parties()
                 self.assertEqual(plan.swaps, swaps)
 
+    def test_after_a_fight_of_the_mods_own_the_prs_scene_goes_on(self):
+        """T-Edition's Forever Ultros in the Guardian's place: the code after its fight is vanilla's, in a copy."""
+        fight = lambda off, pack: ins(off, "battle", 0x4D, cls="battle", pack=pack)  # noqa: E731
+        base = program(fight(0x100, 9), bit(0x102, 0x10), end(0x104))
+        base.rom, prs = None, script(flag(5), name="sc_e_after")
+        with mock.patch.object(N.Finder, "parties", lambda self, i: [9, 9]):
+            plan = self.plan(base, script(S.op("Encount", i=[9], s=["sc_e_after"])), prs)
+            scripts = {"sc_e_1": script(), "sc_e_after": prs}
+            plan.script, plan.swaps, plan.gone, plan.adds = "sc_e_1", [], [], []
+            plan.translator = lambda *a: NS(battle_parties=lambda pack: [None], instr=lambda i, *a: ([flag(6)], True))
+            mods = {"the same": bit(0x202, 0x10), "another flag": bit(0x202, 0x11)}
+            out = {}
+            for what, does in mods.items():
+                plan.comparison.prog = program(fight(0x200, 30009), does, end(0x204))
+                with mock.patch.object(S, "index", lambda: dict.fromkeys(scripts, "")), mock.patch.object(S, "load", lambda n: scripts[n]), \
+                        mock.patch.object(N, "room_of", lambda n: "Map_1"), mock.patch.object(T, "_json", lambda path: {}), \
+                        mock.patch.object(T, "Translator", lambda *a, **k: NS(instr=lambda i, *a: ([], True))):
+                    out[what] = plan.after_fight(0x202, (), 7)
+            plan.gone = [("sc_e_after", 1, None)]                   # a script the mod changes for vanilla's fight
+            self.assertIsNone(plan.after_fight(0x202, (), 7))
+        self.assertEqual(out, {"the same": "sc_e_after", "another flag": None})
+
     def test_a_question_has_its_own_answers(self):
         """A merchant's first talk and the later ones: two questions close together, whose "no" is the same goodbye."""
         ask = ins(0x102, "choice", cls="dialog", flow="choice", targets=[("choice", 0x110), ("choice", 0x120)])
