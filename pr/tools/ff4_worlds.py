@@ -408,6 +408,9 @@ class Worlds:
                 self.cells.setdefault(r["asset_name"], (w, h, src))
         if (H, W) != (h, w):
             self.mm.table("map").set(pid, "loop_type", ROUND)
+            # the game centers what stands on a map by the size its own file names
+            for part in ["entity_default"] + sorted(f[:-5] for f in os.listdir(room.source) if f.startswith("ev_") and f.endswith(".json")):
+                room.doc(part).update(width=W, height=H)
             self.counts["worlds as large as the SNES's"] += 1
         self.counts["world cells drawn"] += int(draw.sum())
         for t, n in missing.items():
