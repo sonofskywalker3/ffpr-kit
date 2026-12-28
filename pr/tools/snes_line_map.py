@@ -554,6 +554,33 @@ def moved(mod_texts, van_texts):
     return {i: at[w] for i, t in mod_texts.items() if t != van_texts.get(i) and (w := tuple(said(t))) in at}
 
 
+def pointed(mod_starts, van_starts):
+    """{line id: another line's id} of the lines a mod points at that other line's text (both: {line id: where its text
+    starts, None: nowhere}): several people then say the one line a seed writes there. It needs no text, so a base that
+    carries none of vanilla's (snes_basedata.zero_shared) gives what the ROMs do: moved() can't, there the line reads as
+    empty, which is what an unchanged one does."""
+    at = {}
+    for j, s in van_starts.items():
+        if s is not None and mod_starts.get(j) == s:
+            at.setdefault(s, j)
+    return {i: at[s] for i, s in mod_starts.items() if s != van_starts.get(i) and s in at}
+
+
+def follow(mod_texts, van_texts, starts=None, given=None):
+    """(a mod's texts, {line id: the vanilla line it says}) as rows() takes them. given: {line id: our words, or the id
+    of the vanilla line it says}: settled by hand. starts: pointed()'s lines, each of which says what the line it is
+    pointed at does: the mod's words there, our words for it or, left as it was, that vanilla line. The rest: moved()."""
+    given = given or {}
+    starts = {i: j for i, j in (starts or {}).items() if i not in given and j in mod_texts}
+    texts = {**mod_texts, **{i: t for i, t in given.items() if isinstance(t, str)}}
+    texts.update({i: texts[j] for i, j in starts.items()})
+    says = {**moved(texts, van_texts), **{i: j for i, j in given.items() if not isinstance(j, str)}}
+    for i, j in starts.items():
+        if j in says or texts[j] == van_texts.get(j):
+            says[i] = says.get(j, j)
+    return texts, says
+
+
 def pages(text):
     """A line's pages in PR message text (the page breaks are <P>\\n, the PR's literal \\n)."""
     parts = [p for p in text.split("<P>\\n") if p.strip()]

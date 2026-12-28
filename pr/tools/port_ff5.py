@@ -2053,8 +2053,9 @@ class Port(SnesPort):
     # text: snes_basedata.blanked): they show blank, not the PR's line
     cleared_lines = ()
     # {line id: text}: a mod's lines in our own words, for one that changes what a vanilla line means but keeps most of
-    # the base translation's wording (which isn't shipped); or {line id: another line's id}: it says that vanilla line
-    # (found by itself where the vanilla text is there to compare, snes_line_map.moved)
+    # the base translation's wording (which isn't shipped); or {line id: another line's id}: it says that vanilla line.
+    # Not for a line the mod points at another line's text: it is found by itself (snes_line_map.pointed), and says what
+    # a seed writes there.
     line_texts = {}
 
     def _texts(self):
@@ -2064,9 +2065,9 @@ class Port(SnesPort):
             vanilla = LM.texts(self.van.data)
             for line in self.cleared_lines:
                 vanilla.pop(line, None)
-            given = {int(i): t for i, t in self.line_texts.items()}
-            mod = {**LM.mod_texts(self.mod.data, vanilla), **{i: t for i, t in given.items() if isinstance(t, str)}}
-            self._moved = {**SL.moved(mod, vanilla), **{i: j for i, j in given.items() if not isinstance(j, str)}}
+            mod, self._moved = SL.follow(LM.mod_texts(self.mod.data, vanilla), vanilla,
+                                         SL.pointed(LM.starts(self.mod.data), LM.starts(self.van.data)),
+                                         {int(i): t for i, t in self.line_texts.items()})
             self._dlg = (mod, vanilla, LM.load(),
                          LM.load(min_score=SL.MIN_EVENT_PAIR, max_keys=SL.PLACE_MAX_KEYS))
         return self._dlg
