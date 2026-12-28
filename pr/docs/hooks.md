@@ -301,6 +301,8 @@ The highest-priority claim on a table owns it, and equal priorities keep registr
 
 `DrainWeapons.Apply(harmony, rules)` (FF6) names the weapons whose hits take MP (the game: content 116, the Soul Sabre, by its number) and lifts the limits on a drain: the game never lets the Blood Sword (content 112) do more than the HP its wielder is missing, nor the Soul Sabre more than the target's MP. The drain itself is data (wear function 13).
 
+`StrikingHand.Arm` (FF6) is the hand of the strike being worked out, and `StrikingHand.Weapon(provider)` its weapon. Use them in every hook on `GetFightStatus` that depends on the weapon: `CalcInfo.userWeapon` stays the right hand's for both strikes of a fighter with two weapons. The hand comes from the running act (`BattleActData.GetFightAttackArmType`), as the game's own calculation and drain function take it.
+
 `InterceptorCounter.Set(first, second)` (FF6) names the two attacks Interceptor counters with after a block (the game: abilities 226 and 227, by their numbers).
 
 `DamageIncrements.Applied(calc, critical)` (FF6) lists the attacker's bonuses the game has multiplied into a physical hit (a jump 1 step, with a spear 2; Berserk 1; a critical hit 2), and `DamageIncrementRules.Factor(added, applied)` gives the correction to the SNES's sum: each step adds half of the base hit, so Berserk with a critical hit is x2.5 there and x3 in the game. `added` is for steps the game doesn't apply, such as Morph's once the mod has taken the game's x2 out. The bonuses that depend on the target (a hit in the back, weapons with a bonus on some targets) are a second group that multiplies in both games.
