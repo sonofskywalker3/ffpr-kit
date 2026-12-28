@@ -42,10 +42,10 @@ namespace PrKit
 
         static string Name(GpsPoint p) => p.AreaId == 0 ? "-" : MessageManager.Instance?.GetMessage(p.AreaMesId, false) ?? "?";
 
-        // what the map shows now (tests): the points as the game made them, and the open menu's own rows
+        // what the map shows now (tests): the minimap's points as the game made them, and the open menu's own rows
         public static string Describe()
         {
-            var points = MapUIManager.Instance?.GpsAssetData?.GpsPoints;
+            var points = MapUIManager.Instance?.gpsOverlay?.gpsPointList;
             if (points == null) return "no world map";
             var all = new List<GpsPoint>();
             foreach (var p in points)
