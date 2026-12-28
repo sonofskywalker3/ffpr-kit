@@ -1313,13 +1313,14 @@ every PR):
 
 - `Hooks.Patch` refuses methods whose machine code is tiny (empty, a jump, a ret within 6 bytes):
   the linker folds identical functions, so hooking one hooks many, and reading the wrong object's
-  fields closes the game. Hook the method that does the work. It also refuses a postfix-only hook (and warns about
-  one with a prefix) on a short method with a short jump inside it (`[patch] X not patched: its native code is N
+  fields closes the game. Hook the method that does the work. It also refuses a hook that can't skip the game's code (postfix
+  only, or a prefix that returns no bool), and warns about any other, on a short method with a short jump inside it (`[patch] X not patched: its native code is N
   bytes with a short jump ...`): the detour moves the method's first instructions, the moved jump lands in the
   padding, and the game's own call closes the game (an int3; BNW 2026-11-21: `BattleUtility.GetBattleModeByConfigValue`
   = xor / test / je / mov / cmp / cmove / ret, 17 bytes). A short method without a jump is fine
   (`ColosseumInfomationData.IsRewardNameUnknown`: cmp / sete / ret). Don't hook such a method; set the value it
-  feeds instead. To look: `dump.cs`'s Offset for the method, then its bytes in GameAssembly.dll.
+  feeds instead, or do its whole work in a prefix that always returns false (`DamageScope.Clamp_Prefix`: a void prefix
+  there closed the game at a clamp below its minimum, 2026-12-28). To look: `dump.cs`'s Offset for the method, then its bytes in GameAssembly.dll.
 - Check the instance before touching it: `if (!Hooks.IsA<T>(__instance)) return;`.
 - Harmony can't patch `MasterManager`'s generic methods. Read data with `Master.Get<T>(id)` /
   `Master.All<T>()`, text with `GameText.Get/Set`.

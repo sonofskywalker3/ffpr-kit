@@ -81,11 +81,12 @@ namespace PrKit
                 var shortCode = ShortNativeCode(original);
                 if (shortCode != null)
                 {
-                    // a postfix-only hook runs the game's code on every call: it would crash on the first one
-                    if (prefix == null)
+                    // a hook that can't skip the game's code (no prefix, or one that returns nothing) runs it on every
+                    // call: the first call that takes the jump closes the game (DamageScope's on Mathf.Clamp did, 2026-12-28)
+                    if (prefix == null || AccessTools.Method(hooks, prefix)?.ReturnType != typeof(bool))
                     {
                         Kit.Warn($"[patch] {where} not patched: {shortCode}, which a detour breaks (the game's own code " +
-                                 "would run into the padding)");
+                                 $"would run into the padding, and {(prefix == null ? "there is no prefix" : $"the prefix {prefix} returns no bool")} to skip it)");
                         return false;
                     }
                     Kit.Warn($"[patch] {where}: {shortCode}, which a detour breaks: patched, but the game's own code " +
