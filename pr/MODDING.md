@@ -8,7 +8,7 @@ how to build on them.
 
 | Layer | Where | What it gives a mod |
 |---|---|---|
-| Game registry | `tools/prkit/games.py` | the six PRs, found through Steam's own library list; every path (exe, `_Data`, bundles, BepInEx, Magicite, the Deck's copy) |
+| Game registry | `tools/prkit/games.py` | the six PRs, found through Steam's own library list, else the Xbox app's folders; every path (exe, `_Data`, bundles, BepInEx, Magicite, the Deck's copy) |
 | Game data | `tools/prkit/data.py`, `magicite.py` | read the extracted tables/text; write a Magicite folder (changed rows only); check one loads |
 | Manifest | `pr/modkit.json`, `tools/prkit/mods.py` | every mod: its game, plugin, data, build steps, conflicts |
 | Build, install, ship | `tools/prkit/deploy.py`, `package.py`, `bepinex.py` | PC + Steam Deck installs, player zips, BepInEx for a new game |
@@ -54,6 +54,29 @@ The first `kit.py deploy` of a mod to the Deck sends BepInEx there and sets that
 prefix to load BepInEx's `winhttp.dll` (`tools/deck_winhttp_override.py <appid> <process>`).
 A PC that must never push to a Deck keeps a note in `~/.prkit/no-deck-installs`: `kit.py deploy` and
 `tools/deploy.sh` then install on the PC only, and `--deck` stops with the note's text.
+
+## Microsoft Store copies
+
+The Xbox app's copies take BepInEx 6 and Magicite like Steam's (seen in the game on FF1 and FF2 1.2.1.0,
+November and December 2026; of FF3 to FF6 only the files were read). `kit.py games` finds one in
+`<drive>:/XboxGames/<title>/Content` when Steam doesn't have the game and marks it `(Microsoft Store)`;
+in Python it's `g.store`. What differs:
+
+- **Text** is the group `message_xbox` (`Serial/Data/MessageXbox`); there is no `message` group. `GameData`
+  and `MagiciteMod` follow the extract they're given (one with both groups counts as Steam's, so don't
+  extract one copy over the other), and a mod for both copies needs its text in both groups. `LiveData`
+  reads `message` only, so it doesn't apply a Store mod's text live.
+- **Bundles** are named `<group>_assets_all.bundle`, without Steam's hash, and their text can start with a
+  byte-order mark. `kit.py extract` handles both; the tools that look for `<group>_assets_all_*.bundle`
+  themselves (the art and tile ones, `gamedata.py`) don't yet.
+- **The exe** can't be read by other programs (`GameAssembly.dll`, `global-metadata.dat` and the bundles
+  can), and the game starts through its package: start it from the Xbox app. `kit.py run` refuses a Store copy,
+  and `kit.py deploy` doesn't push one to the Deck.
+- **Saves** go to Xbox containers (`XGamingRuntime.SDK.XGameSave*`, kept in
+  `%LOCALAPPDATA%\Packages\<package>\SystemAppData\wgs` and synced to the cloud), not to the folder
+  `SaveSlotManager.GetSavePath` names. `ModSaves` works on that folder's file names, so don't count on it
+  here: back up the saves, and expect a mod to use the player's own.
+- **The porters** and `prdata.py` still expect the `message` group, and `deploy.sh` Steam's folder.
 
 ## Game data (Magicite)
 
