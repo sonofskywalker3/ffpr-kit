@@ -3,6 +3,7 @@ code (tools/romjudge/ai_ff5.py; docs/ff5-monster-ai.md). The ROM's part needs th
 
     python -m unittest tests.test_ff5_ai -v
 """
+import glob
 import json
 import os
 import shutil
@@ -36,6 +37,18 @@ class Bytes(unittest.TestCase):
         got = A.commands(bytes.fromhex("80 FDF30500 FD241225 FDF702F08081 FF"))
         self.assertEqual([k for k, _ in got], ["attack", 0xF3, "one of", 0xF7, "attack", "attack"])
         self.assertEqual(list(A.attacks(got)), [0x80, 0x24, 0x12, 0x25, 0x80, 0x81])
+
+    def test_the_shim_shows_an_acts_lines(self):
+        """Without an ExecMsg row SyncAI never waits after an act with lines: the script runs in circles, the game stands still."""
+        rows = A.shim()["Mnemonics"]
+        self.assertEqual([r["mnemonic"] for r in rows[1:3]], ["SyncAI", "ExecMsg"])
+        self.assertEqual(rows[2]["operands"], {"iValues": [2, 0], "rValues": [3]})
+        self.assertEqual(rows[rows[1]["operands"]["iValues"][0]]["mnemonic"], "Exit")
+        for path in glob.glob(os.path.join(HERE, "..", "games", "ff5", "vanilla", "monster_ai", *A.AI_PATH.split("/"), "*.json")):
+            with open(path, encoding="utf-8") as f:
+                own = json.load(f)["Mnemonics"]
+            if any((r.get("operands") or {}).get("sValues") and r["mnemonic"].endswith(("Act", "Loop", "Ability")) for r in own):
+                self.assertIn("ExecMsg", [r["mnemonic"] for r in own], os.path.basename(path))
 
 
 @unittest.skipUnless(ROM, "needs the English ROM")

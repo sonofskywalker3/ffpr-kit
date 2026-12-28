@@ -227,9 +227,11 @@ def load():
 
 def shim(message=""):
     """The one PR script every SNES-run monster gets: a row for its turn, one for a hit, one for its fall, each naming
-    the idle act (what happens if the host stands aside). The shape of the game's own scripts (sc_ai_145_Sekhmet)."""
-    exit_row = 9
-    rows = [("Nop", None, None), ("SyncAI", [exit_row], None), ("StartTable", [0], None), ("Act", [NOTHING], [100.0]),
+    the idle act (what happens if the host stands aside). The shape of the game's own scripts (sc_ai_145_Sekhmet), and
+    of those that speak (sc_ai_334_Gilgamesh): ExecMsg shows an act's lines, and without it SyncAI never waits after an
+    act that has some, so the script runs in circles and the game stands still."""
+    exit_row = 10
+    rows = [("Nop", None, None), ("SyncAI", [exit_row], None), ("ExecMsg", [2, 0], [3]), ("StartTable", [0], None), ("Act", [NOTHING], [100.0]),
             ("CounterAct", [NOTHING], [100.0]), ("FinalAttackAct", [NOTHING], [100.0]), ("EndTable", None, None),
             ("JumpBattleAI", [0], None), ("Nop", None, None), ("Exit", None, None)]
     assert rows[exit_row][0] == "Exit"
