@@ -81,7 +81,7 @@ namespace PrKit.Ff6
 
         // It clamps itself and never lets the game's own code run: that is 19 bytes with a short jump (value < min) at
         // byte 2, which the detour sends into the padding, so any clamp below its minimum closed the game (2026-12-28:
-        // Worlds Collide with BNW's rules, New Game, FieldController.MapInitialize; Hooks.ShortNativeCode).
+        // a New Game's first map load, FieldController.MapInitialize; Hooks.ShortNativeCode).
         public static bool Clamp_Prefix(int value, int min, int max, ref int __result)
         {
             if (depth != 0 && min == -9999 && max == 9999) LastUncapped = value;
