@@ -71,6 +71,7 @@ namespace PrKit.Ff4
         // whether this act's number, or its status, is counted here: nobody else changes it then
         internal static bool Counts(CalcControllerProvider calc) => RuleOf(calc) is SnesSpell r && r.Does != SnesSpellKind.None;
         internal static bool Rolls(CalcControllerProvider calc) => RuleOf(calc) != null;
+        internal static bool Raises(CalcControllerProvider calc) => RuleOf(calc)?.Does == SnesSpellKind.Life;
 
         // ---- the two sides -------------------------------------------------------------------------------------------
         // (the calculator's targetCharaData is never filled in FF IV: the unit tells whether a target is of the party)

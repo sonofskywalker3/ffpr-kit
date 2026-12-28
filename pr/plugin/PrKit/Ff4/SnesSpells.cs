@@ -29,6 +29,7 @@ namespace PrKit.Ff4
     public static class SnesSpells
     {
         const int MostMore = 255, Percent = 98, Never = 1000, Most = 255;
+        const int Down = (int)ConditionType.UnableFight;
         const int TypeColumn = 4;                        // ability.csv: id, sort_id, ability_lv, ability_group_id, type_id
 
         static bool inside;                              // the game counts a spell
@@ -130,10 +131,16 @@ namespace PrKit.Ff4
         public static void Status_Postfix() => status = null;
 
         // a status marked as sure (the function's second value is 1; most items') is never rolled: the game asks for a plain hit.
-        // By its record a boss or a kind may still be safe from it.
+        // By its record a boss or a kind may still be safe from it. A raise asks for a plain hit too, of somebody who is down
+        // (GetRecoveryCondition is for who isn't) and of the undead, whom it kills.
         public static void Sure_Postfix(CalcControllerProvider __instance, HitType hitType, ICalcResult __result)
         {
-            try { if (hitType != HitType.Miss && __result != null && SnesRecords.Barred(__instance)) SnesMonsters.Miss(__result); }
+            try
+            {
+                if (hitType == HitType.Miss || __result == null || __instance?.target == null) return;
+                if (SnesRecords.Barred(__instance)) SnesMonsters.Miss(__result);
+                else if (SnesFight.Statuses(__instance.target).Contains(Down) || SnesRecords.Raises(__instance)) Raise_Postfix(__instance, Down, __result);
+            }
             catch (Exception e) { Hooks.WarnOnce("ff4 statuses", e); }
         }
 
@@ -165,7 +172,7 @@ namespace PrKit.Ff4
             var calc = __instance;
             try
             {
-                if (conditionId != (int)ConditionType.UnableFight || __result == null || __result.GetHitType() == HitType.Miss) return;
+                if (conditionId != Down || __result == null || __result.GetHitType() == HitType.Miss) return;
                 if (calc.ability == null || calc.item != null || calc.attack == null || SnesBattle.UnitOf(calc.target) == null) return;
                 down.Remove(calc.target.Pointer);
                 if (calc.ability.TypeId >= (int)AbilityType.Dark || (SnesRecords.Takes(calc) ?? Takes(calc))) return;
@@ -175,10 +182,10 @@ namespace PrKit.Ff4
             catch (Exception e) { Hooks.WarnOnce("ff4 raise", e); }
         }
 
-        // the game takes the condition away whatever came of it
+        // the game takes the condition away whatever came of it, and gives it to the undead
         public static bool Stays_Prefix(RecoveryConditionFunction __instance)
         {
-            try { return __instance.overrideFunctionToUndead || __instance.GetCalcResult()?.GetHitType() != HitType.Miss; }
+            try { return __instance.GetCalcResult()?.GetHitType() != HitType.Miss; }
             catch (Exception e) { Hooks.WarnOnce("ff4 raise", e); return true; }
         }
 
