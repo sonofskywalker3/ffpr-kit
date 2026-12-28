@@ -19,6 +19,8 @@ namespace PrKit.Ff4
     // (attacker, command, element), which main and counter conditions read all battle. Without F9 the attack's own
     // target type decides (SetMonsterTarget). A monster ten levels under the whole party may run instead.
     // F0 is another picture of a boss: the PR has acts that change it, and one comes before what else the turn does.
+    // "scenes" are attacks that put somebody on the screen (the last fight's helpers): they stay until "scene_over", for which the
+    // same ability is played once more, as the PR's own scripts do (tools/ff4_helpers.py).
     public sealed class SnesAiFf4 : ISnesAiDialect
     {
         public static void Register() => SnesAiPort.Register("ff4", () => new SnesAiFf4());
@@ -30,7 +32,8 @@ namespace PrKit.Ff4
         readonly Dictionary<int, int> commands = new Dictionary<int, int>();    // SNES command byte -> PR ability
         readonly Dictionary<int, string> lines = new Dictionary<int, string>(); // battle dialog -> message key
         readonly Dictionary<int, int> charIds = new Dictionary<int, int>();     // PR character status -> SNES character id
-        readonly HashSet<int> runs = new HashSet<int>(), moonMaps = new HashSet<int>();
+        readonly HashSet<int> runs = new HashSet<int>(), moonMaps = new HashSet<int>(), scenes = new HashSet<int>();
+        int sceneOver = -1;
         readonly int[][] status = new int[4][];                                  // status byte, bit -> PR condition (-1)
         readonly Dictionary<int, int> songs = new Dictionary<int, int>(), species = new Dictionary<int, int>(), flees = new Dictionary<int, int>();
         byte[] targeting = Array.Empty<byte>();                                  // SNES attack -> the first byte of its record
@@ -72,6 +75,8 @@ namespace PrKit.Ff4
             foreach (var p in d.GetProperty("lines").EnumerateObject()) lines[int.Parse(p.Name)] = p.Value.GetString();
             if (d.TryGetProperty("characters", out var ch)) foreach (var p in ch.EnumerateObject()) charIds[int.Parse(p.Name)] = p.Value.GetInt32();
             foreach (var x in d.GetProperty("run").EnumerateArray()) runs.Add(x.GetInt32());
+            if (d.TryGetProperty("scenes", out var sn)) foreach (var x in sn.EnumerateArray()) scenes.Add(x.GetInt32());
+            sceneOver = d.TryGetProperty("scene_over", out var so) ? so.GetInt32() : -1;
             if (d.TryGetProperty("moon_maps", out var mm)) foreach (var x in mm.EnumerateArray()) moonMaps.Add(x.GetInt32());
             foreach (var (table, name) in new[] { (songs, "songs"), (species, "species"), (flees, "flees"), (fights, "fights"), (pictures, "pictures"), (back, "pictures_after") })
                 if (d.TryGetProperty(name, out var map)) foreach (var p in map.EnumerateObject()) table[int.Parse(p.Name)] = p.Value.GetInt32();
@@ -119,6 +124,7 @@ namespace PrKit.Ff4
             public readonly Dictionary<SnesAiUnit, Mon> Mons = new Dictionary<SnesAiUnit, Mon>();
             public bool Moon;
             public SnesAiUnit Chain;      // whose turn goes on
+            public int Scene;             // the ability that shows who is on the screen now
         }
 
         State S(SnesAiBattle b) => b.Get<State>("ff4");
@@ -435,6 +441,15 @@ namespace PrKit.Ff4
                 return true;
             }
             if (skipped || cmd < 0 || cmd == 0xE1) { plan.Acts.Add(new SnesAiAct { Ability = nothing }); return !skipped; }
+            if (cmd == 0xC2 && (scenes.Contains(attack) || attack == sceneOver))
+            {
+                var s = S(b);
+                int shown = attack == sceneOver ? s.Scene : Ability(attack);
+                s.Scene = attack == sceneOver ? 0 : shown;
+                plan.Acts.Add(new SnesAiAct { Ability = shown > 0 ? shown : nothing, Targets = new List<SnesAiUnit> { self } });
+                why.Add($"scene {attack:X2} -> {shown}");
+                return true;
+            }
             if (cmd == 0xC5 || cmd == 0xCE) target = Chars(b);   // Dark and Kick strike everyone
             // whom a "targeting" act singled out comes before everything else (03/B68F)
             if (SnesForms.Aimed(self.Pr) is List<Last.Battle.BattleUnitData> aimed)

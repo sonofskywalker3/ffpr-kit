@@ -31,6 +31,7 @@ namespace PrKit
     // mod's own pictures: { "shiva*": { "frames": { "MN_FF4_132_C00": "creature.png", "*": "creature_2.png" } } }, the name
     // the game's sprite has -> the PNG shown in its place ("*" any other one; "hide" none at all). The game animates sprites
     // by swapping them, so the swap back is made after its animators: the plugin's runner calls EffectLooks.LateUpdate().
+    // A frame "@name" is a picture of the game's own that the plugin finds (EffectLooks.Shown); the layer waits unseen until it is there.
     // A bare "*" layer means the particles, never the sprites.
     // What the effect does to its target is a reaction, not a layer: "reactions": { "DamageColor": { "hide": true } } leaves
     // out the flash of a hit (for an effect that does no harm), "*" every one. The names are the game's
@@ -321,6 +322,7 @@ namespace PrKit
         static readonly Dictionary<IntPtr, (Last.Battle.EffectEntity Entity, IntPtr Parts)> playing = new Dictionary<IntPtr, (Last.Battle.EffectEntity, IntPtr)>();
         static readonly List<(SpriteRenderer Layer, EffectLook.LayerLook Look)> shown = new List<(SpriteRenderer, EffectLook.LayerLook)>();
         public static string LastFrame = "";
+        public static Func<string, Sprite> Shown;                // "@name" -> the picture, null: not loaded yet
 
         static int Creatures(GameObject root, Dictionary<string, EffectLook.LayerLook> layers)
         {
@@ -371,6 +373,15 @@ namespace PrKit
                     if (now == null || sprites.TryGetValue(now.name, out var own) && own != null && own.Pointer == now.Pointer) continue;
                     var png = EffectLook.Frame(look, now.name);
                     if (png == null) continue;
+                    if (png.StartsWith('@'))
+                    {
+                        var theirs = Shown?.Invoke(png.Substring(1));
+                        layer.enabled = theirs != null;
+                        if (theirs == null || theirs.Pointer == now.Pointer) continue;
+                        LastFrame = $"{layer.gameObject.name}: {now.name} -> {png}: {theirs.texture?.name}";
+                        layer.sprite = theirs;
+                        continue;
+                    }
                     LastFrame = $"{layer.gameObject.name}: {now.name} -> {(png == "" ? "nothing" : png)}";
                     layer.sprite = png == "" ? null : Picture(png, now.pixelsPerUnit);
                 }
