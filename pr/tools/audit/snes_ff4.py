@@ -29,6 +29,7 @@ import zlib
 from .events import Events, Play, _kit      # noqa: F401  (Play: compare.py takes it from here)
 
 GAME = "ff4"
+CECILS = 1, 11                      # his two numbers: the dark knight, the paladin
 NEW_GAME = 0x10
 EVENT_BITS, NPC_BITS = 32, 64                       # bytes of the events' flags, then of the people's: numbers 0 and 256 on
 MAP_TYPE, MAP, CELL = 0x1700, 0x1702, 0x1706        # 3: a room, else the world; the room's number with $1701's bit above
@@ -417,11 +418,12 @@ def gains(a, b):
     return out
 
 
+MEMBERS = {}                        # {a member's number: the PR character}, by the port's package (ff4_party reads it from the ROM)
+
+
 def members(w):
-    """The party's members, by the PR's names (one of them can be several of the ROM's characters: with another set of
-    gear, a paladin)."""
-    names = _kit(GAME).CHAR_NAMES
-    return frozenset(names.get(k - 1, k) for i in range(SLOTS) if (k := w[PARTY + SLOT * i] & 0x1F))
+    """The party's members, by the PR's characters (one of them can be several of the ROM's numbers: before and after they left)."""
+    return frozenset(MEMBERS.get(k, k) for i in range(SLOTS) if (k := w[PARTY + SLOT * i] & 0x1F))
 
 
 def state(text):
@@ -446,6 +448,8 @@ class Facts:
     def __init__(self, seed, image=None):
         EV = _kit(GAME)
         self.EV, self.seed, self.events, self.image = EV, seed, Events(seed), image
+        MEMBERS.clear()
+        MEMBERS.update({int(k): c for k, c in seed.pkg.get("members", {}).items()})
         import ff4_cinematics as pictures
         self.pictures = pictures
         rows = {row: v for v, row in pictures.RIDES.items()}
@@ -486,9 +490,14 @@ class Facts:
 
     def op(self, st, name, i, s, r):
         call = s[0] if name == "SysCall" and s else ""
-        for word, change in (("加入", frozenset.union), ("離脱", frozenset.difference)):
-            if call.endswith(word):
-                st["party"] = change(st["party"], {call[:-len(word)]})
+        word, *args = call.split() or [""]
+        if word == "KIT:join":
+            st["party"] |= {int(args[0])}
+        elif word == "KIT:leave":
+            st["party"] -= {int(args[0])}
+        elif word == "KIT:form":            # one of the two Cecils is the other from now on
+            two = {c for n, c in MEMBERS.items() if n in CECILS}
+            st["party"] = st["party"] - two | ({int(args[0])} if args[1] == "fresh" else two - st["party"])
         if call in self.board:
             self.ride(st, self.board[call])
         elif call == self.pictures.OFF:

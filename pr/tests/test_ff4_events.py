@@ -76,14 +76,6 @@ class ActorTest(unittest.TestCase):
         self.assertEqual(poses, set(EV.ACTORS["poses"]))
         self.assertTrue(d["talk_turns_back"] and d["npc_switches_at_load"])
 
-    def test_who_the_party_shows(self):
-        """A character's figure for the party: the slot it joins with first, then the others of its name."""
-        w = EV.walkers([(1, 11), (11, 12), (2, 13), (4, 14)])
-        self.assertEqual(w[1], [11, 12])            # Cecil the dark knight, or the one he becomes
-        self.assertEqual(w[11], [12, 11])
-        self.assertEqual(w[15], [13])               # who comes back under another number
-        self.assertEqual(w[6], [])
-
 
 class SceneList(unittest.TestCase):
     def test_a_list_filled_from_the_rom(self):

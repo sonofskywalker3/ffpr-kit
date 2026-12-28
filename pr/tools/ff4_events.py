@@ -789,22 +789,6 @@ def npc_looks():
 
 # --- package ---------------------------------------------------------------------------------------------------------
 
-# E7/E8's character (CharInitEquip index) -> the PR's join / leave SysCall name (FF IV PR's own scripts, e.g. "カイン加入")
-CHAR_NAMES = {0: "セシル", 1: "カイン", 2: "リディア", 3: "テラ", 4: "ギルバート", 5: "ローザ", 6: "ヤン", 7: "パロム",
-              8: "ポロム", 9: "テラ", 10: "セシル", 11: "テラ", 12: "ヤン", 13: "シド", 14: "カイン", 15: "ローザ",
-              16: "リディア", 17: "エッジ", 18: "フースーヤ", 19: "カイン", 20: "ゴルベーザ"}
-
-
-def walkers(slots):
-    """package()'s `walkers`. slots: [(the character number a character slot starts with, its PR character id)]. One the party
-    has under another number (someone who comes back) is found by the name."""
-    out = {}
-    for number, name in CHAR_NAMES.items():
-        own = [pid for k, pid in slots if k == number + 1]
-        out[number + 1] = own + [pid for k, pid in slots if CHAR_NAMES.get(k - 1) == name and pid not in own]
-    return out
-
-
 def reach(rom, starts):
     """{event id} -> [(pos, op, size)] for the given event ids."""
     return {e: walk(rom.code, rom.events[e], rom.dl) for e in starts if 0 < e < len(rom.events)}
@@ -917,7 +901,7 @@ def line_play(text):
 
 def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key=None, texts=None, parties=None,
             items=None, songs=None, sounds=None, ambience=None, spells=None, spell_lists=None, shops=None, people=None,
-            walkers=None, scenes=None, save_mark=None):
+            walkers=None, scenes=None, save_mark=None, party=None, again=None):
     """The VM package (a dict) for FF IV ROM bytes `data`.
     vanilla: the vanilla ROM's bytes (owned maps = those the mod changed; own="all" owns every map and the new game, a list
     owns those);
@@ -928,6 +912,7 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
     {spell list: the PR characters it is}, shops: {SNES shop: PR product group};
     people: ff4_people.People: the port's rooms have none of the remaster's people, and every NPC gets an object of its own;
     walkers: {a character's number in the party commands (E7, DD): the PR characters it can be, the likeliest first};
+    party: ff4_party.Members: who joins and leaves; again: ff4_again's rules, of a mod with a New Game+;
     scenes: ff4_cinematics.Scenes: the pictures and vehicles of the port's rooms;
     save_mark: {"switches": [any of these], "says": the words beside such a file in the save list} (Events/SaveMarks.cs)."""
     rom = Rom(data, vanilla)
@@ -1022,19 +1007,26 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
                 ops[str(pos)] = {"ops": [_op("SysCall", s=[f"KIT:shop {group}"], comment=f"SNES shop {rom.code[pos + 1]:02X}")]}
             else:
                 tally["shops_untied"] += 1
-        elif op in (0xE7, 0xE8) and n == 2:
-            c = rom.code[pos + 1] - 1
-            nm = CHAR_NAMES.get(c)
-            if nm:
-                ops[str(pos)] = {"ops": [_op("SysCall", s=[nm + ("加入" if op == 0xE7 else "離脱")],
-                                             comment=f"SNES party {'add' if op == 0xE7 else 'remove'} {c}")]}
+        elif op == 0xFD and n == 2 and party and rom.code[pos + 1] == party.rules.get("turn"):
+            ops[str(pos)] = {"ops": [_op("SysCall", s=[party.turn()], comment="Cecil turns, dark knight or paladin")]}
+        elif op in (0xE7, 0xE8) and n == 2 and party:
+            number, add = rom.code[pos + 1], op == 0xE7
+            call = party.join(number) if add else party.leave(number)
+            if call is not None:
+                ops[str(pos)] = {"ops": [_op("SysCall", s=[call], comment=f"SNES party {'add' if add else 'remove'} {number}")] if call else []}
     if scenes:
         tally["pictures"] = scenes.rows(ops, sounds)
+    if again:
+        import ff4_again
+        tally["stories_again"] = ff4_again.rows(rom, ops, again, party, teach, *(scenes.own() if scenes else ()))
     second = rom.second_bank()
     extra = {"map_sets": {"second_bank": sorted(second), "second_bank_kept": sorted(m for m, p in enumerate(rom.map_props()) if p[10] & 0x80)},
              "init_bits": {"first": 0, "hex": rom.init_bits().hex()}}
     if whole and (start := FE.start(rom.code, rom.events, dl, warps, NEW_GAME_EVENT)):
         extra["start"] = start
+        if again:
+            import ff4_again
+            start["again"] = ff4_again.begins(rom.data, again["talk"])
     if back := returns(rom, maps, added_points, closed):
         extra["returns"] = back
     if added_points:
@@ -1051,9 +1043,15 @@ def package(data, name="ff4_vanilla", *, vanilla=None, own="changed", dialog_key
         extra["people"] = people.document()
     if save_mark:
         extra["save_mark"] = save_mark
+    packs = FE.packs({f: f for f in range(512)}, parties)
+    if party:
+        for battle, call in party.fights().items():
+            if str(battle) in packs:
+                packs[str(battle)]["ops"] = {"ops": [_op("SysCall", s=[call], comment="who fights")]}
+        extra["members"] = {str(n): c for n, c in party.characters().items()}
     if ambience:
         extra["ambience"] = {str(k): v for k, v in ambience.items()}
-    return FE.document(name, rom.code, rom.events, entries, dialog, items, FE.packs({f: f for f in range(512)}, parties), maps,
+    return FE.document(name, rom.code, rom.events, entries, dialog, items, packs, maps,
                        owned, ops, warps, FE.exits(rom, maps, Rom.triggers_scripts), songs, sounds, **extra,
                        notes={**tally, "added_npcs": len(added), "moved_tables": rom.moved, "commands": rom.notes})
 
