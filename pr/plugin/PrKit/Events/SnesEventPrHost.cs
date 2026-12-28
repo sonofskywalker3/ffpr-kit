@@ -800,9 +800,20 @@ namespace PrKit.Events
         SnesEventWait OpenDoor(SnesEventVm vm)
         {
             string script = null;
+            (int X, int Y) door = default;
             return new SnesEventWait(() =>
             {
-                if (script != null) return !MapScripts.Busy;
+                if (script != null)
+                {
+                    if (MapScripts.Busy) return false;
+                    if (Barred(door) is { } bar)        // (its script ran and the way is still shut: a room without the door's own things)
+                    {
+                        Log?.Invoke($"error: door at ({door.X},{door.Y}) stays shut: {script}");
+                        vm.Trace.Add("door", $"stays shut ({door.X},{door.Y})");
+                        ShutDoors.Add($"the door at {door.X},{door.Y} stays shut: something stands on {bar.X},{bar.Y}");
+                    }
+                    return true;
+                }
                 Pump();
                 if (!Idle) return false;
                 var room = SnesEventRouter.Current()?.Pr;
@@ -818,6 +829,7 @@ namespace PrKit.Events
                     Log?.Invoke($"door at ({d.X},{d.Y}): {d.Script}{(why == null ? "" : ": " + why)}");
                     if (why != null) return true;
                     opened.Add((visit, d.X, d.Y));
+                    door = (d.X, d.Y);
                     script = d.Script;
                     return false;
                 }
@@ -826,6 +838,20 @@ namespace PrKit.Events
             });
         }
         static readonly HashSet<(int Visit, int X, int Y)> opened = new HashSet<(int, int, int)>();
+        internal static readonly List<string> ShutDoors = new List<string>();     // doors whose script left them shut (a walker case says so)
+
+        // the first room cell of a door (two cells high, `door` its upper one on the SNES map) that something still stands on
+        static (int X, int Y)? Barred((int X, int Y) door)
+        {
+            var fc = FieldMaps.Controller;
+            if (fc?.player == null || !(SnesEventRouter.Current()?.Pr is { } room)) return null;
+            for (int k = 0; k < 2; k++)
+            {
+                var at = room.Cell(door.X, door.Y);
+                if (!SnesEventRunner.Walkable(fc, fc.player, at.X, at.Y + k)) return (at.X, at.Y + k);
+            }
+            return null;
+        }
 
         const int NoEntity = int.MinValue;
 

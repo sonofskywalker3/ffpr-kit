@@ -101,6 +101,7 @@ def clear(mp):
                     gone.append(o)
             room.remove(*gone)
             tally["tiles that move"] += tile_animations(room)
+            mp.secret_doors(m, room, dx, dy)
             room.touched.add("entity_default")
             room.cleared = True
             tally["objects"] += len(gone)
