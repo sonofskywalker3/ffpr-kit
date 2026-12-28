@@ -79,6 +79,7 @@ written back into the ROM. Three files stand side by side instead:
 - `remaster_ff4.py` is the remaster's arithmetic, read from its code, with what the kit's hooks make of it.
 - `attacks_ff4.py` has both do every spell, monster's attack, cast of a piece of gear and item, and Salve, on a dozen kinds of
   target. It compares the numbers, how much of them lands, and the ailments left. The verdicts are the ones above.
+  A call that brings one of several attacks (Asura's) is judged as each of them.
 
 A port with `"spells"` in its battle rules (`ff4_battle.py`) has each of these counted by its SNES record in the game
 (`PrKit/Ff4/SnesRecords.cs`). `ff4_spells.py` is the same arithmetic for the judge. Both are held against the ROM: the one by
