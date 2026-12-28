@@ -41,7 +41,7 @@ Items are SNES item ids, battles the ROM's numbers, creature bits the SNES's (0x
 from collections import Counter
 
 import ff4_effects as FX
-from ff4_battle_rows import SURE, BattleRows
+from ff4_battle_rows import PAIR, PAIR_GROUP, SURE, BattleRows
 
 def rom_bytes(data, where, n):
     """n bytes at "bank/address" of a LoROM image."""
@@ -127,10 +127,24 @@ def monsters_of(port):
     return [(m, row) for m in port.mod.monsters() for row in (port.monster_row(m.id), eggs.get(m.id)) if row]
 
 
+def rates_loaded(data):
+    """(against blows, against magic): whether the game puts a monster's evasion rate where its calculator reads it. The
+    original writes the defence over it (03/90D3), so that its monsters evade nothing until a script gives one another
+    defence, and no magic even then. A mod may have mended that."""
+    out = []
+    for times, rate in ((0x28, 0x29), (0x22, 0x23)):        # $291C.. holds the triple: times, rate, defence
+        at = data.find(bytes.fromhex("AD1C299D") + bytes([times, 0x20]) + bytes.fromhex("AD1D299D"))
+        if at < 0:
+            raise ValueError("the routine that loads a monster's defence isn't the original's")
+        out.append(data[at + 10] == rate)
+    return tuple(out)
+
+
 def evasion(port, copies, sure=SURE):
     """How the monsters evade, and which spells ask for it only once or land once whatever they do."""
     records, rows = attack_records(port.mod.data, port.mod.rip), attack_rows(port, copies)
-    monsters = {row: [*m.defense[:2], *m.magic_defense[:2]] for m, row in monsters_of(port)}
+    blows, magic = rates_loaded(port.mod.data)
+    monsters = {row: [m.defense[0], m.defense[1] * blows, m.magic_defense[0], m.magic_defense[1] * magic] for m, row in monsters_of(port)}
     return {"monsters": {str(row): v for row, v in sorted(monsters.items())},
             "one_try": sorted(row for row, slot in rows.items() if records[slot][3] & 0x80),
             "sure_spells": sorted(row for row, slot in rows.items() if any(slot in r for r in sure)),
@@ -159,7 +173,7 @@ def blows(port, rows):
 
 
 BLOW, MAGIC, CALL = 0xC0, 0xC2, 0xC4                  # what a monster is told of the act that struck it (+ the command)
-LATER = {0x06: 0x1E, 0x0D: 0x1F, 0x10: 0x20}          # commands whose act comes later: the landing, the strike, the pair's spell
+LATER = {0x06: 0x1E, 0x0D: 0x1F, PAIR: 0x20}          # commands whose act comes later: the landing, the strike, the pair's spell
 CALLED = (range(0x31, 0x40),)                         # the attacks that are told as a call (US game, 03/CD1B)
 
 
@@ -180,7 +194,7 @@ def struck(port, rows, weapons=(), called=CALLED):
             continue
         for command in pr.values() if isinstance(pr, dict) else (pr,):
             own = int(commands[command]["ability_id"] or 0)
-            for row, number in [(own, code), *((a, LATER.get(code, code)) for a in rows.brings(own))]:
+            for row, number in [(own, code), *((a, LATER.get(code, code)) for a in rows.brings(own, *([PAIR_GROUP] if code == PAIR else ())))]:
                 if out.get(row) != CALL:
                     out[row] = BLOW + number
     out.update({row: BLOW + number for row, number in rows.struck_by.items()})
@@ -301,6 +315,8 @@ def settings(port, rules):
         r = rules["any_gear"]
         users = {port.idm.item(i): who for i, who in r.get("users", {}).items()}
         result["any_gear"] = {**r, "worn": items(r["worn"]), "users": {str(row[1]): who for row, who in users.items() if row and row[0] == "item"}}
+    if any(b.get("lose_on") for b in getattr(port, "battles", {}).values()):
+        result["lost_fights"] = True
     rows = BattleRows(port, rules.get("sure_attacks", SURE))
     if rules.get("hit_limit"):          # the calculator's own limit is the host's (SnesHitLimit), the applied number's this row's
         constants = rows.table("game_constant_int")

@@ -12,8 +12,9 @@ using Il2CppDictionary = Il2CppSystem.Collections.Generic.Dictionary<int, int>;
 
 namespace PrKit.Ff4
 {
-    // What the remaster's monsters lost: on the SNES they evade blows and magic, each hit by itself, as the party does. Its
-    // monster rows have 0 for both rates and no place for how often a monster tries. The port's "ff4_battle" brings them:
+    // How the SNES's monsters evade blows and magic, each hit by itself, as the party does. The original loads no rates (both
+    // are 0, as in the remaster's rows): a monster evades from the moment its script gives it another defence, and magic only
+    // with 255 magic defence. The port's "ff4_battle" says what its game loads:
     //   "monsters": {"<monster>": [times, rate, times against magic, rate against magic]}
     //   "one_try": [ability..]        spells with one hit: a monster tries once to evade them, however often it could
     //   "sure_spells": [ability..]    one hit of these always lands (the monsters' own attacks are such)
@@ -183,7 +184,9 @@ namespace PrKit.Ff4
                     {
                         if (Of(u) is not Monster m) continue;
                         (m.Script, m.Counter) = (script, counter);
-                        if (stat < 3) Triple(u, stat, strong[2].EnumerateArray().Select(x => x.GetInt32()).ToArray());
+                        if (stat >= 3) continue;
+                        var of = strong[2].EnumerateArray().Select(x => x.GetInt32()).ToArray();
+                        Triple(u, stat, stat == 0 ? of : new[] { of[0], stat == 1 ? m.Rate : m.MagicRate, of[2] });     // loaded as the row's own is
                     }
                     var row = kind.First().GetMonster();
                     var held = carries.Count > 0 ? carries[SnesBattle.Dice(0, carries.Count - 1)] : null;

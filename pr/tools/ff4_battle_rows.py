@@ -27,8 +27,8 @@ COMMANDS = {0x00: 1, 0x01: 3, 0x02: 7, 0x03: 8, 0x04: 9, 0x05: 10, 0x06: 11, 0x0
 # a command another one takes the place of for a while, right behind it in the PR's list: Hide - Return, Cover - Cease Cover
 FOLLOWS = {24: 58, 14: 57}
 COMMAND_SLOTS = 6
-# functions that bring another ability: one of a random group's, the act behind this one, one of the pair's group
-DRAWS, FOLLOWED, PAIR, PAIR_DRAWS = 46, 41, 23, 3
+DRAWS, FOLLOWED = 46, 41      # functions that bring another ability: one of a random group's, the act behind this one
+PAIR, PAIR_GROUP = 0x10, 3    # the command of a pair, and the random group the game draws its spell from
 
 
 class BattleRows:
@@ -194,18 +194,18 @@ class BattleRows:
             t.set(i, "group_id", 9999)
         return group
 
-    def brings(self, ability):
-        """What an ability turns into: the draws of its random groups, the act that follows it."""
-        found, todo = [], [ability]
+    def brings(self, ability, *groups):
+        """What an ability turns into: the draws of its random groups (and of these), the act that follows it."""
+        def drawn(group):
+            return [*(int(d["ability_id"]) for d in draws.values() if d["group_id"] == str(group)), *sorted(self.drawn.get(group, ()))]
         functions, draws, abilities = (self.table(t).rows for t in ("function_group", "ability_random_group", "ability"))
+        found = [a for group in groups for a in drawn(group) if a in abilities]
+        todo = [ability, *found]
         while todo:
             r = functions.get(int(abilities.get(todo.pop(), {}).get("battle_function_group_id") or 0), {})
             for k in range(1, FUNCTIONS + 1):
                 function, value = (int(r.get(c) or 0) for c in (f"function{k}_id", f"function{k}_value1"))
-                group = value if function == DRAWS else PAIR_DRAWS if function == PAIR else None
-                new = [value] if function == FOLLOWED else [] if group is None else [
-                    *(int(d["ability_id"]) for d in draws.values() if d["group_id"] == str(group)), *sorted(self.drawn.get(group, ()))]
-                for a in new:
+                for a in [value] if function == FOLLOWED else drawn(value) if function == DRAWS else ():
                     if a not in found and a in abilities:
                         found.append(a)
                         todo.append(a)

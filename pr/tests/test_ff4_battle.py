@@ -79,13 +79,16 @@ class Vanilla(unittest.TestCase):
         self.assertEqual(len(names), 1)
         self.assertNotIn(names[0], ("", "None"))
 
-    def test_monsters_evade_as_their_records_say(self):
+    def test_monsters_evade_as_the_game_loads_them(self):
         made = self.rows.spell(0x74)                       # an attack of the monsters': one hit at least, one alone on a boss
         got = FB.evasion(self.port, self.rows.copies)
         for m in self.port.van.monsters():
             row = self.port.monster_row(m.id)
             if row:
-                self.assertEqual(got["monsters"][str(row)], [m.defense[0], m.defense[1], m.magic_defense[0], m.magic_defense[1]])
+                self.assertEqual(got["monsters"][str(row)], [m.defense[0], 0, m.magic_defense[0], 0])
+        self.assertEqual(FB.rates_loaded(self.rom), (False, False))             # the original loses the rates, as the remaster's rows do
+        at = self.rom.find(bytes.fromhex("AD1C299D2820AD1D299D"))
+        self.assertEqual(FB.rates_loaded(self.rom[:at + 10] + b"\x29" + self.rom[at + 11:]), (True, False))
         records = FB.attack_records(self.port.mod.data, self.port.mod.rip)
         self.assertEqual([records[s][5] & 0x7F for s in range(1, 0x40)], [s.props["mpCost"] for s in self.port.mod.spells()[1:0x40]])
         self.assertIn(made, got["sure_spells"])
@@ -150,11 +153,11 @@ class Vanilla(unittest.TestCase):
         got = FB.struck(self.port, self.rows, weapons={9999})
         told = {int(k): tuple(v) for k, v in got["struck"].items()}
         spell = self.port.spell_row
-        self.assertEqual(told[spell(0x1C)], (0xC2, 0x01))                 # Fire
-        self.assertEqual(told[spell(0x1F)][0], 0xC2)
+        self.assertEqual(told[spell(0x1E)], (0xC2, 0x01))                 # the second fire spell
         self.assertEqual(told[spell(0x32)][0], 0xC4)                      # a call: Bomb's
         self.assertEqual((told[166][0], told[215][0]), (0xC6, 0xDE))      # Jump, and its landing
         self.assertEqual((told[177][0], told[465][0]), (0xCD, 0xDF))      # Focus, and its blow
+        self.assertEqual((told[171][0], told[57][0], told[59][0]), (0xD0, 0xE0, 0xE0))      # Twin, and what the pair casts
         self.assertEqual(told[9999], (0, 0))
         self.assertTrue(all(k > 0 for k in told))
         self.assertIn(1, set(got["struck_items"].values()))               # Red Fang
@@ -165,7 +168,7 @@ class Vanilla(unittest.TestCase):
         before = {i: r["initial_condition"] for i, r in monsters.items()}
         FF.unmark(self.port)
         changed = {int(i) for i, r in monsters.items() if r["initial_condition"] != before[i]}
-        self.assertEqual(changed, {182, 200, 201, 203, 206, 207, 217})
+        self.assertEqual(changed, {182, 197, 200, 201, 203, 206, 207, 217, 226})
         self.assertTrue(all(str(monsters[i if i in monsters else str(i)]["initial_condition"]) == "0" for i in changed))
 
     def test_battles_that_play_themselves(self):

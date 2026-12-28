@@ -249,6 +249,7 @@ namespace PrKit
                 BattleTally.Start();
                 AnyGear.Start(Harmony);
                 WideNumbers.Start(Harmony);
+                LostFights.Start(Harmony);
             }
             catch (Exception e) { Kit.Error($"[port] rules: {e}"); }
         }

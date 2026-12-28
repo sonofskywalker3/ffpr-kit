@@ -959,7 +959,7 @@ namespace PrKit.Events
                             try
                             {
                                 var end = BattlePlugManager.Instance()?.BattleEndJugment?.GetEndJugment().ToString();
-                                if (end == "Lose") lost = true;
+                                if (end == "Lose" || LostFights.Lost) lost = true;
                             }
                             catch (Exception) { }
                             if (TestBattles && frame % 30 == 1) Harness.TestBattleTurn();
