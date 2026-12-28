@@ -927,6 +927,8 @@ class Port(SnesPort):
                          songs=songs, sounds=sounds, ambience=SM.AMBIENCE,
                          spells=self.learned_ability, spell_lists={k: sorted(v) for k, v in who.items()}, shops=self.shop_ids(),
                          save_mark=self.save_mark, people=people, scenes=getattr(getattr(self, "map_port", None), "scenes", None), party=members, walkers=members.walkers(), again=self.again)
+        rooms = {int(m): [r["id"] for r in row["rooms"]] for m, row in pkg["maps"].items()}
+        self.moon_rooms = sorted({r for m in self.mod.layout.moon_maps() for r in rooms.get(m, ())})
         self.figures = people.write_rows(self.mm.table("mapobject"))
         rom = EV.Rom(mod, van)
         pkg["dialect"] = "event_dialect.json"
@@ -1025,6 +1027,10 @@ class Port(SnesPort):
             self.report["ff4_battle"] = sorted(found["ff4_battle"])
 
     def write_ai(self):
+        """The monsters' scripts. Which rooms read the moon's acts is known now that the rooms have their numbers (port_events)."""
+        if getattr(self, "moon_rooms", None):
+            self.ai_package["dialect"]["moon_maps"] = self.moon_rooms
+            self.log(f"monster AI: the moon's acts in {len(self.moon_rooms)} rooms")
         with open(os.path.join(self.out, "snes_ai.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(self.ai_package, f, separators=(",", ":"))
 

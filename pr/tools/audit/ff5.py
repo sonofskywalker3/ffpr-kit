@@ -1,4 +1,5 @@
-"""FF V for the column audit: a ROM's monster records by the PR row each stands for (columns.Rows of the `monster` table).
+"""FF V for the audits. The column audit's: a ROM's monster records by the PR row each stands for (columns.Rows of the
+`monster` table). And `damage`: every weapon, monster, spell and command of a port judged by the mod's own ROM.
 
 A monster's record here: its stats, its picture, its four items, each a word, in the order of WORDS, so that a finding's
 "word 6" is WORDS[3] (field_name)."""
@@ -35,3 +36,25 @@ def audit(vanilla, mod, ids):
     def rows(port):
         return [columns.Rows("monster", monsters(vanilla, ids), monsters(mod(port), ids), skip=SKIP)]
     return columns.audit(rows)
+
+
+def damage(rom, plain):
+    """audit(port): what every weapon, monster, spell, item and command of the port does against what the mod's own ROM makes
+    of it, by running the ROM's battle code (romjudge.attacks_ff5; a dozen seconds a port).
+
+      differs   a fight ends otherwise with the port's data, or a fighter starts one with other numbers
+      unknown   the mod changed something the port's rows have no words for
+
+    rom(port): the port's SNES ROM, a file; plain(): the plain game's. None for either: a finding, not a clean audit."""
+    from .model import finding
+
+    def run(port):
+        from romjudge import attacks_ff5 as A
+        image, vanilla = rom(port), plain()
+        if image is None or vanilla is None:
+            return [finding("damage", "no-rom", "mod" if image is None else "plain", "high",
+                            f"the {'port' if image is None else 'plain game'}'s ROM isn't on this machine: no attack was judged")]
+        return [finding("damage", v.what, f"{v.kind}:{v.id:02X}", "high" if v.what == "differs" else "medium",
+                        f"{v.kind} {v.id:02X} {v.name}: {'' if v.ratio is None else f'x{v.ratio:.2f}: '}{v.text}", kind=v.kind, id=v.id)
+                for v in A.compare(image, port, A.plain_rom(vanilla)) if v.what in ("differs", "unknown")]
+    return run

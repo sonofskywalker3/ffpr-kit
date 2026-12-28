@@ -34,7 +34,7 @@ For FF6, `PrKit.Ff6.SnesEsperEquip` owns the common `SetMagicStone` patch, finds
 ### Battle rewards and a port's own battle rules
 
 - `BattleResultHooks.Apply<TResult, TStatus>(harmony, mod)` takes a game's result builder and one `BattleRewardMod`. It can adjust the collected EXP and wallet gil, alter EXP and ability points before distribution, and inspect the actual result after it. The game objects' original values are restored when the calculation exits. `PrKit.Ff5.BattleRewards` and `PrKit.Ff6.SnesBattleRewards` name each game's classes.
-- `PortRule` starts a rule an installed port names in its `combat.json`: one plugin a process, and nothing is hooked when no port names it. `PortRewards` (`"rewards"`: EXP and ability points so many times over, up to a cap; harness `rewards`), `PortEncounters` (`"encounters": "every_step"`), `PortStart` (`"battle_speed"`, a new game's setting) and FF V's `OneEachJobs` (`"jobs": "one_each"`: the menu stays open while two of four fighters share a job; harness `jobrule`) read theirs with `CombatRules.PortSetting`. FF V's `Ff5/FormRewards` (`"next_forms"`: monster -> the form that takes its place) keeps the remaster from paying EXP and a drop for a boss's form that gave way: the SNES pays only the one that falls. A porter writes them from `SnesPort.combat_settings`.
+- `PortRule` starts a rule an installed port names in its `combat.json`: one plugin a process, and nothing is hooked when no port names it. `PortRewards` (`"rewards"`: EXP and ability points so many times over, up to a cap; harness `rewards`), `PortEncounters` (`"encounters": "every_step"`), `PortStart` (`"battle_speed"`, a new game's setting) and FF V's `OneEachJobs` (`"jobs": "one_each"`: the menu stays open while two of four fighters share a job; harness `jobrule`) read theirs with `CombatRules.PortSetting`. FF V's `Ff5/FormRewards` (`"next_forms"`: monster -> the form that takes its place) keeps the remaster from paying EXP and a drop for a boss's form that gave way: the SNES pays only the one that falls. FF V's `Ff5/WeaponRules` (`"weapon_rules"`; harness `weaponrules`) takes away what the remaster does for a few weapons by their item number, where the mod's are otherwise, and sets the escapes the Chicken Knife and the Brave Blade count. A porter writes them from `SnesPort.combat_settings`.
 - Rules of the same kind for a mod whose battles follow its story (each file's comment has its `combat.json` part and harness command): `SwitchRows` (`"switch_rows"`: table rows and texts by event switches, set through `LiveData`, never inside a battle), `CommandLists` (`"command_lists"`: everyone's commands as their row says, whatever the save holds), `BattleTally` (`"battle_tally"`: a saved number that wins and escapes move, and weapons as strong as it), `AnyGear` (`"any_gear"`: who may wear and use what his job forbids), `WideNumbers` (`"wide_numbers"`: numbers with more digits than the game's fields).
 - `LostFights` (`"lost_fights": true`) is for fights a story goes on from though they are lost (battle flag `LoseEvent`). With that flag the game lets no monster fall at 0 HP and ends every fight without a result. The rule hooks `BattlePlugManager.IsMatchBattleFlagTypes`, so that the flag counts only once the whole party is down: a win stays a win. `LostFights.Lost` tells the event host.
 - FF IV's battle as the SNES counts it is `PrKit/Ff4/SnesBattle.cs` and the `Snes*.cs` beside it, one part of `"ff4_battle"` each (blows, spells and items by their records, spells where the game counts them otherwise, monsters, weapon casts, commands' riders and prices, stealing, rewards, monsters that come and go, the monsters' two rows, fights that play themselves); `tools/ff4_battle*.py` write the data from the ROM. Harness: `ff4battle`, `ff4calc`, `ff4force`, `ff4forms`, `ff4rows`.
@@ -97,6 +97,14 @@ For FF6, `PrKit.Ff6.SnesEsperEquip` owns the common `SetMagicStone` patch, finds
 `PrKit.Events.SaveMarks` writes words beside a file of the save list, by the event switches saved with it: a mod's New Game+. The event package asks for it: `"save_mark": {"switches": [126], "says": "New Game+"}`. It hooks `SaveListController.SetContentData`. Harness: `savemark <slot>`.
 
 `PrKit.FighterGlow` colors a party member's fighter by the conditions on him: the outline glows and fades in a color, and a condition can color the face. It hooks nothing: `Load(<json>)`, then `Tick()` every frame sets the six skin color slots of the fighter's material (the outline takes the sixth) and leaves them to the game when it paints a condition itself. Harness: `fighterglow`.
+
+### Places the world map names
+
+`PrKit.MapPlaces` decides which places the world map names, in every game: the rows of the map menu's list, and the bright points there and on the corner minimap. The remaster names a place once the party has been there. A mod whose world is open from the start sets `Named` (a `gps_point` id to true, false, or null for the game's own answer) and calls `Apply`. It is asked on each load of a world map and changes only what the map shows: no story flag is set. A place it names is on the map from the start, also where the game holds the point back for a part of its story.
+
+With `Apply`, a world map also always shows its own world. The game picks a map's picture and points by an event command, and FF V's third world runs that command by story flags alone. A mod that sets none of them saw the second world's map there.
+
+The harness command `mapplaces [menu]` lists the points and the open menu's rows.
 
 ### FF6 Coliseum
 
@@ -303,7 +311,9 @@ Three effects of the SNES item record exist nowhere in the remaster: "evade at r
 
 ### Statuses at the start of a battle
 
-A mod that gives a status before anyone has acted (`BattleConditionController.InterruptAddCondition` as the battle opens) calls `EarlyStatusEffects.Apply(harmony)` once. When a status's effect starts, FF VI asks whether the last act's effect was cut short, and with no act yet it throws every frame: the battle stands still. Only statuses whose effect colors or shakes the bearer do it, so a test with Slow or Regen doesn't show it.
+A mod that gives a status before anyone has acted (`BattleConditionController.InterruptAddCondition` as the battle opens) calls `EarlyStatusEffects.Apply(harmony)` once. When a status's effect starts, FF VI asks whether the last act's effect was cut short, and with no act yet it throws every frame: the battle stands still. Only statuses whose effect colors or shakes the bearer do it, so a test with Slow or Regen doesn't show it. `SnesSosConditions` calls it for the SOS equipment of a wearer who walks in Near Fatal, which the SNES checks in the battle's setup too (C2/24AF); the mod's runner calls `BattleLifecycle.Update()` for that.
+
+`BattleConditionController.Init` is no place for a battle's setup: the game's compiler copied it into `BattleController.InitBattleData`, so a hook on it installs and never runs. `BattleController.InitArBattleRecoveryCondition` runs right before the copy, with the fighters and their equipment there and no status started: `SnesEquipmentStatus` takes away there what the worn gear makes its wearer immune to.
 
 ### Spells cast from the battle Item list
 
@@ -324,6 +334,8 @@ The highest-priority claim on a table owns it, and equal priorities keep registr
 `MagitekStrike.Set(ability)` (FF6) names the attack a fighter in Magitek armor makes when the game picks for it (auto-battle, confusion, berserk, a Mimic of a plain attack). The game uses ability 218, Fire Beam, by its number; T-Edition has another attack there.
 
 `DrainWeapons.Apply(harmony, rules)` (FF6) names the weapons whose hits take MP (the game: content 116, the Soul Sabre, by its number) and lifts the limits on a drain: the game never lets the Blood Sword (content 112) do more than the HP its wielder is missing, nor the Soul Sabre more than the target's MP. The drain itself is data (wear function 13).
+
+`StrikingHand.Arm` (FF6) is the hand of the strike being worked out, and `StrikingHand.Weapon(provider)` its weapon. Use them in every hook on `GetFightStatus` that depends on the weapon: `CalcInfo.userWeapon` stays the right hand's for both strikes of a fighter with two weapons. The hand comes from the running act (`BattleActData.GetFightAttackArmType`), as the game's own calculation and drain function take it.
 
 `InterceptorCounter.Set(first, second)` (FF6) names the two attacks Interceptor counters with after a block (the game: abilities 226 and 227, by their numbers).
 
@@ -371,7 +383,7 @@ One postfix per site at `Priority.First` runs the policy phases in this order:
 1. **Base.** `RegisterBase` replaces the native value. The first answer in descending priority wins.
 2. **Multipliers.** Every `RegisterMultiplier` factor joins one product. The kit applies it once to the base value and rounds half to even, so registration order does not change the value. Negative or non-finite factors are ignored.
 3. **Override.** `RegisterOverride` returns a `CalcOverride`: the value after the multipliers, an optional hit type, and optional condition ids to add to the result, such as KO for an instant kill. The first answer in descending priority wins.
-4. **Clamp.** The clamp runs only when a phase changed the value, the hit type, or the conditions. The first `RegisterClamp` answer gives the limits. Without one, a positive native value that still lands (Hit, Critical, Recovery, MPHit, MPRecovery, HpAbs, or MpAbs) stays at least 1, and no value passes 9999.
+4. **Clamp.** The clamp runs only when a phase changed the value, the hit type, or the conditions. The first `RegisterClamp` answer gives the limits. Without one, a native value other than 0 that still lands (Hit, Critical, Recovery, MPHit, MPRecovery, HpAbs, or MpAbs) stays at least 1, and no value passes 9999.
 
 `Observe` runs in a second postfix at `Priority.Last`, after every other postfix on the site. It reports the native value and hit type, the final value and hit type read from the result, the product of the multipliers, and the names of the winning base and override policies.
 

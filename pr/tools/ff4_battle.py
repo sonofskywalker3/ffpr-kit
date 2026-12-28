@@ -20,6 +20,7 @@ SNES ids, each with the bytes that prove it at its address, so another version o
      "spells": {"does": {effect: what}},        what spells, monsters' attacks, weapons' casts and items do is counted by their records on
                                                 the SNES (ff4_spells.py); does: the effects of the mod's own code, as that file calls them
      "growth": {item: {"stats": ["Power"..], "add", "most"}},       an item that raises these for good, beside what its record says
+     "map_grounds": True,                       every fight has the background of the map it is on, not of its party
      "magnetic_while": switch,                  the maps the ROM calls magnetic stop who wears metal while this event switch is on
      "blows": True,                             a monster's plain blow has the elements and statuses of its record
      "mixed": {battle: {"monsters": [SNES monster..], "carries": n, "strong": (of, from, index)}},
@@ -332,6 +333,9 @@ def settings(port, rules):
         return sorted(species[b] for b in bits if b in species)
 
     out = {}
+    if rules.get("helpers"):
+        import ff4_helpers
+        out["helpers"] = ff4_helpers.settings(port, rules["helpers"])
     if rules.get("hit_limit"):
         out["hit_limit"] = rules["hit_limit"]
     if rules.get("fight") is not None:
@@ -379,6 +383,9 @@ def settings(port, rules):
         out["growth"] = {str(c): v for i, v in rules["growth"].items() for c in items([i])}
     if "magnetic_while" in rules:
         out["magnetism"] = {"maps": [m for m, raw in enumerate(port.mod.img.records("mapProperties")) if raw[0] & 0x80], "while": rules["magnetic_while"]}
+    if rules.get("map_grounds"):
+        grounds = ((m, port.map_background(m)) for m in range(len(port.mod.img.records("mapProperties"))))
+        out["grounds"] = {str(m): g for m, g in grounds if g}
     if rules.get("pass_turn"):
         out["pass_turn"] = rules["pass_turn"]
     result = {"ff4_battle": out}

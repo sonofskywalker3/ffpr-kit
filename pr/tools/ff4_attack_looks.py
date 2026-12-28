@@ -23,6 +23,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import attack_looks  # noqa: E402
+import ff4_helpers  # noqa: E402
 import snes_cpu  # noqa: E402
 import snes_disasm as D  # noqa: E402
 from ff4_art import rgb  # noqa: E402
@@ -225,6 +226,7 @@ def port(port, **options):
     assets = original(port)
     now = {a: int(ability.rows[r]["battle_effect_asset_id"] or 0) for a, r in rows.items()}
     looks = attack_looks.Looks(mod, van, assets, table, now, sounds(van, assets, table))
+    looks.looks.update(ff4_helpers.looks(port, (port.battle or {}).get("helpers")))
     for row, r in looks.rows.items():
         effects.add({k: v for k, v in r.items() if k != "id"}, copy_of=next(iter(table)), id=row)
     for attack, effect in looks.effects.items():

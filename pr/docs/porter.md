@@ -245,7 +245,9 @@ the map is drawn as: its look by its sprite and palette (`ff4_sprites.py` finds 
 none of comes from the mod's ROM through `art.json`), its facing, whether it turns to who talks to it, and its walk.
 
 - A wanderer gets its ground cell by cell (`added` rows' `Ground`): the cells one can walk to on the SNES from where it stands.
-- An NPC that looks like whoever is away (FF II's rows of friends) has a body for each; the story picks one as the room loads.
+- An NPC that looks like whoever is with the party (a row of friends) has a body for each; the story picks one as the room loads.
+- Attacks that only show something (effect 7E) are acts without a blow: `ff4_helpers.py` ties them to the remaster's own scenes, and
+  `helpers` of the battle rules says whom a mod shows in the last fight (`SnesHelpers`, `EffectLooks.Shown`).
 - Show switches (F4/F5) count at the next map load, as on the SNES (`npc_switches_at_load`).
 - The game loads a figure once, as whatever names it first: a thing's one picture (object type 5) or a person's movements. A room
   whose story layers have one as a thing while one of the mod's people wears it never opens (field state `ChangeMap`, a black
@@ -429,8 +431,10 @@ Partial TXT: only edited lines.
   `battle_function_group_id` → `function_group` (function 9 = add status, value1 =
   condition id; function 3 = damage).
 - How a monster's special attack looks when it hits is a number a monster (vanilla: CF/37C0) and 8 bytes a number
-  (EC/E6E8). A mod that changed them registers `special_looks=port_special_looks.Specials(rom, monsters, records)` and
-  `special_looks_file`: each special takes the game's effect with its animation, in its palette's colors.
+  (EC/E6E8). A mod that changed them sets `special_looks = {}` in its profile (tables where vanilla has them), or
+  registers `special_looks=port_special_looks.Specials(rom, monsters, records)` on an image of its own, and
+  `special_looks_file` for new colors: each special takes the game's effect with its animation, in its palette's colors.
+  A monster that kept its special but hits with another look gets a copy of the row that differs in the effect alone.
 - A mod that rewrote the special effect routines (record byte 9) names them in its profile's `effect_routines`,
   and every ability row is built from what the record does under them (`tools/snes_spell_effects.py`; what no
   function does goes to the plugin, hooks.md "FF6 spell effects"). Without it the vanilla meanings are taken

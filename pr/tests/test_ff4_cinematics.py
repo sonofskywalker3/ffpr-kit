@@ -31,7 +31,8 @@ class Commands(unittest.TestCase):
         main, blocks = FC.puppets([(7, [FC.op("Hide")]), (-1001, [FC.op("Hide"), FC.op("Wait", r=(1,))])], "x", wait=False)
         self.assertEqual([(c["mnemonic"], c["operands"]["iValues"][:3]) for c in main],
                          [("SetPuppet", [0, 7, "@x0"]), ("SetPuppet", [1, -1001, "@x1"]), ("ExecPuppet", [1, 0, 0])])       # (first: goes on at once)
-        self.assertEqual([(n, [c["mnemonic"] for c in b]) for n, b in blocks], [("x0", ["Hide", "Exit"]), ("x1", ["Hide", "Wait", "Exit"])])
+        self.assertEqual([(n, [c["mnemonic"] for c in b]) for n, b in blocks], [("x0", ["Nop", "Hide", "Exit"]), ("x1", ["Nop", "Hide", "Wait", "Exit"])])
+        self.assertEqual([b[0]["label"] for _n, b in blocks], ["x0", "x1"])
         run = FC.inline(main, blocks, "@vanilla")
         self.assertEqual([c["mnemonic"] for c in run[3:6]], ["Jump", "Nop", "Hide"])
 
@@ -117,6 +118,15 @@ class VanillaTest(unittest.TestCase):
             cmds = doc["Mnemonics"]
             hides = [c for c in cmds if c["mnemonic"] == "SetPuppet" and c["operands"]["iValues"][1] == FC.PARTY]
             self.assertTrue(hides, name)
+
+    def test_every_figure_of_an_effect_has_its_block(self):
+        """A row's @names are labels of its own blocks: a script with a loose one is never built, and all its scene is lost."""
+        rows = [r for row in self.rows.values() for r in (row, row.get("else") or {}) if r.get("blocks")]
+        self.assertGreater(len(rows), 20)
+        for r in rows:
+            cmds = [*r["ops"], *(c for _n, b in r["blocks"] for c in b)]
+            named = {v[1:] for c in cmds for v in c["operands"]["iValues"] if isinstance(v, str)}
+            self.assertEqual(named - {c["label"] for c in cmds if c["mnemonic"] == "Nop"}, set())
 
     def test_segments_and_jumps(self):
         """Every branch goes to a labelled command, every segment ends at an Exit or a jump."""

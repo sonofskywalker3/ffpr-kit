@@ -142,13 +142,13 @@ def puppets(bodies, name="p", wait=True):
     for k, (_entity, body) in enumerate(bodies):
         for x in body:
             x["type"] = 2
-        blocks.append([f"{name}{k}", [*body, op("Exit", kind=2)]])
+        blocks.append([f"{name}{k}", [PS.label(f"{name}{k}", 2), *body, op("Exit", kind=2)]])       # (a SetPuppet looks for the label)
     return main, blocks
 
 
 def inline(main, blocks, then):
     """The same as one run of commands for a script file: main, then a jump to `then`, the blocks behind it."""
-    return [*main, op("Jump", (then,)), *(x for name, body in blocks for x in (PS.label(name, 2), *body))]
+    return [*main, op("Jump", (then,)), *(x for _name, body in blocks for x in body)]
 
 
 def main_part(doc):
@@ -374,8 +374,8 @@ class Scenes:
                "Segments": [], "ScriptLocal": ["なし"], "ScriptLocalValue": [0], "Animations": [], "Name": name, "Title": {"main": "", "sub": ""}}
         doc["Segments"].append({"Label": "Main", "EntryPoint": 0, "Count": len(doc["Mnemonics"])})
         for lb, body in puppet or ():
-            doc["Segments"].append({"Label": lb, "EntryPoint": len(doc["Mnemonics"]), "Count": 1 + len(body)})
-            doc["Mnemonics"] += [PS.label(lb, 2), *body]
+            doc["Segments"].append({"Label": lb, "EntryPoint": len(doc["Mnemonics"]), "Count": len(body)})
+            doc["Mnemonics"] += body
         PS._resolve(doc["Mnemonics"], 0)
         self.mp.script(self.mp.room(rname), name, doc)
 

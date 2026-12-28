@@ -407,6 +407,71 @@ class PortTest(unittest.TestCase):
         self.assertEqual(members, {6})                                   # undead
         self.assertIn("battle_extra", self.rep)
 
+    def test_a_weapon_that_is_another_one(self):
+        """What a randomizer moves about: a weapon's stats, element, item magic, command, Magic Sword, whom it is made
+        against, and what the PR does for an item whatever its row says (combat.json's weapon_rules)."""
+        import ff5_idmap as M5
+        import port_ff5
+        m, mod = M5.load(), bytearray(self.p.van.data)
+        wep = F5.Game(bytes(mod)).span("weapon_prop")[0]
+        STEAL, FIRE, TOADS, ARCHAETOAD = 0x0B, 0x24, 0x02, 0x47
+        axe, sword, blade, spear = 0x22, 0x10, 0x11, 0x18                # (each a plain weapon of the game)
+        records = {axe: bytes([0xC5, 0x16, F5.CASTS | F5.WEAPON_SPECIALS["magic sword"], FIRE | F5.BREAKS, 77, 0x38, 85, 25, FIRE]),
+                   sword: bytes([0x01, 0x16, F5.COMMANDS, F5.NO_USE, 40, 0x38, 90, 30, STEAL]),
+                   blade: bytes([0x80, 0x16, 0, F5.NO_USE, 41, 0x36, 80, 12, 0x03]),
+                   spear: bytes([0x80, 0x16, 0, F5.NO_USE, 42, 0x72, TOADS, 0, 0])}
+        for i, rec in records.items():
+            mod[wep + 12 * i + 3:wep + 12 * i + 12] = rec
+        mod[wep + 12 * 0x2F + 5] = 0                                      # the Masamune acts in its turn
+        mod[wep + 12 * 0x1E + 5] = 0                                      # Double Lance strikes once
+        at = F5.ESCAPES["chicken_knife"][0]
+        mod[at:at + 3] = b"\xA9\x80\xEA"
+        port = port_ff5.Port(bytes(mod), "Ff5Weapons", self.p.van.data, gd=self.gd, out=self.tmp)
+        port.log = lambda *a: None
+        port.port_weapon_effects()
+        port.port_new_kinds(port.mod.monsters(), lambda k: m.monster(k.id))
+        ex, rows = port.battle_extra(), port.mm.table("weapon").rows
+        row = lambda i: rows[m.item(i)[1]]                                # noqa: E731
+        one = lambda key, field, of: next((e for e in ex[key] if e[field] == of), None)       # noqa: E731
+        self.assertEqual([row(axe)[s] for s in F5.GEAR_STATS], [str(n) for n in F5.gear_stats(0xC5).values()])
+        self.assertEqual([row(axe)[c] for c in ("accuracy_rate", "critical_rate", "attribute_id")], ["85", "0", "0"])
+        self.assertEqual(one("add_ability_weapon", "weapon_id", m.item(axe)[1])["ability_per"], 25)
+        self.assertEqual(one("weapon_prog_list", "weapon_id", m.item(axe)[1])["data_a"], 85)
+        used = port.mm.table("ability").rows[int(row(axe)["trigger_ability_id"])]
+        self.assertEqual(used["use_value"], "0")                          # a copy of Fire that costs nothing
+        self.assertIsNotNone(one("use_destory_item_by_weapon", "content_id", m.item_content(axe)))
+        swords = {int(r["weapon_id"]) for r in port.mm.table("weapon_group").rows.values() if r["group_id"] == str(port_ff5.MAGIC_SWORDS)}
+        self.assertIn(m.item(axe)[1], swords)
+        self.assertNotIn(m.item(sword)[1], swords)
+        self.assertEqual(one("change_ability_by_weapon", "content_id", m.item_content(sword)),
+                         {"content_id": m.item_content(sword), "change_ability_id": STEAL, "ability_per": 30})
+        self.assertEqual(one("attribute_enhancement_weapon", "content_id", m.item_content(sword))["attribute_ids"], [1])       # fire
+        self.assertEqual((row(blade)["critical_rate"], row(blade)["attribute_id"]), ("12", "1"))
+        both = {r["attribute_id"] for r in port.mm.table("attribute_group").rows.values() if r["group_id"] == row(blade)["attribute_group_id"]}
+        self.assertEqual(both, {port_ff5.ELEMENTS[0][0], port_ff5.ELEMENTS[1][0]})             # fire and ice
+        species = {r["group_id"]: r["species_id"] for r in port.mm.table("species_group").rows.values()}
+        toads = species[row(spear)["effective_species"]]
+        self.assertEqual(toads, str(port_ff5.NEW_KINDS[TOADS]))
+        self.assertEqual(species[port.mm.table("monster")[m.monster(ARCHAETOAD)]["species"]], toads)
+        self.assertEqual(port.combat_settings["weapon_rules"],
+                         {"plain": [m.item_content(0x1E), m.item_content(0x2F)], "escapes": {"chicken_knife": 0x80}})
+
+    def test_gear_with_a_row_of_its_own(self):
+        """A staff and a shield the game never gives, handed out as the plain game has them: the new row is a copy of another
+        piece's, but the staff's blow is its own (a weapon without a routine does nothing) and so is what the shield keeps off."""
+        import port_ff5
+        port = port_ff5.Port(bytes(self.p.van.data), "Ff5Unused", self.p.van.data, gd=self.gd, out=self.tmp)
+        port.log, port.items_given = lambda *a: None, lambda: {0x39, 0xCE}
+        port.port_items()
+        port.port_weapon_effects()
+        content = port.mm.table("content")
+        staff, shield = (int(content[port.content_of_item(i)]["type_value"]) for i in (0x39, 0xCE))
+        routines = {e["weapon_id"]: e for e in port.battle_extra()["weapon_prog_list"]}
+        self.assertEqual((routines[staff]["weapon_prog"], routines[staff]["data_a"]), (port_ff5.NAMES["progs"][str(0x34)], 95))
+        self.assertEqual(port.mm.table("weapon")[staff]["trigger_ability_id"], "0")
+        self.assertEqual({port.mm.table("armor")[shield][c] for c in ("resistance_condition", "resistance_attribute")}, {"0"})
+        self.assertEqual(port.report["skipped"], [])
+
     def _entity(self, chest):
         import json
         import pr_chests as PC
@@ -459,7 +524,9 @@ class PortTest(unittest.TestCase):
         self.assertEqual(self.p.combat_rules, "pr")          # FF V ports: the PR's combat by default
         self.p.write_combat()
         with open(os.path.join(self.tmp, "combat.json"), encoding="utf-8") as f:
-            self.assertEqual(json.load(f), {"rules": "pr", "atb": "snes"})   # and FF V's SNES ATB on (kit OriginalAtb)
+            told = json.load(f)
+        self.assertEqual((told["rules"], told["atb"]), ("pr", "snes"))       # and FF V's SNES ATB on (kit OriginalAtb)
+        self.assertNotIn("weapon_rules", told)                               # (nothing of its weapons needs the plugin)
 
 
 class AbilityIndexTest(unittest.TestCase):

@@ -1669,7 +1669,17 @@ def drawn_map(tm, room, tilesets=None, far=None, water=None):
             redo(lay.get("layers", []))
     redo(tm["layers"])
     add_layers(tm, {n: layers[n] for n in LAYERS if any(any(r) for r in layers.get(n, []))}, water)
+    if not any(any(r) for rows in layers.values() for r in rows):
+        bare(tm["layers"])
     return tm
+
+
+def bare(layers):
+    """A room without a tile has no tile layers, as the remaster's own black rooms (FF IV's Map_40003): with layers of
+    nothing but zeros the game never gets out of loading it."""
+    layers[:] = [lay for lay in layers if lay.get("type") != "tilelayer"]
+    for lay in layers:
+        bare(lay.get("layers", []))
 
 
 def walled(coll, room):

@@ -13,6 +13,7 @@ namespace PrKit
     //   art atlas GROUP ATLAS FRAME      a field atlas's frame, the same
     //   battlebackdrop                   the background row the last battle loaded, in whose colors (BackdropLooks)
     //   roomcolors                       the room or tile sheet drawn in the mod's colors (RoomColors)
+    //   roomcolors save FOLDER           the tile sheets as the game has them now, one PNG each
     //   weaponlooks                      the weapon sprites drawn in the mod's colors, the last one made (WeaponLooks)
     //   worldmap [menu|size]             the worlds' pictures in the mod's land, the places it made known; the map menu, the minimap's size
     // A mod registers it under its own name, naming its art in the answers: ArtHarness.Register("bcart", "the seed's").
@@ -23,8 +24,9 @@ namespace PrKit
             mine = whose;
             Harness.Register("battlebackdrop", (a, tick) => $"{BackdropLooks.Describe()}; {BattleBackdropTextures.Describe()}",
                 "battlebackdrop: the background row the last battle loaded and what the mod's colors repainted");
-            Harness.Register("roomcolors", (a, tick) => a.Length > 0 && a[0] == "sheets" ? RoomColors.Sheets() : RoomColors.Describe(),
-                             "roomcolors [sheets]: the room or tile sheet drawn in the mod's colors; its sheets and the tiles it has from others");
+            Harness.Register("roomcolors", (a, tick) => a.Length > 1 && a[0] == "save" ? RoomColors.Save(a[1])
+                                 : a.Length > 0 && a[0] == "sheets" ? RoomColors.Sheets() : RoomColors.Describe(),
+                             "roomcolors [sheets | save FOLDER]: the room or tile sheet drawn in the mod's colors; its sheets and the tiles it has from others; save: the sheets as they are now, as PNGs");
             Harness.Register("weaponlooks", (a, tick) => WeaponLooks.Describe(), "weaponlooks: the weapon sprites drawn in the mod's colors");
             Harness.Register("worldmap", World, "worldmap [menu|size]: the worlds' pictures drawn as the mod's, the map menu's places the party has been to; menu: opens the map menu; size: the minimap's next size");
             Harness.Register(name, Run, $"{name} [load GROUP KEY | atlas GROUP ATLAS FRAME | atlasframes GROUP ATLAS | keys TEXT | text KEY PART | ui TEXT]: the art ArtSwap serves; inspect loaded resources and live UI images (text: whether the loaded text files whose address has KEY contain PART)");
