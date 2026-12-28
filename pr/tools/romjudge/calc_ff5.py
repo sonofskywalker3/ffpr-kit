@@ -26,8 +26,8 @@ from audit.walker import REQFILE  # noqa: E402
 import ff5snes as F5  # noqa: E402
 from romjudge import ff5 as ROM  # noqa: E402
 
-FREELANCER, MONK, SAMURAI, EMPTY = 1, 3, 13, 59          # the remaster's jobs, and its row of an empty hand
-GUARD_OFF, TANGO = 254, 554               # PR abilities: a spell of type 51, a dance that only gives a state
+FREELANCER, MONK, SAMURAI, EMPTY = 1, 3, 15, 59          # the remaster's jobs, and its row of an empty hand
+GUARD_OFF, TANGO = 402, 554               # PR abilities: Off-Guard (type 51), a dance that only gives a state
 TIMES = 48
 # the conditions put on both fighters, two in each battle
 STATES = (410, 19, 412, 401, 402, 9, 34, 14)          # Berserk, Protect, Shell, Mini, Toad, Blind, Zombie, Image
@@ -77,8 +77,8 @@ def places(game, dialect):
 def real(thrown, idm, undead=False):
     """The steps of a fight in which everybody does everything once: what the game itself asks for each, and what it does with
     the answers (the fighters' HP and states after every act; everybody has full HP again before the next)."""
-    fire, cure, drain, sleep, flare, life, doom = (idm.spell(s) for s in (0x24, 0x12, 0x2D, 0x28, 0x33, 0x16, 0x30))
-    potion, phoenix, elixir = "item:2", "item:5", "item:4"
+    fire, cure, drain, sleep, flare, life, doom = (idm.spell(s) for s in (0x24, 0x12, 0x2D, 0x28, 0x33, 0x19, 0x34))
+    potion, phoenix, elixir = "item:2", "item:4", "item:14"
     if undead:
         hp = 4000
         acts = [("p0", 1, 0, "e0"), ("p1", 1, 0, "e0"), ("p2", 3, cure, "e0"), ("p2", 3, drain, "e0"), ("p0", 2, potion, "e0"), ("p1", 3, GUARD_OFF, "e0"),
@@ -89,7 +89,7 @@ def real(thrown, idm, undead=False):
                 ("p0", 8, 0, "alle"), ("p3", 19, 0, "e0"), ("p0", 3, drain, "e0"), ("p1", 3, fire, "alle"), ("p1", 3, sleep, "e0"), ("p1", 3, TANGO, "e0"), ("p2", 3, flare, "e0"),
                 ("p2", 3, cure, "allp"), ("p0", 2, potion, "p1"), ("p0", 18, f"item:{thrown}", "e0"), ("p1", 3, GUARD_OFF, "e0"), ("e0", 1, 381, "p0"), ("e0", 1, 524, "p1"),
                 ("p0", 20, 0, "alle")]
-    out = [f"fixture give {thrown} 5 2 9 5 9 4 9", "fixture gil 99999"]
+    out = [f"fixture give {thrown} 5 2 9 4 9 14 9", "fixture gil 99999"]
     for by, command, what, on in acts:
         out += [f"unithp e0 {hp} 900", "unithp p1 1000 300", f"act {by} {command} {what} {on} turn", "sleep 6" if command in (9, 14) else "sleep 4", "calc units"]
     return out
@@ -116,9 +116,9 @@ def batch(port, rom, dll, name="cd-calc", rules="pr"):
     # the jobs' own skills: a Monk's bare hands and Kick, a Samurai's caught swords
     p, _m, why = spots[0]
     asks.append({"id": "jobs", "from": f"a Monk and a Samurai on {why}", "steps": [
-        f"fixture job c1 {MONK}", f"fixture job c2 {SAMURAI}", f"equip c1 {EMPTY} 1", f"equip c1 {EMPTY} 2", "fixture heal", *begin(p), "calc log on",
+        f"fixture job 1 {MONK}", f"fixture job 2 {FREELANCER}", f"fixture job 2 {SAMURAI}", f"equip c1 {EMPTY} 1", f"equip c1 {EMPTY} 2", "fixture heal", *begin(p), "calc log on",
         f"calc p0 e0 {TIMES} r", f"calc p0 e0 {TIMES} r:8", f"calc e0 p1 {TIMES} 381", "act p0 1 0 e0 turn", "sleep 4", "calc units", "act p0 8 0 alle turn", "sleep 4", "calc units",
-        "calc log off", "snesrules", "endfight", *BATCH.BACK, f"fixture job c1 {FREELANCER}", f"fixture job c2 {FREELANCER}"],
+        "calc log off", "snesrules", "endfight", *BATCH.BACK, f"fixture job 1 {FREELANCER}", f"fixture job 2 {FREELANCER}"],
                  "pass": [r"calc: \d+ asked, 0 failed"], "fail": BATCH.FAIL, "keep_going": True})
     with open(os.path.join(port, "snes_battle.json"), encoding="utf-8") as f:
         items = sorted(map(int, json.load(f)["items"]))

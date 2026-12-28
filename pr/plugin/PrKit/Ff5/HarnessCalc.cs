@@ -32,10 +32,10 @@ namespace PrKit.Ff5
         {
             Harness.Register("calc", Command, "calc units | <by> <on> <times> <abilities|r[:COMMAND]|l|item:ID> [targets] | log on|off: FF V's battle arithmetic, asked directly");
             HarnessUnits.Register();
-            Hooks.Patch(harmony, typeof(CalcControllerProvider), "GetUniqueStatus", typeof(HarnessCalc), postfix: nameof(Asked_Postfix));
+            Hooks.Patch(harmony, typeof(CalcControllerProvider), "GetUniqueStatus", typeof(HarnessCalc), postfix: nameof(Asked_Postfix),
+                        priority: Priority.Last);     // (after the rules': what is logged is what the game goes on with)
         }
 
-        [HarmonyPriority(Priority.Last)]     // (after the rules': what is logged is what the game goes on with)
         public static void Asked_Postfix(CalcControllerProvider __instance, ICalcResult __result)
         {
             if (!logging || asking) return;
