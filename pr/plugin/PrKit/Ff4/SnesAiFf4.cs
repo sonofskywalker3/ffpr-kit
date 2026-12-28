@@ -298,8 +298,9 @@ namespace PrKit.Ff4
 
         // SetMonsterTarget: an attack without an F9. The record's bits: 80 meant for the enemy, 40 all of them, none of
         // 80 40 20 the monster itself. The attacks 31-5E are the spells 1-2E at everyone.
-        List<SnesAiUnit> Default(SnesAiBattle b, SnesAiUnit self, int attack)
+        List<SnesAiUnit> Default(SnesAiBattle b, SnesAiUnit self, int attack, out int mask)
         {
+            mask = 0;
             List<SnesAiUnit> chars = Chars(b), mons = Mons(b);
             List<SnesAiUnit> One(SnesAiUnit u) => u == null ? null : new List<SnesAiUnit> { u };
             bool all = attack >= 0x31 && attack < 0x5F;
@@ -313,8 +314,16 @@ namespace PrKit.Ff4
                 all = (how & 0x40) != 0;
             }
             var side = (how & 0x80) != 0 ? chars : mons;
+            if (all) mask = side == chars ? Party : Foes;
             return all ? side : One(Pick(b, side));
         }
+
+        // How many places the target mask of a monster's act covers, by (monster, PR ability): F8 is the whole party and FF all
+        // monsters, whoever is there. 0: the act singled out who it is for
+        const int Party = 5, Foes = 8;
+        static readonly Dictionary<(IntPtr, int), int> masks = new Dictionary<(IntPtr, int), int>();
+        internal static int Places(Last.Battle.BattleUnitData who, int ability) => who != null && masks.TryGetValue((who.Pointer, ability), out int n) ? n : 0;
+        internal static void Forget() => masks.Clear();
 
         // E8-EF: ChangeMonsterStat
         static readonly string[] Changed = { "species", "attack", "defense", "magic defense", "speed", "strong", "magic", "weak" };
@@ -388,7 +397,7 @@ namespace PrKit.Ff4
             int cmd = -1, attack = -1;
             List<SnesAiUnit> target = null;
             bool skipped = false;
-            int picture = 0;
+            int picture = 0, mask = 0;
             for (int i = 0; i < chunk.Length; i++)
             {
                 int x = chunk[i];
@@ -408,6 +417,7 @@ namespace PrKit.Ff4
                 else if (x == 0xF9)
                 {
                     target = AiTarget(b, self, p);
+                    mask = p == 0x17 ? Foes : p == 0x18 ? Foes - 1 : p == 0x28 ? Party : 0;
                     if (target == null || target.Count == 0) { skipped = true; why.Add($"target {p:X2}: none, turn skipped"); break; }
                 }
                 else if (x == 0xF1 || x == 0xF2)
@@ -428,10 +438,10 @@ namespace PrKit.Ff4
             if (cmd == 0xC5 || cmd == 0xCE) target = Chars(b);   // Dark and Kick strike everyone
             // whom a "targeting" act singled out comes before everything else (03/B68F)
             if (SnesForms.Aimed(self.Pr) is List<Last.Battle.BattleUnitData> aimed)
-                target = b.Units.Where(u => u.Pr != null && aimed.Any(x => x.Pointer == u.Pr.Pointer)).ToList();
+                (target, mask) = (b.Units.Where(u => u.Pr != null && aimed.Any(x => x.Pointer == u.Pr.Pointer)).ToList(), 0);
             if (target == null || target.Count == 0)
             {
-                target = Default(b, self, cmd == 0xC2 ? attack : -1);
+                target = Default(b, self, cmd == 0xC2 ? attack : -1, out mask);
                 if (target != null && target.Count == 0) target = null;
             }
             int ability;
@@ -440,6 +450,7 @@ namespace PrKit.Ff4
             else ability = commands.TryGetValue(cmd, out int a) ? a : fight;
             if (ability < 0) { why.Add($"attack {attack:X2}: no PR ability"); ability = fight; }
             plan.Acts.Add(new SnesAiAct { Ability = ability, Targets = target });
+            if (self.Pr != null) masks[(self.Pr.Pointer, ability)] = mask;
             why.Add(cmd == 0xC2 ? $"attack {attack:X2} -> {ability}" : $"command {cmd:X2} -> {ability}");
             return true;
         }

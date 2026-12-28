@@ -69,6 +69,7 @@ namespace PrKit.Ff4
         static void Clear()
         {
             now.Clear();
+            SnesAiFf4.Forget();
             foreach (var undo in after) try { undo(); } catch (Exception e) { Hooks.WarnOnce("ff4 monsters", e); }
             after.Clear();
         }
@@ -118,6 +119,13 @@ namespace PrKit.Ff4
                     result.SetValue(value);
                 }
             }
+            if (value != 0 && Places(calc) is int places && places > 0)
+            {
+                int before = value;
+                value = Math.Sign(value) * (int)Math.Max(1, (long)Math.Abs(value) * Shares(calc) / places);
+                result.SetValue(value);
+                SnesBattle.Tell(() => $"shared by {places} places, not {Shares(calc)}: {before} -> {value}");
+            }
             int most = SnesActs.Within(calc, Math.Clamp(value, -SnesHitLimit.Now, SnesHitLimit.Now));
             if (most != value) result.SetValue(most);
         }
@@ -166,6 +174,24 @@ namespace PrKit.Ff4
 
         // by how many the game divided the damage: not where the spell always strikes all (range 2 and 4)
         internal static int Shares(CalcControllerProvider calc) => calc.ability?.BattleRengeId is 2 or 4 ? 1 : Math.Max(1, calc.numTarget);
+
+        // By how many the SNES divides instead, where that is another number (0: it isn't): a monster's spell at a whole side, and
+        // one of a battle that plays itself, is aimed at every place there is, and only who has fallen or is out of reach is
+        // taken from the count (03/D2BC). So a party of two takes the fifths of a spell. The player's own choice counts who is there.
+        static int Places(CalcControllerProvider calc)
+        {
+            if (calc.item != null || calc.ability == null || calc.ability.BattleRengeId is 2 or 4) return 0;
+            var foes = SnesBattle.UnitOf(calc.target)?.TryCast<BattleEnemyData>() != null;
+            int places = calc.userCharaData == null ? SnesAiFf4.Places(SnesBattle.UnitOf(calc.attack), calc.ability.Id) : SnesAuto.Playing && foes ? 8 : 0;
+            if (places == 0) return 0;
+            return Math.Max(1, places - (foes ? BattleProbes.Enemies() : BattleProbes.Players()).Count(OutOfReach));
+        }
+
+        static bool OutOfReach(BattleUnitData u)
+        {
+            var has = SnesFight.Statuses(u?.BattleUnitDataInfo?.Parameter);
+            return !SnesActs.Stands(u) || has.Contains((int)ConditionType.Mineralization) || has.Contains(SnesFight.Jump) || has.Contains((int)ConditionType.Hide);
+        }
 
         // ---- the battle put together anew ---------------------------------------------------------------------------
         static void Mix(BattlePlugManager battle)
