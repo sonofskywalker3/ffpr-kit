@@ -39,8 +39,10 @@ namespace PrKit.Ff4
                 int level = p.ConfirmedLevel(), power = p.ConfirmedPower();
                 if (fists.Contains(data.JobId)) { __result = SnesArmsRules.Fists(level, power, bonus); return; }
                 var (right, left) = SnesFight.Hands(data);
+                bool bow = SnesFight.HoldsBow(data);
+                if (!bow && (SnesFight.Worn(data, 1)?.IsArrow == true || SnesFight.Worn(data, 2)?.IsArrow == true)) return;    // arrows alone: the remaster has the SNES's sum
                 if (right == null || left == null) { __result = SnesArmsRules.One((right ?? left)?.Attack ?? 0, level, power); return; }
-                bool arrowRight = SnesFight.Worn(data, 1).IsArrow, bow = SnesFight.HoldsBow(data);
+                bool arrowRight = SnesFight.Worn(data, 1).IsArrow;
                 __result = !bow ? SnesArmsRules.Two(right.Attack, left.Attack, level, power)
                     : SnesArmsRules.Bow((arrowRight ? left : right).Attack, (arrowRight ? right : left).Attack, power,
                                         SnesArmsRules.Handy(PrKit.Master.Get<Last.Data.Master.CharacterStatus>(data.characterStatusId)?.DominantArm ?? 0, arrowRight));
