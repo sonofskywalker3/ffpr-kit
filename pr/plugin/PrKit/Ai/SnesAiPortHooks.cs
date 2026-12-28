@@ -51,7 +51,8 @@ namespace PrKit.Ai
             var sync = AccessTools.Method(t, "SyncAI");
             if (sync != null) h.Patch(sync, prefix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(SyncAI_Prefix)));
             var create = AccessTools.Method(typeof(InstantiateManager), "Create");
-            if (create != null) h.Patch(create, postfix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(Create_Postfix)));
+            if (create != null) h.Patch(create, prefix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(Create_Prefix)),
+                                        postfix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(Create_Postfix)));
             // the act's targets: whichever of the act-select's act builders this game has
             // (overloads: the one taking the ability id and the target array)
             var builder = typeof(ActSelectEnemy).GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
@@ -69,15 +70,24 @@ namespace PrKit.Ai
 
         public static void SyncAI_Prefix() => Passes++;
 
+        // (before: Create itself loads the scripts of the battle's first monsters)
+        public static void Create_Prefix()
+        {
+            fightSnes = CombatRules.Snes;
+            standIns.Clear();
+            cores.Clear();
+        }
+
         public static void Create_Postfix(int __0)
         {
             battleSerial++;
             planned.Clear();
             party = __0;
-            fightSnes = CombatRules.Snes;
         }
         static int party;
         static bool fightSnes;      // the rules when this battle was made, before its monsters' scripts load
+        static readonly HashSet<int> standIns = new HashSet<int>();     // the monsters that loaded the shim in this battle
+        static readonly HashSet<int> cores = new HashSet<int>();        // the scripts that had a turn in it
 
         // whether the SNES scripts run now: with a shim the battle's own choice, as its scripts are loaded once
         static bool Snes => SnesAiPort.Dialect is ISnesAiShim ? fightSnes : CombatRules.Snes;
@@ -87,7 +97,11 @@ namespace PrKit.Ai
         {
             try
             {
-                if (SnesAiPort.Dialect is ISnesAiShim shim && fightSnes && SnesAiPort.Dialect.Runs(__instance.Id)) __result = shim.Shim;
+                if (SnesAiPort.Dialect is ISnesAiShim shim && fightSnes && SnesAiPort.Dialect.Runs(__instance.Id))
+                {
+                    __result = shim.Shim;
+                    standIns.Add(__instance.Id);
+                }
             }
             catch (Exception e) { Hooks.WarnOnce("snesai-script", e); }
         }
@@ -247,6 +261,8 @@ namespace PrKit.Ai
                 var self = UnitOf(b, me);
                 if (self == null) return true;
                 b.Turns++;
+                if (cores.Add(__0.coreID) && SnesAiPort.Dialect is ISnesAiShim && !standIns.Contains(self.PrId))
+                    Log($"error: {self} runs the remaster's script under the SNES rules");
                 var plan = SnesAiPort.Dialect.Turn(b, self) ?? new SnesAiPlan();
                 Turns++;
                 LastTurn = $"{self}: {plan}";

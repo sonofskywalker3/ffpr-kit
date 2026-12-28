@@ -2,13 +2,15 @@
 (docs/ff5-monster-ai.md).
 
     python tools/ff5_ai_batch.py batch PORT DLL OUT.json [--monster SNES ...] [--pr N]
+    python tools/ff5_ai_batch.py ends PORT DLL OUT.json [--party N ...]
     python tools/ff5_ai_batch.py own DLL OUT.json PORT [PORT ...]
     python tools/ff5_ai_batch.py read LOG
 
 batch  PORT: a port folder with a snes_ai.json; DLL: a plugin with the kit's harness. The fewest battles whose monsters use
        every kind of command and condition their scripts have (or --monster's), each fought under the SNES rules by a weak
-       party that nobody lets fall, then finished off so the last words are heard; the first --pr of them again under the
-       remaster's rules, where no SNES script may run.
+       party that nobody lets fall, then finished off so the last words are heard; the first --pr of them once more right
+       after, under the remaster's rules, where no SNES script may run (so the rules change between battles both ways).
+ends   the battles whose monsters stand at 0 HP until a script ends the fight, under the SNES rules and to that end.
 own    each PORT by the rules its own combat.json asks for, nothing forced: under the SNES rules its battles run the SNES
        scripts and the SNES arithmetic answers, under the remaster's neither does anything.
 read   that run's log: every act the scripts planned, and whether the game took it (in its order, at its targets).
@@ -92,14 +94,29 @@ def batch(port, dll, wanted=None, pr=3, name="cd-snes-ai"):
         dialect = json.load(f)["dialect"]
     fights = pick(dialect, wanted)
     asks = [start()]
-    for p, ms, why in fights:
+    for i, (p, ms, why) in enumerate(fights):
         asks.append({"id": f"snes-{p}", "from": f"monsters {ms}: {', '.join(map(str, why))}", "steps": fight(p, "snes", weak=max(ms) < 0x20),
                      "pass": SCRIPTS, "fail": FAIL, "keep_going": True})
-    for p, ms, _ in fights[:pr]:
-        asks.append({"id": f"pr-{p}", "from": f"monsters {ms} under the remaster's rules", "steps": fight(p, "pr"),
-                     "pass": NO_SCRIPT, "fail": FAIL + ANY_SCRIPT, "keep_going": True})
+        if i < pr:
+            asks.append({"id": f"pr-{p}", "from": f"monsters {ms} under the remaster's rules", "steps": fight(p, "pr"),
+                         "pass": NO_SCRIPT, "fail": FAIL + ANY_SCRIPT, "keep_going": True})
     return {"name": name, "mod": "none", "about": "FF V's monster scripts under the SNES rules, and none of them under the remaster's",
             "runs": [run(name, port, dll, asks)]}
+
+
+# the parties with a monster that stands at 0 HP until a script ends its battle (monster flag 18): 217, 295, 300, 315,
+# Gilgamesh 373 -> 334, 357 and 369
+BY_SCRIPT = (406, 448, 452, 465, 473, 478, 502)
+
+
+def ends(port, dll, parties=BY_SCRIPT, name="cd-snes-ends"):
+    """such battles to their real end: the party on auto, the monsters kept low, and nobody knocked out by the harness"""
+    asks = [start()]
+    for p in parties:
+        asks.append({"id": f"ends-{p}", "from": f"party {p} ends by its own scripts", "pass": SCRIPTS, "fail": FAIL, "keep_going": True,
+                     "steps": ["combat snes", "fixture heal", "snesai clear", f"battle {p}", "until battle phase Play 60", "units", "snesai auto", "sleep 10",
+                               "until (battle phase Win|scene field) 300 every 6 repeat finishfight 1", "snesai status", "snesai last", *BACK]})
+    return {"name": name, "mod": "none", "about": "FF V's battles that only a script ends, under the SNES rules", "runs": [run(name, port, dll, asks)]}
 
 
 def own(ports, dll, parties=(473, 133), name="cd-own-rules"):
@@ -155,6 +172,9 @@ def main(argv=None):
     b = sub.add_parser("batch")
     b.add_argument("port"); b.add_argument("dll"); b.add_argument("out")
     b.add_argument("--monster", type=int, nargs="+"); b.add_argument("--pr", type=int, default=3); b.add_argument("--name", default="cd-snes-ai")
+    e = sub.add_parser("ends")
+    e.add_argument("port"); e.add_argument("dll"); e.add_argument("out")
+    e.add_argument("--party", type=int, nargs="+", default=BY_SCRIPT); e.add_argument("--name", default="cd-snes-ends")
     o = sub.add_parser("own")
     o.add_argument("dll"); o.add_argument("out"); o.add_argument("ports", nargs="+"); o.add_argument("--name", default="cd-own-rules")
     r = sub.add_parser("read")
@@ -166,7 +186,12 @@ def main(argv=None):
         for x in other:
             print(" ", x)
         return 0
-    doc = own(a.ports, a.dll, name=a.name) if a.cmd == "own" else batch(a.port, a.dll, set(a.monster) if a.monster else None, a.pr, a.name)
+    if a.cmd == "own":
+        doc = own(a.ports, a.dll, name=a.name)
+    elif a.cmd == "ends":
+        doc = ends(a.port, a.dll, a.party, a.name)
+    else:
+        doc = batch(a.port, a.dll, set(a.monster) if a.monster else None, a.pr, a.name)
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         json.dump(doc, f, indent=1)
     for q in (q for r in doc["runs"] for q in r["requests"]):
