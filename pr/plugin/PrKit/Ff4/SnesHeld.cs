@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using HarmonyLib;
 using Last.Battle;
 using PrKit.Ai;
 
@@ -15,23 +16,26 @@ namespace PrKit.Ff4
         static readonly Dictionary<int, HashSet<int>> battles = new Dictionary<int, HashSet<int>>();
         static HashSet<int> until;
 
-        public static string Apply()
+        public static string Apply(Harmony h)
         {
             if (SnesBattle.Part("held") is { } rows)
                 foreach (var b in rows.EnumerateObject()) battles[int.Parse(b.Name)] = b.Value.EnumerateArray().Select(a => a.GetInt32()).ToHashSet();
             if (battles.Count == 0) return "none";
-            BattleLifecycle.FormationReady += Begin;
             BattleLifecycle.Exited += _ => until = null;
-            return $"{battles.Count} battles";
+            return $"{battles.Count} battles: " + new HookGroup(h, typeof(SnesHeld), "FF IV held party")
+                .Add(typeof(BattleController), "InitBattleFormation", postfix: nameof(Formation_Postfix))
+                .Add(typeof(BattleATBOrderUiStack), "Update", prefix: nameof(Queue_Prefix)).Apply();
         }
 
         static BattleProgressATB Gauges => BattlePlugManager.Instance()?.BattleProgress?.TryCast<BattleProgressATB>();
 
-        static void Begin(BattlePlugManager battle)
+        // The game has just set everyone's gauge; one frame later it asks whoever begins with a full one for a command.
+        public static void Formation_Postfix()
         {
             until = null;
             try
             {
+                var battle = BattlePlugManager.Instance();
                 int party = BattleLedger.PartyId(battle) ?? 0;
                 // only a monster on its SNES script does the act that ends it
                 if (!battles.TryGetValue(party, out var acts) || !BattleProbes.Enemies().Any(u => u.GetMonster()?.Id is int id && SnesAiPort.Dialect?.Runs(id) == true)) return;
@@ -40,6 +44,15 @@ namespace PrKit.Ff4
                 Kit.Info($"[ff4battle] battle {party}: the party waits for ability {string.Join(" or ", acts)}");
             }
             catch (Exception e) { Hooks.WarnOnce("ff4 held party", e); }
+        }
+
+        // Whoever begins with a full gauge is in the queue for a command all the same, and would have the window open for the
+        // whole scene: the queue stays empty as long as the party waits.
+        public static void Queue_Prefix(BattleATBOrderUiStack __instance)
+        {
+            if (until == null) return;
+            try { __instance.Clear(); }
+            catch (Exception e) { Hooks.WarnOnce("ff4 held queue", e); }
         }
 
         internal static void Acted(int ability)
