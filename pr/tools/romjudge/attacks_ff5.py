@@ -59,7 +59,7 @@ def weapon_tries(i):
            ("after 30 escapes", Attack(f, TARGET, command=FIGHT, escapes=30)),
            ("from the back row", Attack(replace(f, states=("back",)), TARGET, command=FIGHT)),
            ("thrown", Attack(fighter(**WEAK), TARGET, spell=i, command=THROW)),
-           ("used", Attack(f, TARGET, spell=i, command=ITEM))]
+           ("used", Attack(f, TARGET, command=ITEM))]
     out += [(f"on one weak to {n}", Attack(f, replace(TARGET, weak=1 << b), command=FIGHT)) for b, n in enumerate(ELEMENTS)]
     return out + [(f"on {n}", Attack(f, replace(TARGET, kind=1 << b), command=FIGHT)) for b, n in enumerate(KINDS)]
 

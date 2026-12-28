@@ -25,10 +25,10 @@ if READY:
     from audit.model import Port
     from romjudge import attacks_ff5 as A
     from romjudge.rows_ff5 import Rows
-    from romjudge.ff5 import ALWAYS, FIGHT, GIL_TOSS, NOTHING_WORN, THROW, Attack, Game, Unit, plain_rom
+    from romjudge.ff5 import ALWAYS, FIGHT, GIL_TOSS, ITEM, NOTHING_WORN, THROW, Attack, Game, Unit, plain_rom
 
 CURE, FIRE, DEMI = 0x12, 0x24, 0x3C
-KNIFE, DAGGER, GUARDIAN, BROAD_SWORD, DOUBLE_LANCE, SPEAR, BRAVE_BLADE, CHICKEN_KNIFE = 0x02, 0x03, 0x07, 0x10, 0x1E, 0x18, 0x61, 0x63
+KNIFE, DAGGER, GUARDIAN, BROAD_SWORD, DOUBLE_LANCE, SPEAR, FIRE_ROD, BRAVE_BLADE, CHICKEN_KNIFE = 0x02, 0x03, 0x07, 0x10, 0x1E, 0x18, 0x32, 0x61, 0x63
 GOBLIN = 0
 
 
@@ -47,11 +47,11 @@ class Formulas(unittest.TestCase):
         by = Unit(worn=NOTHING_WORN, level=30, strength=40, agility=40, vitality=40, magic=40)
         armed = lambda i: Unit(worn=(i, *NOTHING_WORN[1:]), level=30, strength=40, agility=40, vitality=40, magic=40)     # noqa: E731
         foe = Unit(level=30, defense=0, mdef=0)
-        fire, three, tough, demi, cure, knife, defended, thrown, gil = self.game.attacks([
+        fire, three, tough, demi, cure, knife, defended, thrown, gil, rod = self.game.attacks([
             Attack(by, foe, spell=FIRE), Attack(by, foe, spell=FIRE, targets=3), Attack(by, Unit(level=30, mdef=5), spell=FIRE),
             Attack(by, Unit(hp=3000), spell=DEMI), Attack(by, Unit(worn=NOTHING_WORN, hp=100), spell=CURE), Attack(armed(KNIFE), foe, command=FIGHT),
             Attack(armed(KNIFE), Unit(defense=5), command=FIGHT), Attack(by, foe, spell=KNIFE, command=THROW),
-            Attack(by, foe, command=GIL_TOSS, gil=60000)])
+            Attack(by, foe, command=GIL_TOSS, gil=60000), Attack(armed(FIRE_ROD), foe, command=ITEM)])
         power, m = self.game.record("attacks", FIRE)[6], 30 * 40 // 256 + 4
         self.assertEqual(fire.damage, (power * m, power * m + power // 8 * m))           # power to 9/8 of it, times M
         self.assertEqual(three.damage, (power // 2 * m, (power + power // 8) // 2 * m))
@@ -63,6 +63,8 @@ class Formulas(unittest.TestCase):
         self.assertEqual(defended.damage, tuple(n - 5 * m for n in knife.damage))
         self.assertEqual(thrown.damage[0] > knife.damage[1], True)
         self.assertGreater(gil.damage[0], 0)
+        power = self.game.record("attacks", self.game.record("weapons", FIRE_ROD)[6] & 0x7F)[6]                 # (its item magic, on its way out)
+        self.assertEqual(rod.damage[0] // power, 30 * (40 + F5.gear_stats(self.game.record("weapons", FIRE_ROD)[3])["magic"]) // 256 + 4)
 
     def test_what_a_piece_of_gear_adds(self):
         table = self.game.data[0x112880:0x112890]

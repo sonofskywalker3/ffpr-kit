@@ -70,7 +70,7 @@ AT = {"level": 0x02, "hp": 0x06, "max_hp": 0x08, "mp": 0x0A, "max_mp": 0x0C, "st
       "always2": 0x71, "always3": 0x72, "always4": 0x73}
 WIDE = {"hp", "max_hp", "mp", "max_mp"}
 ACTION, COMMAND, AT_MONSTERS, AT_PARTY, CHOSEN = 0x56, 0x57, 0x58, 0x59, 0x5A
-AN_ITEM, A_SPELL, ANOTHER = 0x40, 0x20, 0x80     # ACTION
+AN_ITEM, IN_HAND, A_SPELL, ANOTHER = 0x40, 0x10, 0x20, 0x80     # ACTION (IN_HAND: with AN_ITEM, the weapon of the right hand)
 STATES = {"back": (0x00, 0x80), "undead": (0x65, 0x01), "berserk": (0x1B, 0x08), "shell": (0x1C, 0x20), "armor": (0x1C, 0x40),
           "mini": (0x1A, 0x10), "toad": (0x1A, 0x20), "poison": (0x1A, 0x04), "critical": (0x1D, 0x02), "defend": (0x1E, 0x80),
           "two hands": (0x21, 0x20), "brawl": (0x21, 0x40)}
@@ -114,6 +114,7 @@ class Attack:
     by: Unit
     on: Unit = None          # None: itself
     spell: int = None        # an attack of the ROM's (a spell, a monster's attack, a summon), an item's or a thrown weapon's id
+                             # (ITEM with none: the weapon in the right hand, used)
     command: int = MAGIC
     targets: int = 1
     percent: int = NEVER
@@ -352,6 +353,8 @@ class Game:
         monsters = sum(0x80 >> i - PARTY for i in chosen if i >= PARTY)
         me = FIGHTER + FIGHTER_SIZE * by
         action = AN_ITEM if a.command in (ITEM, THROW) else A_SPELL if a.command == MAGIC else ANOTHER
+        if a.command == ITEM and a.spell is None:
+            action |= IN_HAND
         ram = {0x47: [by], HERE: [1] * (PARTY + SLOTS), me + ACTION: [action, a.command, monsters, party, a.spell or 0],
                GIL: struct.pack("<I", a.gil)[:3], ESCAPES: struct.pack("<H", a.escapes), FLED: struct.pack("<H", a.escapes)}
         if mine:
