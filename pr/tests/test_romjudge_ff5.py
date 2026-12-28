@@ -24,6 +24,7 @@ if READY:
     from audit import ff5 as audit_ff5
     from audit.model import Port
     from romjudge import attacks_ff5 as A
+    from romjudge.rows_ff5 import Rows
     from romjudge.ff5 import ALWAYS, FIGHT, GIL_TOSS, NOTHING_WORN, THROW, Attack, Game, Unit, plain_rom
 
 CURE, FIRE, DEMI = 0x12, 0x24, 0x3C
@@ -92,7 +93,7 @@ class Ports(unittest.TestCase):
             with open(os.path.join(master, name + ".csv"), "w", encoding="utf-8", newline="") as f:
                 w = csv.DictWriter(f, list(next(iter(own.values()))))
                 w.writeheader()
-                w.writerows({**own[i], **{k: str(v) for k, v in columns.items()}} for i, columns in rows.items())
+                w.writerows({**own.get(i, {}), **{k: str(v) for k, v in columns.items()}} for i, columns in rows.items())
         if combat is not None:
             with open(os.path.join(folder, "port", "combat.json"), "w", encoding="utf-8") as f:
                 json.dump(combat, f)
@@ -162,6 +163,17 @@ class Ports(unittest.TestCase):
         extra["add_ability_weapon"].append({"weapon_id": dagger, "ability_id": self.idm.spell(FIRE), "ability_per": percent})
         got = self.judge(change, [("weapon", DAGGER)], extra=extra, weapon={dagger: {"accuracy_rate": 100}})["weapon", DAGGER]
         self.assertEqual((got.what, got.text), ("same", ""))
+
+    def test_two_spells_of_one_name(self):
+        """A copy of a spell's row is that spell, not another one of the same name (Entangle: a sure one, and one of 75%)."""
+        sure, chancy = self.idm.spell(0x7F), self.idm.spell(0xBC)
+        rows, contents = (Port(tempfile.gettempdir(), VANILLA).vanilla_table(t) for t in ("ability", "content"))
+        named = contents[self.idm.content(("ability", chancy))]
+        self.assertEqual(named["mes_id_name"], contents[self.idm.content(("ability", sure))]["mes_id_name"])
+        port = self.port(ability={9000 + n: {**rows[like], "id": 9000 + n} for n, like in enumerate((sure, chancy))},
+                         content={90000 + n: {**named, "id": 90000 + n, "type_value": 9000 + n} for n in range(2)})
+        got = Rows(port, F5.Game(plain_rom()))
+        self.assertEqual([got.spell_of(9000), got.spell_of(9001)], [0x7F, 0xBC])
 
     def test_the_audit(self):
         run = audit_ff5.damage(lambda port: None, F5.vanilla_rom_path)

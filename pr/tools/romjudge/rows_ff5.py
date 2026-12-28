@@ -111,12 +111,12 @@ class Rows:
         self.named = {}
         for r in van["content"].values():
             if int(r["type_value"]) in self.spell_rows and self.idm.content(("ability", int(r["type_value"]))) == int(r["id"]):
-                self.named.setdefault(r["mes_id_name"], self.spell_rows[int(r["type_value"])])
+                self.named.setdefault(r["mes_id_name"], []).append(self.spell_rows[int(r["type_value"])])
         # a status with a spell's name is what the ROM's code does with that spell: for the bits no monster has alone
         lasting = {}
         for status, r in self.port.vanilla_table("condition").items():
             if r["mes_id_name"] in self.named:
-                lasting.setdefault(self.named[r["mes_id_name"]], set()).add((str(status), SAFE, "0"))
+                lasting.setdefault(self.named[r["mes_id_name"]][0], set()).add((str(status), SAFE, "0"))
         for bit, spell in self._statuses(lasting).items():
             if len(self.immune_bits.get(bit, ())) != 1:
                 self.immune_bits[bit] = lasting[spell]
@@ -189,14 +189,17 @@ class Rows:
         return tuple(e.get(k) for k in ("weapon_prog", "data_a", "data_b", "data_c"))
 
     def spell_of(self, ability):
-        """The SNES spell an ability row stands for: one the plain game's weapons cast, the spell's own, or a copy named so."""
+        """The SNES spell an ability row stands for: one the plain game's weapons cast, the spell's own, or a copy named so
+        (two spells can share a name: the one whose row is most like it)."""
         if ability in self.cast:
             return self.cast[ability]
         if ability in self.spell_rows:
             return self.spell_rows[ability]
         if not hasattr(self, "_names"):
             self._names = {int(r["type_value"]): r["mes_id_name"] for r in self.port.table("content").values() if r["type_id"] == ABILITIES}
-        return self.named.get(self._names.get(ability))
+        rows, own = self.port.table("ability"), {s: p for p, s in self.spell_rows.items()}
+        unlike = lambda s: sum(v != rows[ability][k] for k, v in rows[own[s]].items())       # noqa: E731
+        return min(self.named.get(self._names.get(ability), ()), key=unlike, default=None)
 
     def bits(self, table, group, learned, game=False):
         """The SNES bits of a group of the PR's: each bit one of whose members is in it (as much of a member as `learned` says)."""
