@@ -921,6 +921,17 @@ def port_shops(van, mod, tables):
     return ch
 
 
+def stale_item_text(name, van_name, pr_name, desc, van_desc, same=False):
+    """Whether the PR's description of an item is about something the mod's isn't: the mod's own text is blank, and
+    the item is another one (a new name, not a new spelling of the PR's: a Codpiece on the Marvel Shoes) or
+    lost the effect its SNES text told of (Cat Hood). An item the SNES never described and the mod kept (Buckler, or
+    one it only marked, a letter shorter where the name was full: "Mithril Mail?") keeps the PR's words, as does one
+    whose record is the `same` but for its price (Tent)."""
+    marked = name.endswith("?") and len(name) > 1 and van_name.startswith(name[:-1])
+    kept = marked or name in (van_name, pr_name)
+    return not desc and not (kept and (same or not van_desc))
+
+
 def port_item_text(van, mod, messages):
     """The mod's item names and descriptions onto the PR item/weapon/armor text keys
     (only items whose name or description the mod changed)."""
@@ -929,7 +940,8 @@ def port_item_text(van, mod, messages):
     content = P.Table("content")
     secs = PROFILE.descriptions() or {}
     descs = secs.get("items", [])
-    vdescs = [] if PROFILE.rename_all else PROFILE.vanilla_descriptions().get("items", [])
+    was = (PROFILE.vanilla_descriptions() or {}).get("items", []) if descs else []
+    vdescs = [] if PROFILE.rename_all else was
     names = S.items(mod)
     vnames = S.items(van)
     # a changed name in the PR's words (pr_names: an SNES name of the same item, or of another one)
@@ -967,6 +979,10 @@ def port_item_text(van, mod, messages):
         elif desc_changed and it.type != vit.type and row["mes_id_description"] not in ("None", ""):
             # an item the mod emptied (a mod's Gum Pod, no text of its own): not the Angel Ring's "Casts Regen"
             messages[row["mes_id_description"]] = "Worthless."
+        elif it.id < len(descs) and row["mes_id_description"] not in ("None", "") and stale_item_text(
+                it.name, vit.name, re.sub(r"^<IC_[A-Z]+>", "", old), descs[it.id],
+                was[it.id] if it.id < len(was) else "", bytes(it.raw[:28]) == bytes(vit.raw[:28])):
+            messages[row["mes_id_description"]] = ""   # blank, as the mod shows it (the user's Deck 2026-12-27)
         n += 1
     log(f"item text: {n} names/descriptions")
 
