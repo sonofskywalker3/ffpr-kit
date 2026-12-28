@@ -217,6 +217,16 @@ launch ~30 s to the title, then a fixed 25 s, New Game, the warp: ~90 s before a
   judged on its own launch's log. Kit harness: any number of clients at once (one thread each), so a
   second connection is never refused; `newgame` asks the title again every 1.5 s until it takes it
   (its intro ignores it; the title state, `title window (Select)`, is in `state`); `title`; `idle`.
+- **The title's commands go through its menu.** A launch's title loads what every field and fight shares in the background,
+  and it takes no key until that's done. `newgame` and `load` wait for it and open the title's menu first, as a player's key
+  does. Until 2026-12-28 they went straight to the idle title. Asked during that load, a New Game or Load could wait for its
+  field for ever ("scene other; map 0", field state ChangeMap; only ever a launch's first). Opening the menu also ends what
+  the title plays by itself (FF V and VI: the logo sequence and the idle demo), which held a field up to 70 s. A player
+  can't get either. A mod's own test command must not give the title a command itself: use `newgame` and `load`.
+  `newgame after <frames>` waits for the title window, then that many frames, before it asks.
+- **A field that never comes**: 45 s after a `newgame` or `load` the harness logs `newgame: no field after 45 s:` with what
+  the map change waits for. `fieldtasks` says the same at any time: its steps, the screen's fade, the scenes and files not
+  loaded.
 - **Boot without fixed sleeps.** `boot` = until the title window, `newgamego` (New Game 12 s after
   the title appears, not 25: asked in its first seconds the title holds it, its state at NewGame, until
   its attract demo ~74 s later, live "2 tries, 75.1 s"; the idle title's state is None throughout; a
