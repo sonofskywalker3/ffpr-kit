@@ -74,6 +74,10 @@ For FF6, `PrKit.Ff6.SnesEsperEquip` owns the common `SetMagicStone` patch, finds
 
 `PrKit.MinimapMarks` draws a mod's own marks on the world map, on the corner minimap and on the map menu, in every game. The mod sets `On` (its option; nothing runs while it is false) and `Source` (a map id to the marks of that world, each a position in the game's `gps_point` table or a parked vehicle), and calls `Tick()` once a frame. `Refresh()` redraws at once after a change. The marks sit above the towns' points and below the vehicles' and the party's, and hold with the high contrast minimap on or off. `Size`, `Fill` and `Rim` set the look. It installs no hooks.
 
+### Places the world map names
+
+`PrKit.MapPlaces` decides which places the world map names, in every game: the rows of the map menu's list, and the bright points there and on the corner minimap. The remaster names a place once the party has been there. A mod whose world is open from the start sets `Named` (a `gps_point` id to true, false, or null for the game's own answer) and calls `Apply`. It is asked on each load of a world map and changes only what the map shows: no story flag is set. The harness command `mapplaces [menu]` lists the points and the open menu's rows.
+
 ### FF6 Coliseum
 
 `SnesColiseum.Apply` gives the remaster's Coliseum a mod's own table (`SnesColiseumMod.Match`) and, when the mod asks for them, the SNES menu's rules. Each option is off until it is set.
