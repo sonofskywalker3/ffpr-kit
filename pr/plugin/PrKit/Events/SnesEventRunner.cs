@@ -622,6 +622,8 @@ namespace PrKit.Events
                         return "cores: " + InterpreterCores.Describe(false);
                     case "renderers":
                         return "renderers: " + RoomBackdrops.Renderers();
+                    case "loads":
+                        return "loads: " + FieldLoads.Describe();
                     case "state":
                         return State == null ? "state: none" : "state " + State.Serialize();
                     case "walkable":

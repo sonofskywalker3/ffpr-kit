@@ -47,6 +47,7 @@ namespace PrKit.Events
         {
             public int SnesMap, Npc, ShowBit, Entity, Rank = -1, Away = -1, Follows, Ground = -1, Speed, X, Y, Facing;
             public bool Tiles, Unseen, Thing;
+            public bool Off;        // beside the PR room: its cell is out of the room's map
             public string Pose;
         }
         // package "people": the event flag of each one who can be away, in the order the game counts them, and the wanderers'
@@ -597,6 +598,7 @@ namespace PrKit.Events
                                              Rank = Int("rank", -1), Away = Int("away", -1), Follows = Int("follows", 0), Ground = Int("ground", -1),
                                              Speed = Int("speed", 0), X = Int("x", 0), Y = Int("y", 0), Facing = Int("facing", 2),
                                              Thing = v.TryGetProperty("thing", out var th) && th.ValueKind == JsonValueKind.True,
+                                             Off = v.TryGetProperty("off", out var beside) && beside.ValueKind == JsonValueKind.True,
                                              Tiles = v.TryGetProperty("body", out var body) && body.GetString() == "tiles", Unseen = body.ValueKind == JsonValueKind.String && body.GetString() == "spot",
                                              Pose = v.TryGetProperty("pose", out var pose) ? pose.GetString() : null });
                     }

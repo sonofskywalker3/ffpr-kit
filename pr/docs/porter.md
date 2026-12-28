@@ -247,7 +247,12 @@ none of comes from the mod's ROM through `art.json`), its facing, whether it tur
 - A wanderer gets its ground cell by cell (`added` rows' `Ground`): the cells one can walk to on the SNES from where it stands.
 - An NPC that looks like whoever is away (FF II's rows of friends) has a body for each; the story picks one as the room loads.
 - Show switches (F4/F5) count at the next map load, as on the SNES (`npc_switches_at_load`).
-- `snesev people` in a test run compares the room with the package: who is there, where, with a picture ("faults 0").
+- The game loads a figure once, as whatever names it first: a thing's one picture (object type 5) or a person's movements. A room
+  whose story layers have one as a thing while one of the mod's people wears it never opens (field state `ChangeMap`, a black
+  screen, nothing in the log). `ff4_people.one_use` takes such layers out of the room's package.
+- An NPC on a cell that the remaster's room doesn't have (a second copy of a corridor, a row above the walls) is there but `off`.
+- `snesev people` in a test run compares the room with the package: who is there, where, with a picture ("faults 0"). `snesev loads`
+  lists what a room that doesn't open is waiting for.
 
 **Actors.** An action byte is a person (or the party, C0 on) and one of sixteen actions (`ff4_events.NPC_ACTIONS`, `PARTY_ACTIONS`).
 `SnesActorPlan` gathers what an event does until it has to wait and keeps the ROM's frames (an NPC's action by its pace, a party's
