@@ -81,7 +81,9 @@ def port(van, mod, tables, log, profile=None, messages=None):
 
 def describe_steps(mod, messages, tables=None):
     """The seed mod's -dda (dance abilities displayed): each dance's description lists its four steps
-    (PR dance abilities 164-171; step names as the mod's text has them, else the PR's)."""
+    (PR dance abilities 164-171; step names as the mod's text has them, else the PR's, without the icon a name
+    starts with: a description shows its code as text)."""
+    import re
     names = dict(P.messages())
     names.update(messages)
     content = (tables or {}).get("content") or P.Table("content")   # with the attacks the porter made rows for
@@ -91,7 +93,8 @@ def describe_steps(mod, messages, tables=None):
         dance = key.get(("4", 164 + k))
         if not dance:
             continue
-        step_names = [names.get(key[("4", a)]["mes_id_name"], "") for a in ids if a and ("4", a) in key]
+        step_names = [re.sub(r"<[^>]*>", "", names.get(key[("4", a)]["mes_id_name"], "")).strip() for a in ids if a and ("4", a) in key]
+        step_names = [name for name in step_names if name]
         if step_names:
             messages[dance["mes_id_description"]] = " / ".join(step_names)
             n += 1

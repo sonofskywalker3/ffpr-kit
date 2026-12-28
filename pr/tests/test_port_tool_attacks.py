@@ -21,7 +21,7 @@ import prdata as P  # noqa: E402
 import profiles  # noqa: E402
 
 HAVE_DATA = os.path.exists(P.VANILLA_ROM) and os.path.exists(os.path.join(P.MASTER, "ability.csv"))
-BIO_BLAST, FLASH = 125, 126
+BIO_BLAST, FLASH, MEGAHIT, FIRE = 125, 126, 130, 0
 IDS = {BIO_BLAST: 9125, FLASH: 9126}
 
 
@@ -36,6 +36,8 @@ class ToolAttacks(unittest.TestCase):
         mod.data = bytearray(mod.data)
         mod.data[port_dances.TABLE + 1] = BIO_BLAST         # the first dance's second step
         mod.data[port_dances.TABLE + 4 + 3] = FLASH         # the second one's last
+        mod.data[port_dances.TABLE + 8] = MEGAHIT           # the third one's first
+        mod.data[port_dances.TABLE + 9] = FIRE              # a spell: its name starts with an icon
         mod.data[port_effects.RAGES + 2 * 3 + 1] = FLASH    # a Rage's second attack
         M.SPELL_OVERRIDES.update(relocations)
         self.addCleanup(M.SPELL_OVERRIDES.clear)
@@ -74,6 +76,19 @@ class ToolAttacks(unittest.TestCase):
         self.assertEqual(messages[content[str(IDS[BIO_BLAST])]["mes_id_name"]], "Bioblaster")
         dance = messages[content["164"]["mes_id_description"]].split(" / ")
         self.assertEqual((len(dance), dance[1]), (4, "Bioblaster"))
+
+    def test_megahit_is_shock_and_no_icon_codes_in_the_text(self):
+        mod, tables, messages = self.port({**IDS, MEGAHIT: 9130})
+        self.assertEqual(self.group(tables, port_dances.NATIVE + 2)[0][0], "9130")
+        same = ("standard_value", "attribute_id", "renge_id", "battle_effect_asset_id", "battle_function_group_id")
+        shock, own = tables["ability"][9130], P.Table("ability")[19]
+        self.assertEqual([shock[c] for c in same], [own[c] for c in same])
+        self.assertEqual(port_dances.describe_steps(mod, messages, tables), 8)
+        content = {r["type_value"]: r for r in tables["content"] if r["type_id"] == "4"}
+        texts = [messages[content[str(164 + k)]["mes_id_description"]] for k in range(8)]
+        self.assertEqual(texts[2].split(" / ")[:2], ["Shock", "Fire"])
+        self.assertNotEqual(content["9130"]["mes_id_name"], content["19"]["mes_id_name"])   # a mod may rename the command
+        self.assertFalse([t for t in texts if "<" in t or " /  /" in t or t.endswith("/ ")])
 
     def test_without_ids_the_game_keeps_its_own_step(self):
         _mod, tables, _messages = self.port({})
