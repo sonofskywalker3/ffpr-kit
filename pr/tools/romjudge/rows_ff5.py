@@ -9,6 +9,7 @@ the remaster itself has otherwise (Rows.remaster lists it) is on no one's accoun
 wrote is named in the record's `unknown`.
 """
 import os
+import re
 from collections import Counter, namedtuple
 from types import SimpleNamespace
 
@@ -28,6 +29,7 @@ MONSTER = {"speed": "agility", "attack": "attack", "attack_mult": "attack_count"
 ELEMENTS = ("element_weak", "element_immune", "element_absorb")
 IMMUNITIES = ("status_immune1", "status_immune2", "status_immune3")
 UNREAD = ("cant_evade", "cmd_immunity", "status1", "status2", "status4")      # of a monster: the PR's rows have no column for them
+KEEPS_OFF = {"param2": "resistance_attribute", "param3": "resistance_condition"}      # the elements and statuses armor keeps off
 ARMOR = {"evade": "evasion_rate", "defense": "defense", "mevade": "ability_evasion_rate", "mdefense": "ability_defense"}
 
 
@@ -40,6 +42,7 @@ class Rows:
         self.items, self.monsters, self.spells = plain.items(), plain.monsters(), plain.spells()
         self.bonuses = self._bonuses()
         self._learn()
+        self.added = self._added()
 
     # --- what the plain game says each column means ------------------------------------------------------------------
     def _bonuses(self):
@@ -57,7 +60,7 @@ class Rows:
         return SimpleNamespace(columns=list(next(iter(rows.values()))), rows=rows)
 
     def _learn(self):
-        van = {t: self.port.vanilla_table(t) for t in ("weapon", "monster", "ability", "content")}
+        van = {t: self.port.vanilla_table(t) for t in ("weapon", "armor", "monster", "ability", "content")}
         pairs = [(it, van["weapon"][self.idm.item(it.id)[1]]) for it in self.items if it.kind == "weapon" and self.idm.item(it.id)]
         progs = {e["weapon_id"]: e["weapon_prog"] for e in self.own_extra["weapon_prog_list"]}
         routine = {e["weapon_id"]: self._routine(e) for e in self.own_extra["weapon_prog_list"]}
@@ -136,6 +139,12 @@ class Rows:
             if r:
                 by.setdefault(r["process_prog"], Counter())[s.props["atk_type"] & 0x7F] += 1
         self.programs = {p: c.most_common(1)[0][0] for p, c in by.items() if p != "None"}
+        # what armor keeps off: the group of the PR's that a piece has for the plain game's byte
+        worn = [(it, van["armor"][self.idm.item(it.id)[1]]) for it in self.items if it.kind == "armor" and self.idm.item(it.id)]
+        self.keeps_off = {k: {} for k in KEEPS_OFF}
+        for k, col in KEEPS_OFF.items():
+            for g in {r[col] for _, r in worn}:
+                self.keeps_off[k][g] = Counter(it.props[k] for it, r in worn if r[col] == g).most_common(1)[0][0]
         # the group of the weapons a Magic Sword works on: the one with just those of the plain game
         takes = {str(self.idm.item(it.id)[1]) for it, r in pairs if F5.weapon_fields(it.props)["magic sword"]}
         self.magic_swords = next((g for g, m in self._members(True).items() if m == takes), None)
@@ -210,6 +219,24 @@ class Rows:
         have = cache[key].get(int(group), set())
         return sum(1 << b for b, m in learned.items() if any(x == h[:len(x)] for x in m for h in have))
 
+    # --- gear the plain remaster has no row for ----------------------------------------------------------------------
+    def _added(self):
+        """{SNES item: (kind, row, content)} of the gear the port gave a row of its own, whose name's key says which it is."""
+        out = {}
+        for r in self.port.table("content").values():
+            of = re.fullmatch(r"MSG_ITEM_NAME_PRKIT_([0-9A-F]{2})", r["mes_id_name"])
+            if of and r["type_id"] in GEAR:
+                out[int(of[1], 16)] = GEAR[r["type_id"]], int(r["type_value"]), int(r["id"])
+        return out
+
+    def gear_row(self, snes_id, kind):
+        """(row, content, whether the port added it) of a piece of gear, None when the port has none."""
+        if snes_id in self.added:
+            of, row, content = self.added[snes_id]
+            return (row, content, True) if of == kind else None
+        found = self.idm.item(snes_id)
+        return (found[1], self.idm.item_content(snes_id), False) if found and found[0] == kind else None
+
     # --- weapons ----------------------------------------------------------------------------------------------------
     def _pr_weapon(self, wid, content, game):
         """A weapon's row and its entries in the battle data as the same fields (None: no words for it)."""
@@ -258,17 +285,18 @@ class Rows:
 
     def weapon(self, snes_id, mod):
         """The port's weapon as a SNES record, or None when the PR has no row for it. mod: the mod's own record (props)."""
-        found = self.idm.item(snes_id)
-        if not found or found[0] != "weapon":
+        found, van = self.gear_row(snes_id, "weapon"), self.items[snes_id].props
+        if not found:
             return None
-        van, content = self.items[snes_id].props, self.idm.item_content(snes_id)
-        now, was = self._pr_weapon(found[1], content, False), self._pr_weapon(found[1], content, True)
+        row, content, added = found
+        now = self._pr_weapon(row, content, False)
+        was = dict.fromkeys(now or ()) if added else self._pr_weapon(row, content, True)
         if now is None or was is None:
             return None
         old, theirs = F5.weapon_fields(van), F5.weapon_fields(mod)
         # left alone by the port and by the mod: the plain game's
         f = {k: old[k] if k in old and now[k] == was[k] and (theirs.get(k) == old[k] or now[k] is None) else now[k] for k in now}
-        unknown = [k for k in ("type", "stats", "spell", "use") if now[k] is None and was[k] is not None]
+        unknown = [k for k in ("type", "stats", "spell", "use") if now[k] is None and (added or was[k] is not None)]
         if f["stats"] and theirs["stats"] and F5.gear_stats(f["stats"]) == F5.gear_stats(theirs["stats"]):
             f["stats"] = theirs["stats"]       # (two bytes that give the same)
         if content in self.plain_items:
@@ -353,22 +381,26 @@ class Rows:
         return Read(bytes(rec[k] for k in F5.MAGIC_INFO), None, unknown)
 
     def armor(self, snes_id, mod):
-        found, van = self.idm.item(snes_id), self.items[snes_id].props
+        found, van = self.gear_row(snes_id, "armor"), self.items[snes_id].props
         tables = [self.port.table("armor", game=g) for g in (False, True)]
-        if not found or found[0] != "armor" or any(found[1] not in t for t in tables):
+        if not found or any(found[0] not in t for t in tables[:1 if found[2] else 2]):
             return None
-        now, was = (t[found[1]] for t in tables)
-        rec = dict(van)
+        now = tables[0][found[0]]
+        was = dict.fromkeys(now, "") if found[2] else tables[1][found[0]]
+        rec, unknown = dict(van), []
         raw = {"evade": "item_magic", "defense": "power", "mevade": "atk_type", "mdefense": "param1"}      # one layout with the weapons'
         for k, col in ARMOR.items():
             if now[col] != was[col] or mod[k] != van[k] and int(was[col]) != van[k]:
                 rec[raw[k]] = int(now[col])
-        old, new = (tuple(int(r[s]) for s in F5.GEAR_STATS) for r in (was, now))
-        unknown = []
+        old, new = (tuple(int(r[s] or 0) for s in F5.GEAR_STATS) for r in (was, now))
         if old != new:
             rec["element_stats"] = self.bonuses.get(new, 0x80) if any(new) else 0x80
             unknown += ["stats"] * (new not in self.bonuses)
-        unknown += [k for k in ("param2", "param3", "properties") if mod[k] != van[k]]
+        for k, col in KEEPS_OFF.items():
+            if now[col] != was[col] or mod[k] != van[k]:
+                rec[k] = self.keeps_off[k].get(now[col], van[k])
+                unknown += [k] * (now[col] not in self.keeps_off[k])
+        unknown += ["properties"] * (mod["properties"] != van["properties"])
         return Read(self._gear(rec), None, unknown)
 
     # --- the remaster's own ------------------------------------------------------------------------------------------
@@ -417,5 +449,6 @@ def _mask(props, fields):
 
 GEAR_BONUSES = 0x112880                      # what a piece of gear's stat byte adds, 8 pairs (D1/2880)
 ABILITIES = "4"                              # content.csv's type of an ability
+GEAR = {"2": "weapon", "3": "armor"}         # and those of gear
 if not os.path.exists(M5.PATH):
     raise FileNotFoundError(M5.PATH)

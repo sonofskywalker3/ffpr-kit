@@ -58,6 +58,10 @@ What is particular to FF V:
   `Ff5/WeaponRules.cs` does it, and the judge applies the same rule to the port's side. The harness command `weaponrules`
   tells what it did in a game.
 - **The plain game's own faults are in it**: a knife adds 0 or 1 for agility, not Level x Agility / 128.
+- **A weapon used as an item is the one in the hand.** The menu sets the action to "an item" and "worn" and names the hand;
+  the spell's number, the way a potion is told, casts another weapon's.
+- **Gear the port gave a row of its own** (what the game never hands out and a mod does) is found by its name's key,
+  `MSG_ITEM_NAME_PRKIT_<SNES id>`. What has no row at all is listed by `--all` as such.
 
 As a gate it is the audit `damage`: `"damage": ff5.damage(rom, plain)`, both given as functions, of the seed and of nothing.
 

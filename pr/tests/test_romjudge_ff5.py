@@ -29,6 +29,7 @@ if READY:
 
 CURE, FIRE, DEMI = 0x12, 0x24, 0x3C
 KNIFE, DAGGER, GUARDIAN, BROAD_SWORD, DOUBLE_LANCE, SPEAR, FIRE_ROD, BRAVE_BLADE, CHICKEN_KNIFE = 0x02, 0x03, 0x07, 0x10, 0x1E, 0x18, 0x32, 0x61, 0x63
+STAFF, SHIELD = 0x39, 0xCE                   # (the Mythril Staff and the Cursed Shield, which the game never gives)
 GOBLIN = 0
 
 
@@ -165,6 +166,27 @@ class Ports(unittest.TestCase):
         extra["add_ability_weapon"].append({"weapon_id": dagger, "ability_id": self.idm.spell(FIRE), "ability_per": percent})
         got = self.judge(change, [("weapon", DAGGER)], extra=extra, weapon={dagger: {"accuracy_rate": 100}})["weapon", DAGGER]
         self.assertEqual((got.what, got.text), ("same", ""))
+
+    def test_gear_the_port_gave_a_row(self):
+        """What the plain remaster has no row for is judged by the row the port added, which its name's key says."""
+        port = Port(tempfile.gettempdir(), VANILLA)
+        weapons, armor, contents = (port.vanilla_table(t) for t in ("weapon", "armor", "content"))
+        staff, shield = {**weapons[self.idm.item(BROAD_SWORD)[1]], "id": 900, "attack": 19, "accuracy_rate": 95, "critical_rate": 0}, armor[15]
+        rows = {"weapon": {900: staff},
+                "content": {9000 + i: {**contents[1], "id": 9000 + i, "mes_id_name": f"MSG_ITEM_NAME_PRKIT_{i:02X}", "type_id": kind, "type_value": 900}
+                            for i, kind in ((STAFF, 2), (SHIELD, 3))}}
+        only = [("weapon", STAFF), ("armor", SHIELD)]
+        shields = [{900: {**shield, "id": 900, "defense": 15, "ability_defense": 5, "evasion_rate": 1, "ability_evasion_rate": 10, "resistance_condition": n}}
+                   for n in (shield["resistance_condition"], 0)]
+        got = self.judge(only=only, armor=shields[0], **rows)
+        self.assertEqual({k: v.what for k, v in got.items()}, dict.fromkeys(only, "differs"))         # no routine; a Genji Shield's own
+        extra = WP.load(VANILLA)
+        with open(os.path.join(HERE, "..", "data", "ff5_names.json"), encoding="utf-8") as f:
+            routine = json.load(f)["progs"][str(0x34)]
+        extra["weapon_prog_list"].append({"weapon_id": 900, "weapon_prog": routine, "weak_category": 1, "data_a": 95, "data_b": 0, "data_c": 0})
+        got = self.judge(only=only, armor=shields[1], extra=extra, **rows)
+        self.assertEqual({k: (v.what, v.text) for k, v in got.items()}, dict.fromkeys(only, ("same", "")))
+        self.assertEqual(self.judge(only=only)["weapon", STAFF][3:5], ("none", "the port has no row for it"))
 
     def test_two_spells_of_one_name(self):
         """A copy of a spell's row is that spell, not another one of the same name (Entangle: a sure one, and one of 75%)."""

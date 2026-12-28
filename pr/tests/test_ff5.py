@@ -456,6 +456,22 @@ class PortTest(unittest.TestCase):
         self.assertEqual(port.combat_settings["weapon_rules"],
                          {"plain": [m.item_content(0x1E), m.item_content(0x2F)], "escapes": {"chicken_knife": 0x80}})
 
+    def test_gear_with_a_row_of_its_own(self):
+        """A staff and a shield the game never gives, handed out as the plain game has them: the new row is a copy of another
+        piece's, but the staff's blow is its own (a weapon without a routine does nothing) and so is what the shield keeps off."""
+        import port_ff5
+        port = port_ff5.Port(bytes(self.p.van.data), "Ff5Unused", self.p.van.data, gd=self.gd, out=self.tmp)
+        port.log, port.items_given = lambda *a: None, lambda: {0x39, 0xCE}
+        port.port_items()
+        port.port_weapon_effects()
+        content = port.mm.table("content")
+        staff, shield = (int(content[port.content_of_item(i)]["type_value"]) for i in (0x39, 0xCE))
+        routines = {e["weapon_id"]: e for e in port.battle_extra()["weapon_prog_list"]}
+        self.assertEqual((routines[staff]["weapon_prog"], routines[staff]["data_a"]), (port_ff5.NAMES["progs"][str(0x34)], 95))
+        self.assertEqual(port.mm.table("weapon")[staff]["trigger_ability_id"], "0")
+        self.assertEqual({port.mm.table("armor")[shield][c] for c in ("resistance_condition", "resistance_attribute")}, {"0"})
+        self.assertEqual(port.report["skipped"], [])
+
     def _entity(self, chest):
         import json
         import pr_chests as PC

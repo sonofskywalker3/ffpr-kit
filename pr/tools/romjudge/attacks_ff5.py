@@ -155,12 +155,14 @@ def starts_apart(rom, port):
 
 # --- the port's rows and the ROM's records -------------------------------------------------------------------------------
 def entries(theirs, plain, rows):
-    """{(kind, id): (Entry, table, the port's record)} of all that is a row in the port."""
-    out = {}
+    """({(kind, id): (Entry, table, the port's record)} of all that is a row in the port, {(kind, id): name} of what isn't)"""
+    out, missing = {}, {}
 
     def add(kind, table, i, name, mod, was, fields):
         got = getattr(rows, kind)(i, mod)
-        if got:
+        if not got:
+            missing[kind, i] = name
+        else:
             port = fields(got.record)
             out[kind, i] = (Entry(name, mod, port, tuple(got.unknown), any(d[k] != was[k] for d in (mod, port) for k in was if k in d and k not in ASIDE),
                                   got.procs if got.procs != got.record else None), table, got.record)
@@ -173,7 +175,7 @@ def entries(theirs, plain, rows):
         add("monster", "monsters", m.id, was.name, m.props, was.props, lambda r: F5._fields(F5.MONSTER_STATS, r))
     for s, was in zip(theirs.spells(), plain.spells()):
         add("spell", "attacks", s.id, was.name, s.props, was.props, lambda r: dict(zip(F5.MAGIC_INFO, r)))
-    return out
+    return out, missing
 
 
 def causes(kind, e):
@@ -191,7 +193,7 @@ def compare(rom, port, plain=None, only=None):
     sword, rows = ours.record("weapons", BROAD_SWORD), Rows(port, vanilla)
     theirs = F5.Game(bytes(mod.data), vanilla.rl)
     rows.learn_kinds(theirs.monsters())
-    got = entries(theirs, vanilla, rows)
+    got, missing = entries(theirs, vanilla, rows)
     chances = Game(base, "the port", plain=base)               # (a rod's element and its spell share a byte)
     for (kind, i), (e, table, record) in got.items():
         ours.put(table, i, record)
@@ -224,6 +226,7 @@ def compare(rom, port, plain=None, only=None):
     for (k, _), a, b in zip(starts, did["rom"][1], did["port"][1]):
         sheets[k] = starts_apart(a, b)
     out = [_verdict(k, e, seen.get(k, []), sheets.get(k, {})) for k, e in todo.items()]
+    out += [Verdict(*k, name, "none", "the port has no row for it", None, {}) for k, name in missing.items() if only is None or k in only]
     by = {}
     for kind, i, name, field, snes, pr in rows.remaster():
         by.setdefault((kind, i), (name, []))[1].append(f"{field} {snes} is {pr}")

@@ -330,7 +330,7 @@ class Port(SnesPort):
         """FF V keeps gear it never gives (the Mythril Staff, the Cursed Shield) and the PR has no row for it. Where the
         mod hands one out: a new PR row, a copy of its nearest kin's (the same equip type, the closest strength) under
         the mod's name (one the mod left alone: the data's, NAMES "unused_gear"; a ROM-free base has no text there)
-        -> {"weapon" | "armor": [(kin, the mod's record, new row)]}, whose stats port_rows then sets."""
+        -> {"weapon" | "armor": [(kin, the mod's record, new row)]}, whose stats port_rows then sets (a weapon's blow: port_weapon_effects)."""
         given, out = self.items_given(), {"weapon": [], "armor": []}
         ours, old = {int(k, 16): v for k, v in NAMES["unused_gear"].items()}, {v.id: v.name for v in van}
         self.gear_contents, report = {}, {}
@@ -346,6 +346,8 @@ class Port(SnesPort):
             kin = min(kin, key=lambda v: (abs(v.props["power"] - m.props["power"]), v.id))
             table, row = self.mm.table(m.kind), of(kin)[1]
             new = table.add({"sort_id": max(int(r["sort_id"]) for r in table.rows.values()) + 1}, copy_of=row)
+            if m.kind == "armor":
+                self.armor_gifts(table, new, name, m, van)
             content = self.mm.table("content")
             like = content.rows[self.idm.item_content(kin.id)]
             key, msg = f"MSG_ITEM_NAME_PRKIT_{m.id:02X}", self.mm.text("system_en")
@@ -357,6 +359,21 @@ class Port(SnesPort):
         if self.gear_contents:
             self.report["new_gear"] = report
         return out
+
+    def armor_gifts(self, table, new, name, m, van):
+        """What a new row of armor (add_gear) gives beside its numbers, the mod's instead of its kin's: the stat bonus, and
+        the elements and statuses it keeps off, as a piece of the game's that keeps off the same has them."""
+        gives = m.props["element_stats"]
+        if gives and not gives & 0x80:
+            self.skip(f"{name}: it makes elements stronger ({gives:#x}): not ported")
+        cols = dict(F5.gear_stats(gives if gives & 0x80 else 0))
+        for k, col in (("element_def", "resistance_attribute"), ("status_def", "resistance_condition")):
+            like = [self.idm.item(v.id)[1] for v in van if v.kind == "armor" and v.props[k] == m.props[k] and self.idm.item(v.id)]
+            if m.props[k] and not like:
+                self.skip(f"{name}: {k} {m.props[k]:#x} is no armor's of the game")
+            cols[col] = table[like[0]][col] if m.props[k] and like else 0
+        for col, value in cols.items():
+            table.set(new, col, value)
 
     def port_items(self):
         van, mod = self.van.items(), self.mod.items()
@@ -828,7 +845,8 @@ class Port(SnesPort):
         """A weapon the mod changed (its SNES record: F5.weapon_fields): its numbers (port_weapon_numbers), and when its attack
         is another one, the PR row loses the PR weapon's own proc, swapped act and added status, takes the attack routine of the
         mod's attack type, casts the mod's proc spell (a proc copy of the PR spell, at the record's %), gives way to the mod's
-        command and is effective against the mod's creature types. Weapons the mod left alone keep the PR's effects."""
+        command and is effective against the mod's creature types. Weapons the mod left alone keep the PR's effects; one with a
+        row of its own (add_gear) has none yet, and gets them all."""
         ex = self.battle_extra()
         known, used = {}, {}   # PR spell -> vanilla's copy of it (vanilla weapons whose proc, or item magic, the PR lists)
         listed = {e["weapon_id"]: e["ability_id"] for e in ex["add_ability_weapon"]}
@@ -847,15 +865,19 @@ class Port(SnesPort):
         for v, m in zip(self.van.items(), self.mod.items()):
             if m.kind != "weapon" or v.kind != "weapon":
                 continue
-            was, now = F5.weapon_fields(v.props), F5.weapon_fields(m.props)
+            was, now, added = F5.weapon_fields(v.props), F5.weapon_fields(m.props), self.__dict__.get("gear_contents", {}).get(v.id)
+            if added:
+                was = dict.fromkeys(was)
             attack = [{k: x for k, x in f.items() if k not in ("power", "use", "stats", "raises", *F5.WEAPON_SPECIALS)} for f in (was, now)]
             if was == now:
                 continue
             mi, name = self.idm.item(v.id), f"weapon {v.id} {clean(m.name)}"
+            if added:
+                mi = "weapon", int(self.mm.table("content")[added]["type_value"])
             if not mi or mi[0] != "weapon" or mi[1] not in weapons.rows:
                 self.skip(f"{name}: effects: no PR weapon row")
                 continue
-            wid, cid = mi[1], self.idm.content(tuple(mi))
+            wid, cid = mi[1], added or self.idm.content(tuple(mi))
             if attack[0] != attack[1]:
                 self.port_weapon_attack(name, wid, cid, was, now, known)
             self.port_weapon_numbers(name, wid, cid, was, now, used)
