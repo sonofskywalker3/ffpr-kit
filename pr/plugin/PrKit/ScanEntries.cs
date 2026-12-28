@@ -6,6 +6,7 @@ using System.Text.Json;
 using HarmonyLib;
 using Last.Battle;
 using Last.Battle.Function;
+using Last.Data.Master;
 using Last.Management;
 using Last.Systems;
 using Counts = Il2CppSystem.Collections.Generic.Dictionary<int, int>;
@@ -57,11 +58,21 @@ namespace PrKit
             catch (Exception e) { Hooks.WarnOnce("scan entries", e); }
         }
 
+        // the game's count of a monster's kind stops with an error where the bestiary has no page for it
+        static bool HasPage(int monster)
+        {
+            var pages = Master.All<PictureBook>();
+            if (pages == null) return false;
+            foreach (var p in pages)
+                if (p.Value.MonsterId == monster) return true;
+            return false;
+        }
+
         static bool Enter(int monster)
         {
             var book = PictureBookSaveManager.Instance();
             var there = book?.SaveData?.MonsterDefeats;
-            if (there == null) return false;
+            if (there == null || !HasPage(monster)) return false;
             var one = new Counts();
             one.Add(monster, 0);
             var entries = PictureBookUtility.GetGroupCounts(one);     // a kind of monster has one entry
