@@ -9,6 +9,116 @@ using PrKit.Ff5;
 // PrKit/Ff5/SnesAiFf5.cs: FF V's monster scripts on the kit's AI host.
 static class SnesAiFf5Checks
 {
+    static void Eq<T>(T want, T got, string what)
+    {
+        if (!EqualityComparer<T>.Default.Equals(want, got)) throw new Exception($"{what}: want {want}, got {got}");
+    }
+
+    // ---- a small package: monsters 1 (scripted), 2 (its other form), 3 (one that keeps the PR's script) --------------------
+    // attacks are PR abilities of their number plus 1000; status conditions their "byte * 8 + bit" plus 100
+    static SnesAiFf5 Dialect(string turns, string reactions = "[]")
+    {
+        string all = string.Join(",", Enumerable.Range(0, 256).Select(a => $"\"{a}\":{(a == 0xEE ? 0 : 1000 + a)}"));
+        string status = string.Join(",", from b in Enumerable.Range(0, 4) from k in Enumerable.Range(0, 8) where b != 3 || k is 0 or 5 or 7
+                                         select $"\"{b}.{k}\":{100 + 8 * b + k}") + ",\"jump\":200";
+        var d = new SnesAiFf5();
+        using var doc = JsonDocument.Parse($@"{{""script"":255,""nothing"":608,""fight"":381,""charmed_fight"":721,
+            ""monsters"":{{""11"":1,""12"":2,""13"":3}},""run"":[11,12],""scripts"":{{""1"":{{""t"":{turns},""r"":{reactions}}},""2"":{{""t"":{turns},""r"":[]}}}},
+            ""control"":{{""1"":[255,255,36,255]}},""attacks"":{{{all}}},""aim"":{{""36"":8,""18"":0,""37"":72,""38"":0}},""special"":{{""1"":[500,501]}},
+            ""own"":{{""1"":{{""t0:40"":[601,602]}}}},""stage"":{{""11"":{{""0540"":[[700]]}},""12"":{{""0580"":[[701]]}}}},""forms"":{{""700"":12,""701"":11}},""adds"":{{}},
+            ""leaves"":[],""lines"":{{""7"":[""MSG_A"",""MSG_B""]}},""formations"":{{""9"":[[1,2,3,-1,-1,-1,-1,-1],160]}},""status"":{{{status}}},
+            ""elements"":{{""1"":1,""5"":128}},""people"":{{""21"":0,""22"":1,""23"":2,""24"":3}},""hits"":{{""1036"":36}},""items"":{{""4"":227}},
+            ""commands"":{{""1036"":43,""1"":4}}}}");
+        d.Load(doc.RootElement);
+        return d;
+    }
+
+    static SnesAiBattle Fight(SnesAiFf5 d, params int[] monsters)
+    {
+        var b = new SnesAiBattle { Party = 9, Rng = new Random(3) };
+        for (int k = 0; k < 4; k++) b.Units.Add(new SnesAiUnit { Party = true, Slot = k, PrId = 21 + k, Hp = 100, MaxHp = 100, Alive = true, Present = true, BackRow = k > 1 });
+        for (int k = 0; k < monsters.Length; k++) b.Units.Add(new SnesAiUnit { Slot = k, PrId = monsters[k], Hp = 800, MaxHp = 800, Alive = true, Present = true });
+        d.Start(b);
+        return b;
+    }
+
+    static string Say(SnesAiPlan p) => p == null ? "none" : string.Join(" ", p.Acts.Select(a => a.Ability));
+
+    public static void Turns()
+    {
+        // set 0 while its HP is under 400, else set 1: two attacks, a group with a variable and a flag, a choice
+        var d = Dialect("[[\"010D0002FE\",\"33FE\"],[\"020D9001FE\",\"32FE\"],[\"03000005FE\",\"34FE\"],[\"00FE\",\"2425FDF40005FDF703F0263028FD303030FF\"]]"
+            );
+        var b = Fight(d, 11, 13);
+        var me = b.Monsters.First();
+        Eq("1036", Say(d.Turn(b, me)), "the first step");
+        Eq("1037", Say(d.Turn(b, me)), "the second");
+        Eq(0, (int)SnesAiFf5.S(b).Vars[0], "a variable not set yet");
+        Eq("1038 1048 601 602", Say(d.Turn(b, me)).Replace("1040", "601 602"), "a group, after the variable");
+        Eq(5, (int)SnesAiFf5.S(b).Vars[0], "the variable");
+        Eq("1052", Say(d.Turn(b, me)), "a set that asks for the variable comes first");
+        SnesAiFf5.S(b).Vars[0] = 0;
+        Eq("1036", Say(d.Turn(b, me)), "back in the set: from its start");
+        me.Hp = 399;
+        Eq("1050", Say(d.Turn(b, me)), "under 400 HP");
+        me.Conditions.Add(101);
+        Eq("1051", Say(d.Turn(b, me)), "a status of its own");
+        Eq(null, d.Turn(b, b.Monsters.Last()), "a monster that keeps the PR's script");
+        Eq(false, d.Runs(13), "it isn't the host's");
+        Eq(255, d.Shim, "the shim's script");
+    }
+
+    public static void Acts()
+    {
+        var d = Dialect("[[\"00FE\",\"FDF31500FD242424FDF60007FDF31200242581FDF20540EEFE\"]]");
+        var b = Fight(d, 11, 12);
+        var me = b.Monsters.First();
+        var p = d.Turn(b, me);
+        Eq("1036", Say(p), "one attack");
+        Eq(true, p.Acts[0].Targets.Count == 1 && p.Acts[0].Targets[0].BackRow, "at one in the back row");
+        p = d.Turn(b, me);
+        Eq("char0(21) char1(22)", string.Join(" ", p.Acts[0].Targets), "at the whole front row");
+        Eq("MSG_A MSG_B", string.Join(" ", p.LinesOf(0)), "its line's keys");
+        Eq(4, d.Turn(b, me).Acts[0].Targets.Count, "an attack that hits all");
+        Eq("500", Say(d.Turn(b, me)), "its own attack");
+        p = d.Turn(b, me);
+        Eq("700", Say(p), "another form comes in by the PR's ability");
+        me.Conditions.Add(100 + 8 + 4);
+        p = d.Turn(b, me);
+        Eq("1036", Say(p), "confused: one of its control attacks");
+        Eq(false, p.Acts[0].Targets[0].Party, "at its own side");
+        me.Conditions.Add(100 + 8 + 3);
+        Eq("1128", Say(d.Turn(b, me)), "berserk: Fight");
+        foreach (var u in b.PartyUnits.Where(u => u.Slot != 2)) u.Conditions.Add(200);
+        me.Conditions.Clear();
+        for (int n = 0; n < 8; n++)
+            foreach (var a in d.Turn(b, me).Acts.Where(a => a.Targets != null))
+                Eq("char2(23)", string.Join(" ", a.Targets), "the ones who jumped can't be hit");
+    }
+
+    public static void Reactions()
+    {
+        // magic with fire in it; an item; its fall when it is alone; damage
+        var d = Dialect("[[\"00FE\",\"24FF\"]]", "[[\"06002B01FE\",\"24FE\"],[\"0900E300FE\",\"25FE\"],[\"0F00000004000000FE\",\"2426FE\"],[\"0E000000FE\",\"27FF\"]]");
+        var b = Fight(d, 11, 13);
+        var me = b.Monsters.First();
+        SnesAiHit Hit(int ability = -1, int item = -1, int[] elements = null, bool damaged = false) =>
+            new SnesAiHit { Attacker = b.PartyUnits.First(), Ability = ability, Item = item, Elements = elements, Damaged = damaged };
+        Eq("1036", Say(d.Counter(b, me, Hit(1036, elements: new[] { 1 }))), "a fire spell");
+        Eq("none", Say(d.Counter(b, me, Hit(1036, elements: new[] { 5 }))), "another element");
+        Eq("none", Say(d.Counter(b, me, Hit(1, elements: new[] { 1 }))), "a fire blade");
+        Eq("1037", Say(d.Counter(b, me, Hit(item: 4))), "an item");
+        Eq("1039", Say(d.Counter(b, me, Hit(1, damaged: true))), "damage");
+        me.Conditions.Add(100 + 8 + 6);
+        Eq("none", Say(d.Counter(b, me, Hit(1, damaged: true))), "asleep");
+        me.Conditions.Clear();
+        me.Hp = 0; me.Alive = false;
+        Eq("1039", Say(d.Counter(b, me, Hit(1, damaged: true))), "it falls beside another: once 0F was asked, the sets after it count too");
+        Eq("none", Say(d.Counter(b, me, Hit(1))), "and without damage none holds");
+        b.Monsters.Last().Alive = false;
+        Eq("1036", Say(d.Counter(b, me, Hit(1, damaged: true))), "the last one falls: the first step of that set");
+    }
+
     // ---- against the ROM's own code: tools/romjudge/ai_ff5.py wrote the battles and what the ROM did in each --------------
     const int Tries = 200;      // the dialect's own rolls of a battle
     const double Often = 0.45;  // of them: what the ROM's own rolls show too, when it had enough (Enough of its sixteen)

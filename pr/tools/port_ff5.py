@@ -2279,6 +2279,7 @@ class Port(SnesPort):
             people={k: PEOPLE[r["mes_id_name"]] for k, r in self.gd.table("character_status").rows.items() if r["mes_id_name"] in PEOPLE},
             items={i: s for s, (kind, i) in self.idm.items.items() if kind == "item"}, log=self.log)
         self.report["ai"] = {"monsters": len(self.ai_package["dialect"]["scripts"]), "keep the PR's script": kept,
+                             "scripts the mod wrote over (the plain game's run)": self.ai_package.pop("mended"),
                              "attacks with no PR ability": lost}
 
     def _group_path(self, f):

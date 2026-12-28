@@ -30,7 +30,7 @@ AI_PATH = "Assets/GameAssets/Serial/Res/Battle/MonsterAI"
 # the shim takes the place of a script asset no monster of the PR's uses: an added key isn't in the asset catalog
 SHIM_ID, SHIM_NAME = 255, "sc_ai_255_BigBoss"
 NOTHING, FIGHT, CHARMED_FIGHT, TRIGGER = 608, 381, 721, 632
-SETS = 10                      # condition sets a monster has room for, of turns and of reactions
+SETS, CONDITIONS, ACTIONS = 10, 17, 64      # the sets a monster has room for, of turns and of reactions; a set's bytes
 END, STOP, OP = 0xFE, 0xFF, 0xFD
 SPECIALTY, SHOW, TARGET, SAY, GROUP, DEAD = 0x81, 0xF2, 0xF3, 0xF6, 0xF7, 0x0F
 
@@ -162,7 +162,29 @@ def script(data, at):
         reacts.append((conds, acts))
         if acts[-1] == STOP:
             break
-    return turns, reacts
+    return _held(turns), _held(reacts)
+
+
+def _held(sets):
+    """The sets as the battle's memory holds them: each one's actions have ACTIONS bytes, and what is longer runs into the
+    next one's, which then overwrites it (only a mod's script does)."""
+    if all(len(a) <= ACTIONS for _c, a in sets):
+        return sets
+    memory = bytearray(ACTIONS * SETS)
+    for k, (_c, a) in enumerate(sets):
+        memory[ACTIONS * k:ACTIONS * k + len(a)] = a
+    out = []
+    for k, (c, _a) in enumerate(sets):
+        at = ACTIONS * k
+        end = next((x for x in range(at, len(memory)) if memory[x] in (END, STOP)), len(memory) - 1)
+        out.append((c, bytes(memory[at:end + 1])))
+    return out
+
+
+def overrun(sets):
+    """True when a set's conditions are more than its place holds: no script of the game's, or one meant to run, has that
+    many; a mod wrote something else over it."""
+    return any(len(c) > CONDITIONS for c, _a in sets)
 
 
 def conditions(raw):
@@ -296,7 +318,7 @@ def package(mod, van, idm, elements, people=None, items=None):
             rows[m.id].append(pid)
     for pid, sid in COPIES.items():
         rows[sid].append(pid)
-    scripts, special, own, run, kept, lost, control = {}, {}, {}, [], {}, {}, {}
+    scripts, special, own, run, kept, lost, control, mended = {}, {}, {}, [], {}, {}, {}, []
     shown = collections.defaultdict(set)
     for f in mod.formations():
         for x in f.shown:
@@ -305,6 +327,9 @@ def package(mod, van, idm, elements, people=None, items=None):
         if not rows[m.id]:
             continue
         turns, reacts = script(mod.data, m.ai_offset)
+        if overrun(turns + reacts):             # something else lies over it: the plain game's
+            turns, reacts = script(van.data, v.ai_offset)
+            mended.append(m.id)
         swap = CONDS.get(m.id, {})
         for old, new in swap.items():
             turns, reacts = ([(c.replace(old, new), a) for c, a in s] for s in (turns, reacts))
@@ -350,7 +375,7 @@ def package(mod, van, idm, elements, people=None, items=None):
         "status": STATUS, "elements": elements, "people": {str(k): v for k, v in (people or {}).items()},
         "hits": hits, "items": {str(k): v for k, v in (items or {}).items()}, "commands": learned["commands"],
     }
-    return {"version": 1, "game": "ff5", "dialect": dialect}, kept, lost
+    return {"version": 1, "game": "ff5", "dialect": dialect, "mended": mended}, kept, lost
 
 
 def formations(mod, idm):

@@ -275,7 +275,7 @@ def ask(cases, scripts, controls, aims, path=None):
 def run(path=None, each=4, seed=1, monsters=None, keep=None):
     """(0 when the dialect does as the ROM, its report)"""
     c = Cases(path or F5.vanilla_rom_path(), seed)
-    wanted = monsters or sorted(m for m in c.scripts if m not in FA.KEPT)
+    wanted = monsters or sorted(m for m, (t, r) in c.scripts.items() if m not in FA.KEPT and not FA.overrun(t + r))
     cases = c.make(wanted, each)
     controls = {str(m): list(x.control) for m, x in c.monsters.items()}
     aims = {str(s.id): s.props[F5.MAGIC_INFO[0]] for s in c.game.spells()}

@@ -102,6 +102,9 @@ static class Program
         Test("item tables: a port's list, read", ItemTablesRead);
         Test("item tables: the relic readers' arithmetic", RelicArithmetic);
         Test("battle Item list: a twin's count follows its item's", ItemTwins);
+        Test("FF V monster scripts: sets, steps and what they leave", SnesAiFf5Checks.Turns);
+        Test("FF V monster scripts: berserk, confused, targets, lines, forms", SnesAiFf5Checks.Acts);
+        Test("FF V monster scripts: what a monster reacts to, and its fall", SnesAiFf5Checks.Reactions);
         Test("colors: a randomizer's palette rule", ColorChecks.Swaps);
         Test("colors: one change after another, a weapon's", ColorChecks.Chains);
         Console.WriteLine($"\n{passes} passed, {failures} failed");

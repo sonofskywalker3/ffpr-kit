@@ -175,7 +175,7 @@ namespace PrKit.Ff5
                 case 0x20: case 0x21: return (Who(mons, u => u.Hp <= u.MaxHp / 2), code == 0x20);
                 case 0x22: return (Who(party, u => Status(u, 2, 0x80)), false);
                 case 0x23: case 0x24: return (party, code == 0x23);
-                case 0x25: case 0x26: return (Who(b.Monsters, u => !u.Alive), code == 0x25);
+                case 0x25: case 0x26: return (Who(b.Monsters, u => u.Hp <= 0 && !Status(u, 0, 0x40) && !Status(u, 3, 0x81)), code == 0x25);
                 case 0x27: return (Who(mons, u => u != self && (S(b).Revealed < 0 || Place(b, u) == S(b).Revealed)).Take(1).ToList(), false);
                 case 0x28: case 0x29: case 0x2A: case 0x2B: case 0x2C:
                     return (Who(b.PartyUnits, u => Standing(u) && Jumps(u) && Person(u) == code - 0x28), false);
