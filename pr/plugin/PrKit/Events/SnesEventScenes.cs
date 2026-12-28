@@ -144,6 +144,7 @@ namespace PrKit.Events
                 {
                     if (Time.frameCount - from < 3 || MapScripts.Busy) return false;
                     runs = false; part++; tries = 0;
+                    Aim(false);
                 }
                 if (part < row.Scenes.Count)
                 {
@@ -156,9 +157,11 @@ namespace PrKit.Events
                         go = ToMap(vm, (s.Map, s.Point, -1), $"the scene {name}", true, () => SnesRoomSong.Entered(-1, true), s.View);
                         return false;
                     }
+                    Aim(true);
                     string why = MapScripts.Start(name);
                     if (why != null)
                     {
+                        Aim(false);
                         if (++tries < StartTries) return false;
                         Log?.Invoke($"scene: {why}");
                         part++; tries = 0;
