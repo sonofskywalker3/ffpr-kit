@@ -279,7 +279,9 @@ Three effects of the SNES item record exist nowhere in the remaster: "evade at r
 
 ### Statuses at the start of a battle
 
-A mod that gives a status before anyone has acted (`BattleConditionController.InterruptAddCondition` as the battle opens) calls `EarlyStatusEffects.Apply(harmony)` once. When a status's effect starts, FF VI asks whether the last act's effect was cut short, and with no act yet it throws every frame: the battle stands still. Only statuses whose effect colors or shakes the bearer do it, so a test with Slow or Regen doesn't show it.
+A mod that gives a status before anyone has acted (`BattleConditionController.InterruptAddCondition` as the battle opens) calls `EarlyStatusEffects.Apply(harmony)` once. When a status's effect starts, FF VI asks whether the last act's effect was cut short, and with no act yet it throws every frame: the battle stands still. Only statuses whose effect colors or shakes the bearer do it, so a test with Slow or Regen doesn't show it. `SnesSosConditions` calls it for the SOS equipment of a wearer who walks in Near Fatal, which the SNES checks in the battle's setup too (C2/24AF); the mod's runner calls `BattleLifecycle.Update()` for that.
+
+`BattleConditionController.Init` is no place for a battle's setup: the game's compiler copied it into `BattleController.InitBattleData`, so a hook on it installs and never runs. `BattleController.InitArBattleRecoveryCondition` runs right before the copy, with the fighters and their equipment there and no status started: `SnesEquipmentStatus` takes away there what the worn gear makes its wearer immune to.
 
 ### Spells cast from the battle Item list
 
