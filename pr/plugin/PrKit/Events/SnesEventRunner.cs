@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
@@ -42,6 +43,8 @@ namespace PrKit.Events
                 if (TimerEvent(entry) is { } no) Kit.Warn($"[snesev] {RunCommand} {entry}: {no}");
             }
             if (Vm == null) return;
+            // the game went to its title under an event (a lost battle, a reset): nothing of it may play there
+            if (Busy && FieldMaps.Controller == null && UnityEngine.Time.frameCount % 15 == 0 && FieldMaps.AtTitle) { Leave(); return; }
             try
             {
                 Host.Pump();
@@ -56,7 +59,7 @@ namespace PrKit.Events
                     SnesActors.Ended();
                     SnesEventPrHost.AfterEvent?.Invoke();
                     Kit.Info($"[snesev] done: {Vm.Steps} instructions, {Host.Scripts} PR scripts" + (Vm.Error != null ? $", error {Vm.Error}" : ""));
-                    SnesEventRouter.EventDone(Vm.Error == null ? Host.Landing : null);
+                    SnesEventRouter.EventDone(Host.Landing, Vm.Event, Vm.Error == null && !Host.HandedOver);
                 }
             }
             catch (Exception e)
@@ -69,6 +72,15 @@ namespace PrKit.Events
                 try { SnesEventPrHost.AfterEvent?.Invoke(); }
                 catch (Exception e2) { Kit.Warn($"[snesev] {e2.Message}"); }
             }
+        }
+
+        // a test's own numbers for the events' random draws, in order; then the game's
+        internal static readonly Queue<int> Draws = new Queue<int>();
+        sealed class Drawn : Random
+        {
+            readonly Random game;
+            public Drawn(Random game) { this.game = game; }
+            public override int Next(int max) => Draws.Count > 0 ? Math.Min(Draws.Dequeue(), max - 1) : game.Next(max);
         }
 
         static string Resolve(string path) => Path.IsPathRooted(path) ? path : Path.Combine(Game.BepInExDir, path);
@@ -171,7 +183,7 @@ namespace PrKit.Events
             FieldTint.Enable(h, loaded);       // an event's color over the room and not the people
             TaughtSpells.Enable(h, loaded);    // a spell an event writes into a character's list, whoever is there
             PartyState.EnableRename(h, loaded);        // a name an event gives a character
-            NamingWindow.Enable(h);            // the field takes no input behind the window that names a character
+            FieldInput.Hold(h, () => Busy || NamingWindow.IsOpen);     // the field takes no input under an event, as the SNES
             SnesActors.Enable(h, loaded);      // the people of a scene, in the SNES game's own time
 #if PRKIT_PORTS
             PartyFigure.Enable(h, loaded);     // who walks for the party while a scene plays
@@ -228,6 +240,50 @@ namespace PrKit.Events
             var (ox, oy) = Origin(fc);
             var c = fc.ConvertWorldPositionToCellPosition(at);
             return (UnityEngine.Mathf.FloorToInt(c.x + 0.5f) + ox, UnityEngine.Mathf.FloorToInt(c.y + 0.5f) + oy);
+        }
+
+        // the party put on a tilemap cell of the field it is on
+        internal static void Place(Last.Map.FieldController fc, int x, int y)
+        {
+            var o = Origin(fc);
+            var w = fc.ConvertCellPositionToWorldPosition(new UnityEngine.Vector3(x - o.X, y - o.Y, 0));
+            fc.player.transform.position = new UnityEngine.Vector3(w.x, w.y, fc.player.transform.position.z);
+        }
+
+        // the floor something of the field is on: a room can have one over another, each with its own walls
+        internal static LayerSetting.Layers Floor(Last.Entity.Field.FieldEntity of) =>
+            Last.Map.SaveMapManager.ParseEntityLayer(of.transform.position);
+
+        // the party taken to a floor: the height and the layer the game's own stairs give it, its figure's parts with it
+        // (FieldController.OnLayerChanged leaves the player as it is, and the player's OnChangeLayer its layer). -> false: it
+        // is on it
+        internal static bool ToFloor(Last.Map.FieldController fc, LayerSetting.Layers floor)
+        {
+            if (Floor(fc.player) == floor) return false;
+            var at = fc.player.transform.position;
+            fc.player.transform.position = new UnityEngine.Vector3(at.x, at.y, MapUtility.GetOnLayerZOrderByLayer(floor));
+            int was = fc.player.gameObject.layer;
+            foreach (var part in fc.player.GetComponentsInChildren<UnityEngine.Transform>(true))
+                if (part.gameObject.layer == was) part.gameObject.layer = (int)floor;
+            return true;
+        }
+
+        // "floor": the party's, with the z and layer the game keeps it in, and those of the objects within two cells
+        static string Floors(string to)
+        {
+            var fc = FieldMaps.Controller;
+            if (fc?.player == null) return "error: not on the field";
+            if (to != null) ToFloor(fc, Enum.TryParse<LayerSetting.Layers>(to + "Layer", true, out var l) ? l : LayerSetting.Layers.GroundLayer);
+            string One(Last.Entity.Field.FieldEntity e) => $"{Floor(e)} z {e.transform.position.z:0.##} layer {e.gameObject.layer}";
+            var sb = new System.Text.StringBuilder("floor " + One(fc.player));
+            var at = CellOf(fc, fc.player.transform.position);
+            foreach (var e in fc.entityList)
+            {
+                if (e?.Property == null || e.Property.EntityId <= 0) continue;
+                var c = CellOf(fc, e.transform.position);
+                if (Math.Abs(c.X - at.X) <= 2 && Math.Abs(c.Y - at.Y) <= 2) sb.Append($"; e{e.Property.EntityId}@{c.X},{c.Y} {One(e)}");
+            }
+            return sb.ToString();
         }
 
         // where the field's actors stand, as the map's tilemap cells (the map files' and SetPos's): "p@x,y" the player,
@@ -303,7 +359,26 @@ namespace PrKit.Events
             return fc.IsCanMoveToDestPosition(who, ref dest);
         }
 
-        static string WalkGrid(int x, int y, int r)
+        // is it one step from a tilemap cell to its neighbour, by the room's walls on the floor the player is on? (the
+        // game's own route search, that a tap on the field walks by; Walkable knows people and objects only)
+        public static bool OneStep(Last.Map.FieldController fc, (int X, int Y) from, (int X, int Y) to)
+        {
+            var o = Origin(fc);
+            var field = fc.Cast<Last.Map.IMapAccessor>();
+            float z = MapRouteSearcher.EntityWorldPositionToCellPosition(field, fc.player).z;
+            var way = MapRouteSearcher.Search(field, new UnityEngine.Vector3(from.X - o.X, from.Y - o.Y, z), new UnityEngine.Vector3(to.X - o.X, to.Y - o.Y, z), true);
+            return way != null && way.Count is 1 or 2;
+        }
+
+        internal static string Steps(int x, int y)
+        {
+            var fc = FieldMaps.Controller;
+            if (fc?.player == null) return "error: not on the field";
+            string Way(string name, int dx, int dy) => $"{name} {(OneStep(fc, (x + dx, y + dy), (x, y)) ? "open" : "shut")}";
+            return $"steps onto {x},{y}: from {Way("above", 0, -1)}, {Way("below", 0, 1)}, {Way("left", -1, 0)}, {Way("right", 1, 0)}";
+        }
+
+        internal static string WalkGrid(int x, int y, int r)
         {
             var fc = FieldMaps.Controller;
             if (fc?.player == null) return "error: not on the field";
@@ -346,7 +421,8 @@ namespace PrKit.Events
                 () => { WorldReturn.Loaded(); if (Dialect != null) { Leave(); State = Fresh(); } else pendingSave = null; });
         }
 
-        // another game is loaded or begun: an event of the one before (a game over's, which never ends) goes with it
+        // the game went to its title, or another is loaded or begun: an event of the one before (a game over's, which never
+        // ends) goes with it
         static void Leave()
         {
             asked = null;
@@ -381,7 +457,7 @@ namespace PrKit.Events
 #endif
             Host.Room = room;
             if (room == null && (SnesEventRouter.Current() ?? Package.ByPrMap(MapScripts.MapId)) is { } hit && hit.SnesMap == snesMap) Host.Room = hit.Pr;
-            Vm = new SnesEventVm(Dialect, Package, State, Host) { SnesMap = snesMap, Rng = Host.Rng, Rewarded = PortTrack.Give, Said = PortTrack.Hear };
+            Vm = new SnesEventVm(Dialect, Package, State, Host) { SnesMap = snesMap, Rng = Draws.Count > 0 ? new Drawn(Host.Rng) : Host.Rng, Rewarded = PortTrack.Give, Said = PortTrack.Hear };
             foreach (var a in answers) Vm.Answers.Enqueue(a);
             Vm.Trace.Echo = l => Kit.Info("[snesev] " + l);
             Vm.Began = Began;
@@ -549,6 +625,10 @@ namespace PrKit.Events
                         return State == null ? "state: none" : "state " + State.Serialize();
                     case "walkable":
                         return a.Length < 3 ? "error: snesev walkable <x> <y> [radius]" : WalkGrid(int.Parse(a[1]), int.Parse(a[2]), a.Length > 3 ? int.Parse(a[3]) : 3);
+                    case "steps":
+                        return a.Length < 3 ? "error: snesev steps <x> <y>" : Steps(int.Parse(a[1]), int.Parse(a[2]));
+                    case "floor":
+                        return Floors(a.Length > 1 ? a[1] : null);
                     case "positions":
                         if (a.Length > 1) { Host.PositionMarks = a[1] == "on"; return "positions " + (Host.PositionMarks ? "on" : "off"); }
                         return "positions " + Positions();

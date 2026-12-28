@@ -28,12 +28,24 @@ def key_of(content_id, num):
     return ("gil", num) if content_id == 1 else ("content", content_id)
 
 
+def _all(root):
+    from prkit import gdcache
+    out = gdcache.memo(root, "pr_chests", lambda: _scan(root), version=2)
+    return [dict(e, key=tuple(e["key"])) for e in out]
+
+
 def scan(root):
     """Every chest entity under a game's data folder: {file (absolute), group (the map's asset group), obj, key,
-    x, y (pixels), script, flag}. Kept per folder (prkit.gdcache: the game's own chests are the same every run)."""
-    from prkit import gdcache
-    out = gdcache.memo(root, "pr_chests", lambda: _scan(root), version=1)
-    return [dict(e, key=tuple(e["key"])) for e in out]
+    x, y (pixels), script, flag, line}. Kept per folder (prkit.gdcache: the game's own chests are the same every run)."""
+    return [e for e in _all(root) if e["line"]]
+
+
+def dummies(root):
+    """The chest entities that are none: furniture with a chest's look the game never filled in (FF V: two each in
+    Moore's inn, Surgate Castle's basement and the Phantom Village's armor shop). They have no "obtained" line and the
+    first chests' flags, so they would pass for copies of those: a chest's contents a second time, and a script that
+    opens one waits for its line for good."""
+    return [e for e in _all(root) if not e["line"]]
 
 
 def _scan(root):
@@ -52,7 +64,7 @@ def _scan(root):
                     group = os.path.relpath(f, root).replace("\\", "/").split("/")[0]
                     out.append({"file": f, "group": group, "obj": o["id"], "key": key_of(p["content_id"], p.get("content_num")),
                                 "x": o.get("x", 0), "y": o.get("y", 0), "script": p.get("script_id", 0),
-                                "flag": p.get("flag_id")})
+                                "flag": p.get("flag_id"), "line": p.get("message_key") or ""})
     return out
 
 
