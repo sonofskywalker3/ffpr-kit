@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Runs a ROM's own routines offline for the ROM judge (tools/romjudge/run.py): the kit's 65816 core on a whole ROM, the
+       memory a job asks for, the routine called, the memory read back. Not shipped. Built by run.py:
+       dotnet build -c Release -p:KitEngine=<kit>/pr/plugin/PrKit/Engine -o <out> -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net6.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <NoWarn>$(NoWarn);NETSDK1138</NoWarn>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="$(KitEngine)\Cpu65816.cs" />
+  </ItemGroup>
+</Project>

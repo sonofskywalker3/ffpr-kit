@@ -1366,7 +1366,8 @@ A player's "this fight did something odd" can't be reproduced without a record o
     heal), the game's `hit_type`, `value` as the popup got it (negative for an absorbed hit), `value_kind` (hp/mp),
     `tgt_hp_before`, `tgt_hp_after`, `tgt_hp_max`, `st_added`, `st_removed`. `src` says how the attacker was found:
     `function` (the popup's own battle function), `act` (the action executing, when the unit is one of its targets),
-    or empty (a poison or regen tick).
+    or empty (a poison or regen tick). `atk_stats` and `tgt_stats` are both units' stats, HP and statuses, so the
+    number can be worked out again: `tools/romjudge/log.py` has the mod's ROM do it (`docs/rom-judge.md`).
   - `status`: a unit's statuses changed and no hit row showed it (a status-only spell, a timer). Written when the
     next action starts.
   The game applies an action's results before the action plays and long before it shows their numbers, so the HP
