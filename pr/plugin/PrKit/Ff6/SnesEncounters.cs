@@ -179,7 +179,8 @@ namespace PrKit.Ff6
 
         static bool Active => Mod != null && Mod.Active;
 
-        // this step's plan (CheckEncount runs on the main thread, one step at a time)
+        // this step's plan (CheckEncount runs on the main thread, one step at a time). planned: it is in force, from the
+        // step's start to its end, and after a step that set up a battle until the next step's plan (Step_Postfix)
         static int before, next, planRate, planRoll, planGround;
         static bool planned, battle, lastBangle, randomBattle, planBangleKnown;
         static string planWhere = "";
@@ -198,13 +199,16 @@ namespace PrKit.Ff6
 
         public static void Step_Prefix(FootMonitoring __instance, FieldEntity __0)
         {
-            planned = false;
-            if (!Active || Off) return;
+            planLot = null;
+            if (!Active || Off) { planned = false; return; }
             long t0 = Mod.PerfStart();
             try
             {
                 var lot = RandomEncounterFrequency.LotOf(__instance);
-                if (lot == null || !lot.Enable || lot.IsReady()) return;   // no encounters here / one pending
+                // one pending (the next move can begin before its battle does): its plan holds
+                if (lot != null && lot.IsReady()) return;
+                planned = false;
+                if (lot == null || !lot.Enable) return;   // no encounters here
                 int mapId = UserDataManager.Instance()?.CurrentMapId ?? 0;
                 var fc = FieldOf(__instance, mapId);
                 if (fc == null) return;
@@ -296,7 +300,7 @@ namespace PrKit.Ff6
 
         public static void Step_Postfix()
         {
-            if (!planned) return;
+            if (!planned || planLot == null) return;   // this move made no plan
             planned = false;
             var lot = planLot;
             planLot = null;
@@ -317,6 +321,11 @@ namespace PrKit.Ff6
                 // the SNES's counter starts again from 0 (and from 0 again at the game's re-roll after it)
                 if (!encounter) lot.SetRestoreData(0, Unreachable);
                 randomBattle = encounter;
+                // The game asks GetEncountData for the party twice: in this step's CheckEncount, which preloads the battle,
+                // and again where the battle starts (EncounterLot's Excute / RunEncount, decompiled tools/decomp/encounter).
+                // The plan holds for both, or the place's party is preloaded and the cell's own is fought (so it was until
+                // 2026-12-28).
+                planned = encounter;
                 zoneStale = true;   // the SNES reloads the world map after a battle
                 Battles++;
                 Last += encounter ? " -> battle" + placeNote : " -> no party here";
@@ -326,7 +335,7 @@ namespace PrKit.Ff6
                     SetUp++;
                     lot.ClearEncountData();
                     lot.SetRestoreData(0, Unreachable);
-                    randomBattle = false;
+                    randomBattle = planned = false;
                     Kit.Info($"[{Tag}] encounters: the test called that battle off");
                 }
             }

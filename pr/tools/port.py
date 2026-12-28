@@ -287,6 +287,9 @@ def port_items(van, mod, tables, jobs):
         divisor = seed_rules.now().sell_divisor
         setv(row, "sell", price // divisor if divisor else 0, ch)
         if table == "item":
+            for kind, flag in (("battle", ITEM_BATTLE), ("menu", ITEM_MENU)):       # a use the mod took away
+                if iv.raw[0] & flag and not ib.raw[0] & flag:
+                    setv(row, f"{kind}_function_group_id", 0, ch)
             continue
         if table == "weapon":
             setv(row, "attack", ib.power, ch)

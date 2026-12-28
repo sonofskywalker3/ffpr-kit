@@ -385,9 +385,11 @@ each place whose pack the set doesn't hold gets a set of its own (`make_place_se
 3001 up). World maps key it by (world, SNES zone, the cell's PR set), other maps by
 (PR map, set). `pr_map_places` pairs a PR map with its SNES maps by map name, using the
 surest pairing in `snes_pr_maps.json`. The rules carry them as `place_sets`, and the kit's
-`SnesEncounters` fights the place's own set in the drawn slot
-(`EncountTable.GetEncountData`). The shared set then holds the pack most of its places use,
-which matters only to a game without the kit's hook. Before 2026-12-10 that majority was all
+`SnesEncounters` fights the place's own set in the drawn slot (`EncountTable.GetEncountData`).
+The game asks that twice, on the step (to preload) and again where the battle starts, so a test
+compares the party the battle's AI starts with, not the one the step's log line names. The shared
+set then holds the pack most of its places use, which matters only to a game without the kit's hook.
+Before 2026-12-10 that majority was all
 every place got: BNW's Stray Cat packs, at 2 of the 6 places of vanilla's pack 5, lost a
 2-2 tie and were fought nowhere. Then, 54 of BNW's 394 places and 306 of RotDS's 619
 fought another pack. Twin packs: vanilla has identical packs at different places (the same

@@ -68,6 +68,10 @@ class BaseData(unittest.TestCase):
         _v, m, kept = BD.zero_shared(van, mod, recs, same=lambda k, a, b: k == "t:2")
         self.assertEqual(bytes(m), b"xy" + bytes(6) + b"zw\0kk" + bytes(3) + bytes(8))
         self.assertEqual(set(kept), set(recs))
+        # t:1 told by t:0's text, a joined line that is vanilla's words: it has none of its own to keep
+        joined = b"ABCDEFG HIJKLMN\0"
+        _v, m, _kept = BD.zero_shared(van[:16], joined, {"t:0": ((0, 8), (0, 16)), "t:1": ((8, 16), (0, 16))}, same=lambda k, a, b: k == "t:0")
+        self.assertEqual(bytes(m), bytes(16))
         norm = lambda k, b: b.rstrip(b" ").decode()          # noqa: E731  (what a port compares)
         v, m, kept = BD.zero_shared(b"AB  ", b"AB  ", {"t:0": ((0, 4), (0, 4))}, norm)
         self.assertEqual(BD.rezero(b"AB\x20\x20", {"t:0": ((0, 4), (0, 4))}, kept, norm), bytes(4))
