@@ -285,6 +285,40 @@ class NativeScripts:
                     n += len(rows)
         return n
 
+    def doors(self, rom, maps, owned):
+        """Writes the rooms' "doors" rows, {entity id: [[[segment, index, value]], [script, PR map, point, x, y] or None]}
+        -> how many: the PR's scripted doors an SNES step trigger is tied to. First the switches the door's script sets
+        for the room beyond it (a wall the SNES event opens once the party is there: the PR's room is drawn from its own
+        switch as it loads). Then the way out: the SNES map's exit on the cell (x, y) beside the trigger, which the PR made
+        one object with it; it opens when the trigger has no event to run, or none any more once that has run. Left dead,
+        it shuts the party in for good (a house in Crescent, whose exit has a trigger in front of it that plays once) or
+        out (the top of the Phoenix Tower, behind a wall that opens). script: the PR's own, "" where that plays a scene or
+        gives something: the kit changes the map itself."""
+        doors, names, heavy, n = self.doc().get("doors", {}), self.names(), self.weights(), 0
+        ids = {int(m): {r["id"] for r in d.get("rooms", [])} for m, d in maps.items()}
+        exits = {m: [(x, y, to) for x, y, kind, to, *_ in rows if kind == "exit"] for m, rows in rom.map_triggers().items()}
+        for m in owned:
+            for r in (maps.get(str(m)) or {}).get("rooms", []):
+                ways = {}
+                for _fn, _t, _x, _y, p in self.fe.room_objects(r["name"]):
+                    script = names.get(p.get("script_id") or 0)
+                    if script in doors and p.get("entity_id"):
+                        ways.setdefault(p["entity_id"], (*doors[script], "" if script in heavy else script))
+                rows = {}
+                for kind, x, y, _entry, _a, _b, eid, *_role in r["triggers"]:
+                    if kind != "tile" or eid not in ways:
+                        continue
+                    leads, switches, script = ways[eid]
+                    out = min(((abs(x - ex) + abs(y - ey), [script, *way, ex, ey]) for ex, ey, to in exits.get(m, ())
+                               for way in leads if 0 < abs(x - ex) + abs(y - ey) <= C.DOORSTEP and way[0] in ids.get(to, ())),
+                              default=(0, None))[1]
+                    if switches or out:
+                        rows[eid] = [switches, out or rows.get(eid, [0, None])[1]]
+                if rows:
+                    r["doors"] = {str(k): v for k, v in sorted(rows.items())}
+                    n += len(rows)
+        return n
+
     def room_changes(self, rom, maps, owned, entries):
         """Writes the rooms' "shows" rows, {entity id: [script, [events]]} -> how many. A trigger's event changes the
         map's tiles (a wall opens, a switch turns), which the VM can't do to a PR room, whose walls are objects with

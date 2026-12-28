@@ -337,6 +337,25 @@ def stand_ins(objs, x, y):
     return seen
 
 
+def same_script(objs, trig):
+    """More STAND_IN rows, for the scripted objects near a stand-in that run its script and that no trigger claims: the
+    remaster starts a boss from the cell in front of it, where the airship comes to a stop, and the boss's own object
+    only stands in the way (FF V's flying ruins)."""
+    claimed = {t[6] for t in trig}
+    mine = [(t, ox, oy, p["script_id"]) for t in trig if t[7:] == [STAND_IN]
+            for _fn, _t, ox, oy, p in objs if p.get("entity_id") == t[6] and (p.get("script_id") or 0) > 0]
+    out = {}
+    for _fn, t, x, y, p in objs:
+        eid = p.get("entity_id") or 0
+        near = [(max(abs(ox - x), abs(oy - y)), r) for r, ox, oy, script in mine if script == p.get("script_id")]
+        if eid <= 0 or eid in claimed or eid in out or t in (NPC_TYPE, DOOR_TYPE) or not near:
+            continue
+        dist, r = min(near, key=lambda n: n[0])
+        if dist <= SAME_SCRIPT_NEAR:
+            out[eid] = r[:6] + [eid, STAND_IN]
+    return list(out.values())
+
+
 class FrontEnd:
     """A game's event front end. The game's module is the spec, read when a method runs:
       GAME, GAME_DIR, DATA, OUT, VERSION        its name ("ff4"), extracted PR data, data/ and build/event_vm/
@@ -899,6 +918,9 @@ class FrontEnd:
                             tally["unanswered"] += 1
                         elif actor < 0 or True in there:
                             r["entities"][f"{slot:02X}"] = actor    # (scenes move the party's character, or the remaster's)
+                for row in same_script(objs or (), r["triggers"]):
+                    r["triggers"].append(row)
+                    tally["stand_ins"] += 1
         return tally
 
     def owned(self, own, maps, rom, vanilla):

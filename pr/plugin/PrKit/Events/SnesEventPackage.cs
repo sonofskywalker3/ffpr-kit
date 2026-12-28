@@ -36,6 +36,15 @@ namespace PrKit.Events
         public sealed class AddedNpc { public int SnesMap, Npc, ShowBit, Entity; }
         public readonly Dictionary<int, List<AddedNpc>> Added = new Dictionary<int, List<AddedNpc>>();
         public bool IsAdded(int prMap, int entity) => Added.TryGetValue(prMap, out var l) && l.Exists(a => a.Entity == entity);
+        // an SNES map's exit at (X, Y) that a PR room answers with a scripted door: the PR's script ("": the kit changes the
+        // map itself, that script does more), and the PR map and arrival point it leads to
+        public sealed class WayOut
+        {
+            public string Script = "";
+            public int PrMap, Point, X, Y;
+            // the way the party faces going there from a cell (0 up, 1 right, 2 down, 3 left)
+            public int From(int x, int y) => Math.Abs(X - x) > Math.Abs(Y - y) ? (X > x ? 1 : 3) : (Y > y ? 2 : 0);
+        }
         // one PR room an SNES map is drawn as: PR cell = SNES cell + (Dx, Dy); Entities: SNES object -> PR entity
         public sealed class PrRoom
         {
@@ -57,6 +66,10 @@ namespace PrKit.Events
             // the PR's gates (OpenTrigger objects) an SNES trigger is tied to: entity id -> the events that are that gate
             // opening and no more. Until the PR's own action has opened it, a gate lets nobody off its cell
             public readonly Dictionary<int, HashSet<int>> Gates = new Dictionary<int, HashSet<int>>();
+            // the PR's scripted doors an SNES trigger is tied to: entity id -> the room's switches the door's own script sets
+            // on the way (a wall beyond it stands open: story flag segment from 0, index, value), and the SNES map's exit on
+            // the cell beside the trigger that the PR made one object with it (null: none)
+            public readonly Dictionary<int, (List<(int Segment, int Index, int Value)> Switches, WayOut Exit)> Doors = new Dictionary<int, (List<(int, int, int)>, WayOut)>();
             // a room that holds several parts of the SNES map moved apart: the SNES cells each takes (inclusive) and its offset
             public readonly List<(int Dx, int Dy, int X0, int Y0, int X1, int Y1)> Parts = new List<(int, int, int, int, int, int)>();
             // the PR cell of an SNES cell of the map
@@ -440,6 +453,14 @@ namespace PrKit.Events
                             if (r.TryGetProperty("gates", out var gt))
                                 foreach (var v in gt.EnumerateObject())
                                     pr2.Gates[int.Parse(v.Name)] = v.Value.EnumerateArray().Select(n => n.GetInt32()).ToHashSet();
+                            if (r.TryGetProperty("doors", out var drs))
+                                foreach (var v in drs.EnumerateObject())
+                                    pr2.Doors[int.Parse(v.Name)] = (v.Value[0].EnumerateArray().Select(n => (n[0].GetInt32(), n[1].GetInt32(), n[2].GetInt32())).ToList(),
+                                        v.Value[1].ValueKind != JsonValueKind.Array ? null : new WayOut
+                                        {
+                                            Script = v.Value[1][0].GetString(), PrMap = v.Value[1][1].GetInt32(), Point = v.Value[1][2].GetInt32(),
+                                            X = v.Value[1][3].GetInt32(), Y = v.Value[1][4].GetInt32()
+                                        });
                             if (r.TryGetProperty("parts", out var pts))
                                 foreach (var t in pts.EnumerateArray())
                                     pr2.Parts.Add((t[0].GetInt32(), t[1].GetInt32(), t[2].GetInt32(), t[3].GetInt32(), t[4].GetInt32(), t[5].GetInt32()));

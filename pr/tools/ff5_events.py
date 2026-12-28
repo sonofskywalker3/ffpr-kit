@@ -1565,6 +1565,7 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
         tally["people_gone"] = NS.left_behind(rom, vrom, maps, owned)
     tally["room_changes"] = NS.room_changes(rom, maps, owned, entries)
     tally["gates"] = NS.gates(rom, maps, owned, entries)
+    tally["doors"] = NS.doors(rom, maps, owned)
     at, size = INIT_NPC_SWITCH
     switches = bytes(rom.data[hirom(at):hirom(at) + size])
     tally["stands"] = NS.stands(maps, owned, lambda bit: bool(switches[(bit - NPC_BIT) >> 3] >> ((bit - NPC_BIT) & 7) & 1),

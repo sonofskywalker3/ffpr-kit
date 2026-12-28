@@ -755,6 +755,18 @@ class Weight(Tmp):
         self.assertIsNone(shows(op("Hide"), op("GetItem", i=[2, 1])))
         self.assertIsNone(shows(op("PlaySE", i=[3]), flag))                                  # nothing changes in the room
 
+    def test_scripts_that_are_a_door(self):
+        def door(*ms):
+            self.n = getattr(self, "n", 0) + 1
+            script(self.van, "Map_1_1", f"sc_d{self.n}", list(ms) + [op("Exit")])
+            return prscript.door(prscript.Scripts(model.Port(self.port, self.van)), f"sc_d{self.n}")
+        way, wall, story = op("ChangeMap", i=[96, 1]), op("SetFlag", i=[182], s=["ScenarioFlag2"]), op("SetFlag", i=[9], s=["ScenarioFlag1"])
+        self.assertEqual(door(op("PlaySE", i=[3]), way), [[(96, 1)], []])
+        self.assertEqual(door(wall, story, way, op("ResetFlag", i=[7], s=["ScenarioFlag2"])), [[(96, 1)], [[1, 182, 1]]])     # only what is set by then
+        self.assertEqual(door(op("Branch"), wall, way, op("ChangeMap", i=[97, 2])), [[(96, 1), (97, 2)], []])                 # by the story: untold
+        self.assertIsNone(door(op("Msg", s=["L1"]), way))
+        self.assertIsNone(door(wall))
+
 
 class NeverShown(unittest.TestCase):
     """An NPC whose show switch a new game leaves clear and no event sets isn't one the port misses."""
@@ -866,17 +878,23 @@ class RoomWays(unittest.TestCase):
         class Seed:
             owned, events = {5, 6, 9}, [0] * 6
             pkg = {"start": {"event": 1}, "item_events": {},
-                   "maps": {"5": {"rooms": [{"id": 50, "name": "A", "dx": 1, "dy": 0, "triggers": []}],
+                   "maps": {"5": {"rooms": [{"id": 50, "name": "A", "dx": 1, "dy": 0, "doors": {"8": [[], ["sc_way", 80, 1, 40, 40]]},
+                                             "triggers": [["tile", 30, 31, 400, -1, -1, 7], ["tile", 40, 41, 400, -1, -1, 8],
+                                                          ["tile", 50, 51, 200, -1, -1, 9]]}],
                                   "tiles": [[3, 3, 100]], "npcs": [[0, 7, 7, 200, 0x201], [1, 8, 8, 300, 0x202]]},
                             "8": {"rooms": [{"id": 80, "name": "B", "dx": 0, "dy": 0, "triggers": []}]}},
                    # (map 9: the port owns it, nothing leads there)
-                   "exits": {"5": [[12, 12, 8], [20, 20, 8], [3, 3, -1, 100]], "9": [[1, 1, 5]]},
+                   "exits": {"5": [[12, 12, 8], [20, 20, 8], [3, 3, -1, 100], [30, 30, 8], [40, 40, 8], [50, 50, 7]], "9": [[1, 1, 5]]},
                    "warps": {"10": [50, 1, 5], "50": [50, 2, 5]}}
             place = staticmethod(lambda m: f"map {m}")
             rooms = staticmethod(lambda: {50: "A", 80: "B", 81: "C"})
             room_objects = staticmethod(lambda room: {"A": [
                 obj(0, 5, 5, object_id=1), obj(0, 5, 20, object_id=2),
-                obj(3, 13, 13, map_id=80), obj(3, 21, 20, map_id=81)]}.get(room, []))
+                obj(3, 13, 13, map_id=80), obj(3, 21, 20, map_id=81),
+                # (scripts beside an exit, tied to the step trigger in front: 7 has no way out, 8 has, 9's event warps there)
+                *(obj(2, x + 1, x + 1, entity_id=e, script_id=1) for e, x in ((7, 30), (8, 40), (9, 50)))]}.get(room, []))
+            script_names = staticmethod(lambda: {1: "sc_way"})
+            room_script = staticmethod(lambda room, name: name and {"Mnemonics": [{"mnemonic": "ChangeMap"}]})
         with mock.patch.object(rooms, "Events", Events):
             return {f["key"].split("/", 1)[1]: f for f in rooms.run(Seed())}
 
@@ -903,6 +921,9 @@ class RoomWays(unittest.TestCase):
 
     def test_doors(self):
         self.assertEqual([k for k in self.found() if k.startswith("door")], ["door/m5:20,20:A"])
+
+    def test_exits_behind_a_step_trigger(self):
+        self.assertEqual([k for k in self.found() if k.startswith("shut")], ["shut/m5:30,30"])
 
 
 class Unanswered(unittest.TestCase):

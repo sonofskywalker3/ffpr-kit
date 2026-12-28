@@ -437,6 +437,14 @@ namespace PrKit.Events
         internal SnesEventPackage.StartInfo OpeningMap;
         int startMap = -1;      // the PR map the event started in
 
+        // the game's own map change
+        internal static void Goto(int prMap, int point)
+        {
+            var ld = new LoadData();
+            ld.NextMapData(prMap, point, ViewType.Normal);
+            Object.FindObjectOfType<MainGame>()?.eventProcedure?.EventGotoMap(ld, false, false);
+        }
+
         // a warp: what gathered plays, then the PR map change (the package's arrival: map and point); the event goes on
         // once the new room is on the field and its own load script is done
         SnesEventWait Warp(SnesEventVm vm, SnesEventInstr ins)
@@ -467,14 +475,11 @@ namespace PrKit.Events
                             script.AddRaw(down.Main, down.Blocks, $"SNES {ins.Name} {ins.Addr:X6}: off vehicle {ridden}");
                             return false;
                         }
-                        var ep = Object.FindObjectOfType<MainGame>()?.eventProcedure;
-                        if (ep == null) return frame > 600;
+                        if (Object.FindObjectOfType<MainGame>()?.eventProcedure == null) return frame > 600;
                         from = FieldMaps.Active?.Revision ?? -1;
-                        var ld = new LoadData();
-                        ld.NextMapData(w.PrMap, w.Point, ViewType.Normal);
                         SnesRoomSong.Leaving(w.SnesMap);
                         if (ins.Arg("parent") == 0) WorldReturn.Keep();
-                        ep.EventGotoMap(ld, false, false);
+                        Goto(w.PrMap, w.Point);
                         Log?.Invoke($"warp: SNES map {w.SnesMap} -> PR map {w.PrMap} point {w.Point}");
                         stage = 1; frame = 0;
                         return false;

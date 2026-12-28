@@ -664,6 +664,12 @@ class MapTwinsTest(unittest.TestCase):
         self.assertEqual(rooms({0: al[0], 5: rows}), {5: ["A"], 6: ["B"]})
         # a map whose rooms are written by hand keeps them
         self.assertEqual(rooms(al, fixed={6}), {5: ["A"], 6: ["A", "B"]})
+        # a cell whose event can warp to four maps is one door: the place where the two ordinary doors fit wins (FF V's
+        # airship deck, whose wheel was laid two cells off)
+        ways = [(5, 3, 4, b, 1, 1) for b in (0, 6, 7, 8)] + [(5, 5, 5, 6, 2, 2), (5, 6, 5, 7, 2, 2)]
+        room = {(5, 4): {("World", (1, 1))}, (5, 5): {("B", (2, 2))}, (6, 5): {("C", (2, 2))}}
+        put = T.Settle({5: []}, {}, ways, lambda name: room, lambda *cell: True, [0]).place_at(5, "A", (3, 3), (3, 3), {})
+        self.assertEqual(put[0], ("A", 0, 0))
 
     @unittest.skipUnless(HAVE_ROM, "needs the RPGe ROM")
     def test_ff5(self):
@@ -1116,6 +1122,32 @@ class OwnedMapsTest(unittest.TestCase):
         self.assertEqual(EV.NS.gates(Rom, {"30": {"rooms": [room]}}, {30}, entries), 2)
         # the second opens once the SNES has nothing left to say; the door (3) is none, the last gate nobody's
         self.assertEqual(room["gates"], {"1": [5, 8], "2": []})
+
+    def test_doors_with_a_step_trigger_in_front(self):
+        # 1 leads to map 31's room, one cell on; 2 only sets the switch its other side is drawn from; 3's script gives
+        # something; 4 leads somewhere else than the exit beside it; 5 is a scene; 6 answers for a person
+        names = {i: f"sc_{i}" for i in range(1, 7)}
+        EV = self.patched(room_objects=lambda name: [("f", 2, 0, 0, {"entity_id": i, "script_id": i}) for i in names],
+                          names=lambda: names, weights=lambda: {"sc_3": "reward"},
+                          doc=lambda: {"doors": {"sc_1": [[[51, 2]], []], "sc_2": [[[60, 1]], [[1, 182, 1]]], "sc_3": [[[51, 1]], []],
+                                                 "sc_4": [[[60, 1]], []], "sc_6": [[[51, 1]], []]}})
+
+        class Rom:
+            map_triggers = staticmethod(lambda: {30: [(5, 4, "exit", 31, 1, 1), (9, 4, "exit", 31, 1, 1), (5, 5, "event", 100)]})
+        room = {"id": 50, "name": "R", "triggers": [["tile", 5, 5, 100, -1, -1, 1], ["tile", 20, 5, 100, -1, -1, 2], ["tile", 9, 5, 100, -1, -1, 3],
+                                          ["tile", 5, 3, 100, -1, -1, 4], ["tile", 5, 5, 100, -1, -1, 5], ["npc", 5, 5, 100, -1, -1, 6]]}
+        maps = {"30": {"rooms": [room]}, "31": {"rooms": [{"id": 51}]}}
+        self.assertEqual(EV.NS.doors(Rom, maps, {30}), 3)
+        self.assertEqual(room["doors"], {"1": [[], ["sc_1", 51, 2, 5, 4]], "2": [[[1, 182, 1]], None], "3": [[], ["", 51, 1, 9, 4]]})
+
+    def test_a_bosss_own_object_goes_with_the_cell_in_front_of_it(self):
+        import snes_event_common as C
+        # 1 is the cell the airship stops on; 2 the boss there; 3 runs another script, 4 is far off, 5 a person, 6 has a trigger
+        objs = [("f", t, x, y, {"entity_id": e, "script_id": s}) for e, t, x, y, s in
+                ((1, 10, 16, 14, 7), (2, 10, 16, 13, 7), (3, 10, 16, 12, 8), (4, 10, 16, 20, 7), (5, 6, 15, 14, 7), (6, 10, 17, 14, 7))]
+        trig = [["npc", 1, 2, 100, -1, -1, 1, C.STAND_IN], ["tile", 9, 9, 101, -1, -1, 6]]
+        self.assertEqual(C.same_script(objs, trig), [["npc", 1, 2, 100, -1, -1, 2, C.STAND_IN]])
+        self.assertEqual(C.same_script(objs, trig[1:]), [])
 
     def test_people_the_mod_took_off_a_map_are_gone(self):
         from types import SimpleNamespace

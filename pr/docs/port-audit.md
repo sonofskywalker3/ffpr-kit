@@ -447,6 +447,14 @@ Three rules of the SNES field that the remaster doesn't share, all found by the 
 - **A vehicle's cells.** An object answers only the vehicles it is laid out for. The router lets the port answer a cell whose
   object doesn't hear the vehicle ridden (a ship's gate, with the airship as the ship).
 
+An exit with a step trigger in front of it can be one object in the remaster, a door with a script. The port ties the
+trigger to it, so it answers for the exit as well (`NativeScripts.doors`, the room row's `doors`): when the trigger has no
+event for a party that faces that way, or none any more after the one that ran, the way out is taken, by the remaster's
+script or, where that script plays a scene, by the kit itself. The same row holds the switches of the place that the
+script sets before the change of map (`ScenarioFlag2`: a wall that stands open for the party that comes back), which the
+kit sets before the SNES's own warp. Without it a house in Crescent never let the party out, the top of the Phoenix Tower
+couldn't be reached and the way back from the ruins' last fight was walled up (Career Day, 2026-12-28).
+
 FF V's airship also has forms (climbing, diving) and a map of its own that the remaster sets in scripts a mod may have cut:
 plugin/PrKit/Ff5/AirshipForms.cs goes by the SNES's flags instead.
 

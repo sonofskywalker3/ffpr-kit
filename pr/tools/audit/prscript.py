@@ -161,6 +161,25 @@ def shows(scripts, name):
     return None if len(after) > 1 or after == {""} or (r.of("Encount") and not after) else next(iter(after), "")
 
 
+DOOR = {"Nop", "Exit", "SetFlag", "ResetFlag", "ChangeMap", "Branch", "Jump", "PlaySE", "Wait", "FadeOut", "FadeIn",
+        "Call", "Return", "SetPuppet", "ExecPuppet", "CueAnim", "Lerp"}      # (the last: the party climbs a rope to it)
+PLACE_FLAGS = 1       # the segment of the story flags the remaster keeps a place's switches in (a wall that stands open)
+
+
+def door(scripts, name):
+    """[[[PR map, arrival point] it can lead to], [[segment, index, value]]] of a script that is a door and no more: it changes the map,
+    and may set switches of the place first, which the room beyond is drawn from (a wall stands open for the party that
+    comes back through it). None for any other. The switches of one that goes by the story aren't told: []."""
+    ms = scripts.doc(name) or []
+    ops = [m.get("mnemonic") for m in ms]
+    if "ChangeMap" not in ops or set(ops) - DOOR:
+        return None
+    sets = [[flag_of(m["operands"]["sValues"][0]), m["operands"]["iValues"][0], int(m["mnemonic"] == "SetFlag")]
+            for m in ms[:ops.index("ChangeMap")] if m["mnemonic"] in ("SetFlag", "ResetFlag")]
+    return [sorted({tuple(m["operands"]["iValues"][:2]) for m in ms if m["mnemonic"] == "ChangeMap"}),
+            [] if {"Branch", "Jump"} & set(ops) else [s for s in sets if s[0] == PLACE_FLAGS]]
+
+
 class GameFiles:
     """The game's own files as Scripts reads a seed, no port laid over them."""
 
@@ -317,13 +336,15 @@ def main(argv):
         raise SystemExit(f"no scripts in {van}: name the game's extract (weights {argv[1]} <folder>)")
     game = Scripts(GameFiles(van))
     walls = {n: a for n in sorted(game._all()) if (a := shows(game, n)) is not None}
+    doors = {n: d for n in sorted(game._all()) if (d := door(game, n)) is not None}
     doc = {"_about": "What each of the remaster's own field scripts does to a player who meets it where a mod has its "
                      "own events: \"reward\" (gives or takes something, changes the party, starts a fight) or \"scene\" "
                      "(lines and story flags). Written by tools/audit/prscript.py; read by the porter (the package's "
                      "\"cut\"). \"by_flags\": the ones that go by a story flag, which no port sets as the remaster "
                      "does (NativeScripts.flag_driven). \"shows\": the ones that only show a change of the room (a "
-                     "wall opens), with the script their fight goes on to (NativeScripts.room_changes).",
-           "scripts": scripts, "by_flags": by_flags, "shows": walls}
+                     "wall opens), with the script their fight goes on to (NativeScripts.room_changes). \"doors\": "
+                     "the ones that are a door: the maps and arrival points, and the place's switches they set (NativeScripts.doors).",
+           "scripts": scripts, "by_flags": by_flags, "shows": walls, "doors": doors}
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(doc, f, indent=0, ensure_ascii=False)
         f.write("\n")

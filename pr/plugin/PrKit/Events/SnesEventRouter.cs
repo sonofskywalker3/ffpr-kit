@@ -556,6 +556,19 @@ namespace PrKit.Events
                 {
                     return PrOwn(here.Value.Pr, eid, $"object {oid} entity {eid} on the step trigger at ({pick.X},{pick.Y}): entry {ev:X6} runs no event");
                 }
+                // (the exit is the next cell on the SNES, whose trigger here has nothing to say now: a house whose door plays a
+                // scene once, a gate that is open)
+                bool door = here.Value.Pr.Doors.TryGetValue(eid, out var way);
+                if (door && way.Exit != null && pick.Kind == "tile")
+                {
+                    if (Free(way.Exit, pick, here.Value.SnesMap))
+                    {
+                        LastRoute = $"map {MapScripts.MapId}: object {oid} entity {eid}, the way out beside the step trigger at ({pick.X},{pick.Y}): entry {ev:X6} runs no event";
+                        Kit.Info("[snesev] left " + LastRoute);
+                        return Leave(way.Exit, here.Value.SnesMap, true);
+                    }
+                    wayOut = (lastRevision, here.Value.SnesMap, pick, way.Exit, SnesEventRunner.PlayerCell());
+                }
                 // a gate the SNES has nothing (more) to say about is the PR's to open: shut, it would hold the party on its
                 // cell for good. One whose event waits for something (a tablet) stays shut, as on the SNES
                 bool gate = here.Value.Pr.Gates.TryGetValue(eid, out var opening);
@@ -581,6 +594,11 @@ namespace PrKit.Events
                     gateRoute = Routed;
                     return true;
                 }
+                // an event that is this door: what the door's own script sets for the room beyond it (the SNES event changes
+                // that map's tiles once the party is there; the PR's room is drawn from its switch as it loads)
+                if (door && SnesEventRunner.Package.Lands.ContainsKey(EventOf(ev, here.Value.SnesMap)))
+                    foreach (var (segment, index, value) in way.Switches)
+                        Last.Interpreter.DataStorage.Instance?.Set((Last.Interpreter.DataStorage.Category)segment, index, value);
                 SnesEventRunner.Run(ev, here.Value.SnesMap, here.Value.Pr);
                 return false;
             }
@@ -636,6 +654,37 @@ namespace PrKit.Events
             if (gateEvent is not { } g || SnesEventRunner.Busy || MapScripts.Busy) return;
             gateEvent = null;
             if (g.Revision == revision) SnesEventRunner.Run(g.Event, g.SnesMap, g.Pr);
+        }
+
+        // the way out beside the step trigger whose event runs (WayOut): taken once that is over, when the trigger has no
+        // more to say and the party still stands there (the SNES's next cell on is the exit)
+        static (int Revision, int SnesMap, SnesEventPackage.Trigger Pick, SnesEventPackage.WayOut To, (int X, int Y)? Cell)? wayOut;
+
+        // whether a step trigger lets the party by to the exit beside it: no event for one who faces that way
+        static bool Free(SnesEventPackage.WayOut to, SnesEventPackage.Trigger pick, int snesMap)
+        {
+            int faced = SnesEventPrHost.WalkFacing;
+            SnesEventPrHost.WalkFacing = to.From(pick.X, pick.Y);
+            try { return EventOf(pick.Event, snesMap) == 0; }
+            finally { SnesEventPrHost.WalkFacing = faced; }
+        }
+
+        // -> whether the object's own action (the PR's script) does it; asked: that action is what the game asks about now
+        static bool Leave(SnesEventPackage.WayOut to, int snesMap, bool asked)
+        {
+            LeftFrom = (snesMap, to.X, to.Y);
+            if (to.Script == "") { SnesEventPrHost.Goto(to.PrMap, to.Point); return false; }
+            if (!asked && MapScripts.Start(to.Script) is { } why) Kit.Warn($"[snesev] way out: {why}");
+            return true;
+        }
+
+        static void TakeWayOut(int revision)
+        {
+            if (wayOut is not { } w || SnesEventRunner.Busy || MapScripts.Busy || roomChange != null) return;
+            wayOut = null;
+            if (w.Revision != revision || SnesEventRunner.PlayerCell() != w.Cell || !Free(w.To, w.Pick, w.SnesMap)) return;
+            Kit.Info($"[snesev] way out: SNES map {w.SnesMap} ({w.To.X},{w.To.Y}) -> PR map {w.To.PrMap}");
+            Leave(w.To, w.SnesMap, false);
         }
 
         static void WaitToShow(SnesEventPackage.PrRoom room, int entity, int ev) =>
@@ -727,6 +776,7 @@ namespace PrKit.Events
             ShowAdded(f.Value.MapId);
             GateEvent(f.Value.Revision);
             ShowRoomChange(f.Value.Revision);
+            TakeWayOut(f.Value.Revision);
             KeepAway(f.Value.Revision);
             Walked();
             if (stepPoll) PollStep(f.Value.Revision);
