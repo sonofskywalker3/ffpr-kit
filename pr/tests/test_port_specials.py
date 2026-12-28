@@ -33,6 +33,24 @@ class Plan(unittest.TestCase):
         self.assertEqual(owner, {1: 601, 2: SP.COPY_BASE})
         self.assertEqual(writes, {SP.COPY_BASE: (602, POISON, [2])})
 
+    def test_a_look_alone_moves_nobody_elses_special(self):
+        """Monsters 1, 2 and 3 share an ability and keep the byte; 2 hits with another effect."""
+        def enemies(rom):
+            return [types.SimpleNamespace(raw=bytes(31) + bytes([HIT])) for _ in range(4)]
+        van, mod = (types.SimpleNamespace(table=lambda *a: [b""] * 4) for _ in range(2))
+        for looks, owner, writes in (
+                ({2: 9}, {1: 601, 2: SP.COPY_BASE, 3: 601}, {SP.COPY_BASE: (601, HIT, [2])}),
+                ({1: 9, 2: 9, 3: 9}, {1: 601, 2: 601, 3: 601}, {601: (601, HIT, [1, 2, 3])}),
+                ({}, {1: 601, 2: 601, 3: 601}, {})):
+            with mock.patch.object(SP, "pr_specials", return_value={1: 601, 2: 601, 3: 601}), \
+                    mock.patch.object(SP, "moved_bosses", return_value=set()), mock.patch.object(SP, "ROM_BITS", set()), \
+                    mock.patch.object(SP.port_special_looks, "effect_of", lambda rom, e: looks.get(e)), \
+                    mock.patch.object(SP.S, "enemies", enemies), mock.patch.object(SP.S, "blank_enemy", return_value=False), \
+                    mock.patch.object(SP.S, "layout", return_value=()), mock.patch.object(SP.S, "decode_name", return_value="Hit"):
+                SP._PLANS.clear()
+                self.assertEqual(SP.plan(van, mod), (owner, writes))
+                self.assertTrue(all(SP.look_only(enemies(van), a, byte, who) for a, (_, byte, who) in writes.items()))
+
     def test_a_special_the_pr_lacks_is_built_on_the_commonest_one(self):
         self.assertEqual(SP.plain_special({601: [1, 4], 602: [2], 603: [5, 6]}), 601)
         with mock.patch.object(SP, "pr_specials", return_value={1: 601, 2: 602, 3: 602}):
