@@ -403,11 +403,15 @@ class MapPort:
         return world.tiles(m), ways, self.chests(m, vanilla), maps.props(m)[5]
 
     def _outside(self, m, rows, cells):
-        """Whether the mod has the party walk where the map's PR rooms have no cell for it, and the game didn't."""
+        """Whether the mod has the party walk where the map's PR rooms have no cell for it, and the game didn't, or a chest of
+        its own there within the party's reach (the remaster left some of the game's hidden passages out)."""
         sizes = {r[1]: E.room_size(r[1]) for r in rows}
         changed, before = set(cells), self.old.floor.get(m, ())
-        return any((c in changed or c not in before) and not any(0 <= c[0] + dx < sizes[r][0] and 0 <= c[1] + dy < sizes[r][1] for _i, r, dx, dy in rows)
-                   for c in self.world.floor[m])
+        inside = lambda x, y: any(0 <= x + dx < sizes[r][0] and 0 <= y + dy < sizes[r][1] for _i, r, dx, dy in rows)  # noqa: E731
+        floor, was = self.world.floor[m], set(self.chests(m, True))
+        return any((c in changed or c not in before) and not inside(*c) for c in floor) or \
+            any(c not in was and not inside(*c[:2]) and floor & {(c[0] + i, c[1] + j) for i, j in ((0, 1), (1, 0), (0, -1), (-1, 0))}
+                for c in self.chests(m))
 
     def chests(self, m, vanilla=False):
         return sorted((c["x"], c["y"], c.get("item"), c.get("gp"), c.get("battle"), c["switch"])
