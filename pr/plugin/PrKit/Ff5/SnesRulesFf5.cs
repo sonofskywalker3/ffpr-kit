@@ -32,8 +32,8 @@ namespace PrKit.Ff5
 
         // attack types the remaster goes on with, beside those SnesBlowFf5 doesn't know: magic swords (their states are the
         // remaster's), cures of states, lives, a random state of several, changes of rows, what always works, songs
-        static readonly HashSet<int> left = new HashSet<int> { 0x03, 0x04, 0x05, 0x19, 0x1A, 0x1C, 0x26, 0x27, 0x2C, 0x2F, 0x40, 0x43, 0x4F, 0x51, 0x55, 0x57, 0x59, 0x5A, 0x5C, 0x5D, 0x63, 0x6B, 0x70, 0x74 };
-        const int NoType = 0x7F, NamedBlow = 0x02, Sylph = 0x1B, SwitchesState = 0x15, Thrown = 0x45, Coins = 0x46;
+        static readonly HashSet<int> left = new HashSet<int> { 0x03, 0x04, 0x05, 0x19, 0x1A, 0x1C, 0x26, 0x27, 0x2C, 0x2F, 0x40, 0x43, 0x4F, 0x55, 0x57, 0x59, 0x5A, 0x5C, 0x5D, 0x63, 0x6B, 0x70, 0x74 };
+        const int NoType = 0x7F, NamedBlow = 0x02, Sylph = 0x1B, SwitchesState = 0x15, Kills = 0x17, Thrown = 0x45, Coins = 0x46;
         const int Fight = 1, Throw = 17;
         // what strikes with the weapon in the hand: Fight, one nobody chose and one that strikes back; Focus, Jump and what they
         // do when their wait is over; Mug, Mineuchi, Aim, Rapid Fire and a bow's own of it
@@ -228,8 +228,19 @@ namespace PrKit.Ff5
                 int at = x.Value switch { 1 => B.Weak, 2 => B.Half, 3 => B.Immune, 4 => B.Absorb, _ => 0 };
                 if (bit >= 0 && at > 0) f[at] |= (byte)(1 << bit);
             }
-            foreach (int a in p.ConfirmedActiveAttributeList())
-                if (Array.IndexOf(elements, a) is var bit and >= 0) f[B.ElementUp] |= (byte)(1 << bit);
+            // (what a member's gear makes stronger is the ROM's to say: the remaster's rows have more)
+            void Raised(Il2CppSystem.Collections.Generic.List<int> all)
+            {
+                if (all == null) return;
+                foreach (int a in all)
+                    if (Array.IndexOf(elements, a) is var bit and >= 0) f[B.ElementUp] |= (byte)(1 << bit);
+            }
+            if (own == null) Raised(p.ConfirmedActiveAttributeList());
+            else
+            {
+                if (p.BaseActiveAttributeList is { } born) Raised(new Il2CppSystem.Collections.Generic.List<int>(born.Cast<Il2CppSystem.Collections.Generic.IEnumerable<int>>()));
+                Raised(p.TemporaryActiveAttributeList);
+            }
             foreach (var x in p.ConfirmedResistanceCondtionList())
                 if (x.Value == 1 && proofs.TryGetValue(x.Key, out var proof)) f[proof.At] |= (byte)proof.Bit;
             foreach (int kind in p.ConfirmedRaceList())
@@ -339,9 +350,10 @@ namespace PrKit.Ff5
             else if (b.Heal >= 0) Say(-b.Heal, HitType.Hit);
             else if (b.Damage > 0) Say(b.Damage, hit);
             else if (b.Damage == 0) Say(0, blow && given.Count > 0 ? HitType.Hit : HitType.Zero);
-            else if (now > hp || was == HitType.Recovery && now == most) Say(most, HitType.Recovery);
+            else if (now > hp || b.Type == Kills && B.IsUndead(before) || was == HitType.Recovery && now == most) Say(most, HitType.Recovery);
             else if (now < hp) Say(hp - now, HitType.Hit, miss: CalcResult.MissType.NonView);
             else if (was == HitType.Miss) Stands(b, before, Say, ref given);
+            else if (was is HitType.Hit or HitType.Critical && r.GetValue() != 0) Say(0, HitType.Hit);                 // a state alone, on the SNES
             r.SetIsProgCritical(b.Crit);
         }
 

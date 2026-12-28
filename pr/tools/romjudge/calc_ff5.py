@@ -20,11 +20,13 @@ import sys
 sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
 import ff5_ai  # noqa: E402
 import ff5_ai_batch as BATCH  # noqa: E402
+import ff5_battle  # noqa: E402
 import ff5_idmap as M5  # noqa: E402
 from audit.walker import REQFILE  # noqa: E402
 import ff5snes as F5  # noqa: E402
 from romjudge import ff5 as ROM  # noqa: E402
 
+GUARD_OFF, TANGO = 254, 554               # PR abilities: a spell of type 51, a dance that only gives a state
 TIMES = 48
 # the conditions put on both fighters, two in each battle
 STATES = (410, 19, 412, 401, 402, 9, 34, 14)          # Berserk, Protect, Shell, Mini, Toad, Blind, Zombie, Image
@@ -71,16 +73,24 @@ def places(game, dialect):
     return out
 
 
-def real(thrown, idm):
+def real(thrown, idm, undead=False):
     """The steps of a fight in which everybody does everything once: what the game itself asks for each, and what it does with
-    the answers (the fighters' HP and states after every act)."""
-    fire, cure, drain, sleep, flare, life = (idm.spell(s) for s in (0x24, 0x12, 0x2D, 0x28, 0x33, 0x16))
-    acts = [("p0", 1, 0, "e0"), ("p3", 1, 0, "e0"), ("p1", 9, 0, "e0"), ("p2", 14, 0, "e0"), ("p3", 13, 0, "e0"), ("p3", 23, 0, "e0"), ("p0", 24, 0, "e0"),
-            ("p0", 8, 0, "alle"), ("p3", 19, 0, "e0"), ("p0", 20, 0, "alle"), ("p0", 3, drain, "e0"), ("p1", 3, fire, "alle"), ("p1", 3, sleep, "e0"), ("p2", 3, flare, "e0"),
-            ("p2", 3, cure, "allp"), ("p0", 2, "item:2", "p1"), ("p0", 18, f"item:{thrown}", "e0"), ("e0", 1, 381, "p0"), ("e0", 1, 524, "p1"), ("p2", 3, life, "p2")]
-    out = [f"fixture give {thrown} 5 2 9", "fixture gil 99999"]
+    the answers (the fighters' HP and states after every act; everybody has full HP again before the next)."""
+    fire, cure, drain, sleep, flare, life, doom = (idm.spell(s) for s in (0x24, 0x12, 0x2D, 0x28, 0x33, 0x16, 0x30))
+    potion, phoenix, elixir = "item:2", "item:5", "item:4"
+    if undead:
+        hp = 4000
+        acts = [("p0", 1, 0, "e0"), ("p1", 1, 0, "e0"), ("p2", 3, cure, "e0"), ("p2", 3, drain, "e0"), ("p0", 2, potion, "e0"), ("p1", 3, GUARD_OFF, "e0"),
+                ("p1", 3, GUARD_OFF, "alle"), ("p1", 3, TANGO, "e0"), ("p2", 3, doom, "e0"), ("p2", 3, life, "e0"), ("p0", 2, phoenix, "e0"), ("p0", 2, elixir, "e0")]
+    else:
+        hp = 60000
+        acts = [("p0", 1, 0, "e0"), ("p3", 1, 0, "e0"), ("p1", 9, 0, "e0"), ("p2", 14, 0, "e0"), ("p3", 13, 0, "e0"), ("p3", 23, 0, "e0"), ("p0", 24, 0, "e0"),
+                ("p0", 8, 0, "alle"), ("p3", 19, 0, "e0"), ("p0", 3, drain, "e0"), ("p1", 3, fire, "alle"), ("p1", 3, sleep, "e0"), ("p1", 3, TANGO, "e0"), ("p2", 3, flare, "e0"),
+                ("p2", 3, cure, "allp"), ("p0", 2, potion, "p1"), ("p0", 18, f"item:{thrown}", "e0"), ("p1", 3, GUARD_OFF, "e0"), ("e0", 1, 381, "p0"), ("e0", 1, 524, "p1"),
+                ("p0", 20, 0, "alle")]
+    out = [f"fixture give {thrown} 5 2 9 5 9 4 9", "fixture gil 99999"]
     for by, command, what, on in acts:
-        out += [f"act {by} {command} {what} {on} turn", "sleep 5" if command in (9, 14) else "sleep 3", "calc units"]
+        out += [f"unithp e0 {hp} 900", "unithp p1 1000 300", f"act {by} {command} {what} {on} turn", "sleep 6" if command in (9, 14) else "sleep 4", "calc units"]
     return out
 
 
@@ -97,10 +107,11 @@ def batch(port, rom, dll, name="cd-calc", rules="pr"):
     start = [*BATCH.START[:12], "fixture level party 45", *BATCH.START[13:16], f"combat {rules}", "snesrules"]
     asks = [{"id": "start", "from": "the port's New Game", "steps": start, "keep_going": False, "pass": ["combat"], "fail": BATCH.FAIL}]
     begin = lambda p: [f"battle {p}", "until battle phase Play 60", "calc units"]  # noqa: E731
-    p, _m, why = spots[0]
-    steps = [f"equip c{i + 1} {content[w]} 1" for i, w in enumerate((held[5], held[8], held[7], held[6]))] + ["fixture heal", *begin(p), "calc log on"]
-    asks.append({"id": "real", "from": f"everybody's acts on {why}", "steps": [*steps, *real(content[held[5]], idm), "calc log off", "snesrules", "endfight", *BATCH.BACK],
-                 "pass": [r"\[calc\] hit"], "fail": BATCH.FAIL, "keep_going": True})
+    for undead, hands in ((False, (5, 8, 7, 6)), (True, (4, 5, 7, 6))):
+        p, _m, why = spots[undead]
+        steps = [f"equip c{i + 1} {content[held[w]]} 1" for i, w in enumerate(hands)] + ["fixture heal", *begin(p), "calc log on"]
+        asks.append({"id": f"real{undead:d}", "from": f"everybody's acts on {why}", "steps": [*steps, *real(content[held[5]], idm, undead), "calc log off", "snesrules", "endfight", *BATCH.BACK],
+                     "pass": [r"\[calc\] hit"], "fail": BATCH.FAIL, "keep_going": True})
     with open(os.path.join(port, "snes_battle.json"), encoding="utf-8") as f:
         items = sorted(map(int, json.load(f)["items"]))
     fours = [held[i:i + 4] for i in range(0, len(held), 4)]
@@ -148,7 +159,7 @@ def questions(path):
             at = line.find("[calc] {")
             if at < 0:
                 continue
-            q = json.loads(line[at + 7:])
+            q = json.JSONDecoder().raw_decode(line, at + 7)[0]      # (a failed step repeats the line it stopped at)
             if "unit" in q:
                 units = {**units, q["unit"]: q}
             elif "got" in q:
@@ -168,6 +179,8 @@ PARTY_EXACT = {"level": "level", "hp": "hp", "max_hp": "max_hp", "mp": "mp", "st
                "defense": "defense", "evade": "evade", "mdef": "mdef", "mevade": "mevade"}
 MONSTER_EXACT = {k: v for k, v in PARTY_EXACT.items() if k not in ("strength", "agility", "vitality")} | {"attack": "attack"}
 NOT_HELD = 0x80
+DEAD, WILD = 5, {34, 410, 12}                                                # conditions: the zombie, the berserk and the confused
+OWN_DICE = {0x09, 0x3C}                                                      # types whose lowest and highest number isn't on the judge's two dice
 
 
 def status_bytes(conditions):
@@ -222,15 +235,17 @@ def said(answer, undead=False):
 def compare(path, rom):
     """[(units, question, attack, Outcome without the chances, with them)] of a log against a ROM"""
     game, idm, content = ROM.Game(rom), M5.load(), content_of()
-    spell_of = {}
+    spell_of = dict(ff5_battle.PHOENIX)
     for s in range(256):
         spell_of.setdefault(idm.spell(s), s)
     asked, attacks = [], []
     for units, q in questions(path):
         what = q["what"]
         by, on = (rom_unit(units[q[k]], idm, content) for k in ("by", "on"))
-        if what == "l":
-            continue
+        if what == "l" or any(k.startswith("error") or k == "none" for k in q["got"]):
+            continue                                                       # (none: the remaster's own calculator threw)
+        if any(DEAD in units[q[k]]["conditions"] for k in ("by", "on")) or what == "381" and WILD & set(units[q["by"]]["conditions"]):
+            continue                                                       # (nobody aims at the dead; a monster out of its mind picks its own target in the ROM)
         if what.startswith("item:"):
             a = ROM.Attack(by, on, spell=content[int(what[5:])], command=ROM.ITEM)
         elif what[0] == "r" or int(what) == 381:
@@ -253,7 +268,7 @@ def hit_chance(o):
     return min(to_hit, 100) / 100 * (1 - min(evade, 99) / 100)
 
 
-def differences(units, q, a, never, always):
+def differences(units, q, kind, never, always):
     """[(what, text)] where an answer of the game's isn't what the ROM does"""
     target = units[q["on"]]
     undead = 6 in target["races"] or 34 in target["conditions"]
@@ -265,12 +280,15 @@ def differences(units, q, a, never, always):
         return [("the ROM", never.error)]
     blow = q["what"][0] == "r" or q["what"] == "381"
     hits = sum(n for h, *_x, n in got if h)
-    p = hit_chance(never)
+    p = None if q["what"] == "r:13" and kind == 0x06 else hit_chance(never)           # (a spell's weapon rolls nothing: that is the theft's roll)
     miss = all(s.missed or not s.words for r in never.runs for s in r.strikes) and not any(k[1] not in ("mp",) for r in never.runs for k in r.changes)
     want = 0 if miss else 1 if p is None else p
+    silent = miss and not any(s.missed for r in never.runs for s in r.strikes)          # (it struck and there was nothing to change: no miss)
     none = sum(n for k, n in q["got"].items() if k.startswith(f"{ZERO}:"))             # (a 0: a hit on the ROM, or nobody it could hurt)
-    if all(abs(h / times - want) > 0.05 + 2.6 * math.sqrt(max(want * (1 - want), 0.01) / times) for h in (hits, hits + none)):
+    if not silent and all(abs(h / times - want) > 0.05 + 2.6 * math.sqrt(max(want * (1 - want), 0.01) / times) for h in (hits, hits + none)):
         out.append(("hits", f"{hits / times:.2f} of the time, the ROM {want:.2f}"))
+    # (one of the two dice missed, so the other's number alone is known: no range)
+    ranged = kind not in OWN_DICE and len({all(s.missed for s in r.strikes) for r in never.runs}) == 1
     spans = collections.defaultdict(list)
     for _h, words, _c, _n in got:
         for w, v in words.items():
@@ -288,6 +306,8 @@ def differences(units, q, a, never, always):
                 continue                                                       # (nothing to fill: the ROM changes nothing)
             if not mine and hi:
                 out.append((word, f"none, the ROM {lo}-{hi}"))
+            elif mine and not ranged and hi:
+                continue
             elif mine and (min(mine) < lo or max(mine) > hi):
                 out.append((word, f"{min(mine)}-{max(mine)}, the ROM {lo}-{hi}"))
             elif mine and hits >= 30 and hi > lo and (max(mine) - min(mine)) < 0.6 * (hi - lo):
@@ -295,7 +315,9 @@ def differences(units, q, a, never, always):
         if blow:
             mine = {c for _h, _w, cs, _n in got for c in cs} - {5}
             rom = set()
-            for r in never.runs + always.runs:
+            # (a strike more: the spell the weapon casts after a hit, which isn't the blow's)
+            own = len(never.runs[0].strikes) == len(always.runs[0].strikes)
+            for r in never.runs + (always.runs if own else ()):
                 for (who, name), (before, after) in r.changes.items():
                     if who == "on" and name.startswith("status"):
                         rom |= {ff5_ai.STATUS.get(f"{int(name[-1]) - 1}.{b}", f"{name[-1]}.{b}") for b in range(8) if after & ~before & 1 << b}
@@ -331,7 +353,7 @@ def main(argv=None):
             name, kind = ("Fight", 1) if attack.command == ROM.FIGHT else (items[attack.spell].name, items[attack.spell].props.get("atk_type", 0) & 0x7F) if attack.command == ROM.ITEM else names[attack.spell]
         if kind in LEFT and q["what"][0] != "r":
             continue
-        found = differences(units, q, attack, never, always)
+        found = differences(units, q, kind, never, always)
         seen[bool(found)] += 1
         states = lambda k: "+".join(map(str, units[q[k]]["conditions"]))  # noqa: E731
         who = " ".join(f"{q[k]}{'(' + states(k) + ')' if states(k) else ''}" for k in ("by", "on"))

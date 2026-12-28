@@ -43,10 +43,14 @@ ones decided by hand and why; the porter's report lists them for each port. For 
 - **`tests/test_ff5_ai.py`**: every script reads to its end, every ability a script can cast is a row of the port's, the
   status bits are those the ROM's own spells set, and a port without the SNES rules never touches a monster.
 - **The judge** makes random battles in the ROM's memory and compares a turn's or a reaction's set, step, variables, flags,
-  attacks and targets: `python -m romjudge.ai_ff5 ROM` (from `tools/`). It ends with what isn't alike. Nothing is, in the
-  plain game and in two Career Day seeds (992 battles each).
+  attacks and targets: `python -m romjudge.ai_ff5 ROM` (from `tools/`). It ends with what isn't alike. In the plain game
+  and in three Career Day seeds nothing isn't; in a fourth (777) one battle of 496, the second limit below.
 - **In the game**: `ff5_ai_batch.py batch PORT DLL OUT.json` picks the fewest battles in which every command and condition
   is used, plays them under both rules, and `read LOG` compares what the scripts chose with what the monsters did.
 
-Known limit: when several monsters fall to one attack, the ROM takes their last reactions in the order of its own list and
-the remaster in the order they fall, so a script that counts the fallen can count them in another order.
+Known limits:
+
+- When several monsters fall to one attack, the ROM takes their last reactions in the order of its own list and the
+  remaster in the order they fall, so a script that counts the fallen can count them in another order.
+- Career Day's website writes its description text over the end of Omega's script (253). On some seeds (777) a leftover
+  letter of it reads as a condition, and the SNES's Omega answers hits with an attack nobody wrote. The port's doesn't.

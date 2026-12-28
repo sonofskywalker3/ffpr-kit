@@ -35,6 +35,7 @@ namespace PrKit.Ff5
             Hooks.Patch(harmony, typeof(CalcControllerProvider), "GetUniqueStatus", typeof(HarnessCalc), postfix: nameof(Asked_Postfix));
         }
 
+        [HarmonyPriority(Priority.Last)]     // (after the rules': what is logged is what the game goes on with)
         public static void Asked_Postfix(CalcControllerProvider __instance, ICalcResult __result)
         {
             if (!logging || asking) return;

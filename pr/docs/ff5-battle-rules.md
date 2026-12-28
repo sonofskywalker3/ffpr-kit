@@ -27,8 +27,8 @@ byte of both fighters alike: 13,532 of 13,532 on the plain ROM, 8,020 of 8,020 o
 
 ## What the Pixel Remaster changed
 
-Measured on 2026-12-28: the game answered 1,304 questions 48 times each (226 spells and 22 weapons on five kinds of
-monster and on each other, eight states), and the ROM's code was asked the same. 999 answers were alike. The rest:
+Measured on 2026-12-28: the game answered 1,265 questions 48 times each (226 spells and 22 weapons on five kinds of
+monster and on each other, eight states), and the ROM's code was asked the same. 1,049 answers were alike. The rest:
 
 | | SNES | Pixel Remaster | For example |
 |---|---|---|---|
@@ -37,6 +37,7 @@ monster and on each other, eight states), and the ROM's code was asked the same.
 | **Attacks nobody evades**: Almagest, Mustard Bomb, Stomach Acid, Quicksand, Blaze, Delta Attack, Exploder | always hit | Magic Evade avoids them | Almagest at 95% Magic Evade: always, not 6% |
 | **Magic that strikes as a blow**: Chocobo Kick, Fat Chocobo, Gungnir, Reaper's Sword, Jump | Defense counts | Magic Defense, or none | Chocobo Kick on a heavy monster: 0, not 180-198 |
 | **Staves and swords that hold a spell** in a Fight | count as aimed at a group: half power, half the chance | full | Light Staff: 150-168, not 330-372; Drain Sword hits 17%, not 42% |
+| **Kick** | the fists' sum, so next to nothing without Barehanded | the weapon's | 0-12 on each, not 1460 |
 | **Bells** | a die from half their power up | nearly a fixed number | Giyaman's Bell: 119-323, not 323-374 |
 | **Artemis's Bow** and the others strong against one kind | by the ROM's kind of monster | by the remaster's | |
 | **Dragoon Spear in a Jump** | doubled | not | 4104-4608, not 2052-2304 |
@@ -73,7 +74,7 @@ They are part of how the SNES game plays, and the judge wants them:
 ## What stays the remaster's
 
 - Attacks that cure states, bring back the fallen, end a battle, show a monster's numbers, change rows, give a random state
-  or a song's (types 03-05, 19, 1A, 1C-23, 26, 27, 2C, 40, 43, 44, 48, 4F, 55, 57, 59-5E, 60-63, 65-6B, 70, 71, 74).
+  or a song's (types 03-05, 19, 1A, 1C-23, 26, 27, 2C, 2F, 40, 43, 44, 48, 4F, 55, 57, 59-5E, 60-63, 65-6B, 70, 71, 74).
 - What a spell's state does, how long it lasts and how it is shown.
 - A weapon's own spell after a blow and its special in place of one (`battle_extra_data`), with the mod's numbers.
 - Steal, Catch, Release, Control, Mix's recipes, Terrain's choice.

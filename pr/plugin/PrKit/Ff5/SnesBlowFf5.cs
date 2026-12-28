@@ -87,7 +87,7 @@ namespace PrKit.Ff5
         static int Word(byte[] f, int at) => f[at] | f[at + 1] << 8;
         static void Word(byte[] f, int at, int v) { f[at] = (byte)v; f[at + 1] = (byte)(v >> 8); }
         static bool Has(byte[] f, int status, int always, int bits) => ((f[status] | f[always]) & bits) != 0;
-        static bool IsUndead(byte[] f) => (f[Kind] & Undead) != 0 || (f[ArmorProperties] & 0x02) != 0;
+        public static bool IsUndead(byte[] f) => (f[Kind] & Undead) != 0 || (f[ArmorProperties] & 0x02) != 0;
         static bool IsHeavy(byte[] f) => (f[Kind] & Heavy) != 0;
         bool OnMonster => OnPlace >= Monsters;
         bool ByMonster => ByPlace >= Monsters;
