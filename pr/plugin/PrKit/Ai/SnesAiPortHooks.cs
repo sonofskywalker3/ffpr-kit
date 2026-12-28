@@ -9,17 +9,19 @@ using Last.Interpreter;
 
 namespace PrKit.Ai
 {
-    // The PR side of SnesAiPort: Last.* only, the same in every game. A turn: the marked Act row asks the dialect and
-    // queues its first act the way the PR's Act does (the act-select controller's normal act, the row's turn counter
-    // moved on); a counter: the marked CounterAct row is rewritten to the dialect's act and the PR's CounterAct queues
-    // it. The act's targets are the plan's (the act-select's act data, taken in its prefix).
+    // The PR side of SnesAiPort: Last.* only, the same in every game.
+    //  - A turn: the shim's Act row asks the dialect and queues its act the way the PR's Act does (the act-select
+    //    controller's normal act, the row's turn counter moved on), several the way its LoopAct does.
+    //  - A counter: the CounterAct row is rewritten to the dialect's act and the PR's CounterAct queues it; several are
+    //    queued one by one, as several rows would. A fall: the FinalAttackAct row, the same way.
+    //  - The acts' targets are the plan's (the act-select's act data, taken in its prefix).
     public static class SnesAiPortHooks
     {
         public static bool Verbose;
-        public static int Turns, Counters, Passes;
-        public static string LastTurn = "none", LastCounter = "none";
+        public static int Turns, Counters, Falls, Passes;
+        public static string LastTurn = "none", LastCounter = "none", LastFall = "none";
 
-        static MethodInfo getAse, setNormal;
+        static MethodInfo getAse, setNormal, setLoop, setCounter, setFinal;     // setLoop: null in a game without one
         static SnesAiBattle battle;
         static int battleSerial, fightSerial = -1;
         static readonly Dictionary<IntPtr, Queue<SnesAiAct>> planned = new Dictionary<IntPtr, Queue<SnesAiAct>>();
@@ -34,8 +36,18 @@ namespace PrKit.Ai
                         ?? throw new MissingMethodException("ActSelectEnemyController.SetActAbilityNormal");
             h.Patch(AccessTools.Method(t, "Act") ?? throw new MissingMethodException("BattleAI.Act"),
                 prefix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(Act_Prefix)));
+            setLoop = AccessTools.Method(typeof(ActSelectEnemyController), "SetActAbilityLoopAttack");
+            setCounter = AccessTools.Method(typeof(ActSelectEnemyController), "SetActAbilityCounter");
+            setFinal = AccessTools.Method(typeof(ActSelectEnemyController), "SetActAbilityFinalAttack");
             h.Patch(AccessTools.Method(t, "CounterAct") ?? throw new MissingMethodException("BattleAI.CounterAct"),
                 prefix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(CounterAct_Prefix)));
+            if (SnesAiPort.Dialect is ISnesAiShim)
+            {
+                h.Patch(AccessTools.Method(t, "FinalAttackAct") ?? throw new MissingMethodException("BattleAI.FinalAttackAct"),
+                    prefix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(FinalAttackAct_Prefix)));
+                h.Patch(AccessTools.PropertyGetter(typeof(Last.Data.Master.Monster), "ScriptId") ?? throw new MissingMethodException("Monster.get_ScriptId"),
+                    postfix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(ScriptId_Postfix)));
+            }
             var sync = AccessTools.Method(t, "SyncAI");
             if (sync != null) h.Patch(sync, prefix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(SyncAI_Prefix)));
             var create = AccessTools.Method(typeof(InstantiateManager), "Create");
@@ -62,14 +74,29 @@ namespace PrKit.Ai
             battleSerial++;
             planned.Clear();
             party = __0;
+            fightSnes = CombatRules.Snes;
         }
         static int party;
+        static bool fightSnes;      // the rules when this battle was made, before its monsters' scripts load
+
+        // whether the SNES scripts run now: with a shim the battle's own choice, as its scripts are loaded once
+        static bool Snes => SnesAiPort.Dialect is ISnesAiShim ? fightSnes : CombatRules.Snes;
+
+        // a monster of the port's loads the shim's script under the SNES rules (ISnesAiShim)
+        public static void ScriptId_Postfix(Last.Data.Master.Monster __instance, ref int __result)
+        {
+            try
+            {
+                if (SnesAiPort.Dialect is ISnesAiShim shim && fightSnes && SnesAiPort.Dialect.Runs(__instance.Id)) __result = shim.Shim;
+            }
+            catch (Exception e) { Hooks.WarnOnce("snesai-script", e); }
+        }
 
         // a monster the port gave a SNES script (the dialect's ties): its shim rows are the host's
         static bool Ours(BattleAICore bc, out ActSelectEnemyController c, out BattleEnemyData me)
         {
             me = null;
-            c = SnesAiPort.Dialect == null || !CombatRules.Snes ? null : Controller(bc);   // PR rules: the PR's own AI
+            c = SnesAiPort.Dialect == null || !Snes ? null : Controller(bc);   // PR rules: the PR's own AI
             if (c == null) return false;
             me = Owner(c);
             var id = me?.GetMonster()?.Id ?? 0;
@@ -129,6 +156,7 @@ namespace PrKit.Ai
                     if (u == null) b.Units.Add(u = new SnesAiUnit { Party = true, Pr = pd });
                     u.Slot = pd.corpsIndex;
                     u.PrId = pd.ownedCharacterData?.characterStatusId ?? 0;
+                    u.BackRow = pd.corps?.Id == Last.Defaine.User.CorpsId.Back;
                     Fill(u);
                 }
                 int next = b.Monsters.Any() ? b.Monsters.Max(x => x.Slot) + 1 : 0;
@@ -138,7 +166,8 @@ namespace PrKit.Ai
                     if (ed == null) continue;
                     seen.Add(ed.Pointer);
                     var u = b.Units.FirstOrDefault(x => x.Pr != null && x.Pr.Pointer == ed.Pointer);
-                    if (u == null) b.Units.Add(u = new SnesAiUnit { Party = false, Pr = ed, Slot = next++, Cell = ed.UniqueId, PrId = ed.GetMonster()?.Id ?? 0 });
+                    if (u == null) b.Units.Add(u = new SnesAiUnit { Party = false, Pr = ed, Slot = next++, Cell = ed.UniqueId });
+                    u.PrId = ed.GetMonster()?.Id ?? u.PrId;     // a form it takes is another monster
                     Fill(u);
                 }
             }
@@ -172,13 +201,40 @@ namespace PrKit.Ai
             return l.Length == 0 ? null : new Il2CppReferenceArray<BattleUnitData>(l);
         }
 
-        static void FileLines(BattleAICore bc, int ability, List<string> lines)
+        // the PR shows an act's lines by its ability
+        static void FileLines(BattleAICore bc, SnesAiPlan plan)
         {
             var dic = bc.msgExecuteInfos;
             if (dic == null) return;
-            var arr = new Il2CppStringArray(lines.ToArray());
-            if (dic.ContainsKey(ability)) dic[ability] = arr; else dic.Add(ability, arr);
+            foreach (var g in plan.Acts.Select((a, k) => (a.Ability, Lines: plan.LinesOf(k))).GroupBy(x => x.Ability))
+            {
+                var arr = new Il2CppStringArray(g.SelectMany(x => x.Lines).ToArray());
+                if (dic.ContainsKey(g.Key)) dic[g.Key] = arr; else dic.Add(g.Key, arr);
+            }
         }
+
+        // a plan's acts by one of the act-select controller's setters, with their targets and lines
+        static void Queue(BattleAICore bc, ActSelectEnemyController c, BattleEnemyData me, SnesAiPlan plan, MethodInfo set)
+        {
+            planned[me.Pointer] = new Queue<SnesAiAct>(plan.Acts);
+            foreach (var act in plan.Acts)
+            {
+                var args = new object[set.GetParameters().Length];
+                args[0] = act.Ability;
+                args[1] = Targets(act);
+                set.Invoke(c, args);
+            }
+            FileLines(bc, plan);
+        }
+
+        static SnesAiHit HitOn(SnesAiBattle b, ActSelectEnemyController c) => new SnesAiHit
+        {
+            Attacker = UnitOf(b, c.GetRecevieUser()),
+            Ability = c.GetRecevieAbilityId(),
+            Item = c.GetRecevieItemId(),
+            Elements = c.GetReceiveAttributeIds()?.ToArray()?.ToArray(),
+            Damaged = c.IsDamaged(),
+        };
 
         // ---- a turn ------------------------------------------------------------------------------------------
         public static bool Act_Prefix(BattleAICore __0, ref int __result)
@@ -196,17 +252,8 @@ namespace PrKit.Ai
                 LastTurn = $"{self}: {plan}";
                 if (Verbose) Log("turn " + LastTurn);
                 if (plan.Acts.Count == 0) return true;   // the row's own operands (the shim's idle act)
-                var act = plan.Acts[0];
-                var targets = Targets(act);
-                var q = new Queue<SnesAiAct>();
-                if (targets != null) q.Enqueue(act);
-                planned[me.Pointer] = q;
-                var ps = setNormal.GetParameters();
-                var args = new object[ps.Length];
-                args[0] = act.Ability;
-                args[1] = targets;
-                setNormal.Invoke(c, args);
-                FileLines(__0, act.Ability, plan.Lines);
+                if (setLoop == null && plan.Acts.Count > 1) plan.Acts.RemoveRange(1, plan.Acts.Count - 1);
+                Queue(__0, c, me, plan, plan.Acts.Count > 1 ? setLoop : setNormal);
                 __0.turnCounter = __0.turnCounter + 1;
                 __result = 0;
                 return false;
@@ -225,29 +272,46 @@ namespace PrKit.Ai
                 var b = Battle();
                 var self = UnitOf(b, me);
                 if (self == null || !self.Alive) { __result = 0; return false; }
-                var hit = new SnesAiHit
-                {
-                    Attacker = UnitOf(b, c.GetRecevieUser()),
-                    Ability = c.GetRecevieAbilityId(),
-                    Item = c.GetRecevieItemId(),
-                    Damaged = c.IsDamaged(),
-                };
+                var hit = HitOn(b, c);
                 b.Counters++;
                 var plan = SnesAiPort.Dialect.Counter(b, self, hit);
                 Counters++;
                 LastCounter = $"{self} hit by {hit.Attacker?.ToString() ?? "?"} (ability {hit.Ability}, item {hit.Item}): {plan?.ToString() ?? "none"}";
                 if (Verbose) Log("counter " + LastCounter);
                 if (plan == null || plan.Acts.Count == 0) { __result = 0; return false; }
+                if (plan.Acts.Count > 1) { Queue(__0, c, me, plan, setCounter); __result = 0; return false; }
                 var act = plan.Acts[0];
                 var op = __0.op;
                 op.iValues = new Il2CppStructArray<int>(new[] { act.Ability });
                 op.rValues = new Il2CppStructArray<double>(new[] { 100.0 });
-                op.sValues = new Il2CppStringArray(plan.Lines.ToArray());
+                op.sValues = new Il2CppStringArray(plan.LinesOf(0).ToArray());
                 var targets = Targets(act);
                 if (targets != null) planned[me.Pointer] = new Queue<SnesAiAct>(new[] { act });
                 return true;   // the PR's CounterAct queues the rewritten row
             }
             catch (Exception e) { Hooks.WarnOnce("snesai-counter", e); return true; }
+        }
+
+        // ---- its fall ----------------------------------------------------------------------------------------
+        public static bool FinalAttackAct_Prefix(BattleAICore __0, ref int __result)
+        {
+            try
+            {
+                if (!Ours(__0, out var c, out var me)) return true;
+                if (!c.IsReadyActFinalAttack()) return true;
+                __result = 0;
+                var b = Battle();
+                var self = UnitOf(b, me);
+                if (self == null || self.Hp > 0) return false;
+                var hit = HitOn(b, c);
+                var plan = SnesAiPort.Dialect.Counter(b, self, hit);
+                Falls++;
+                LastFall = $"{self} felled by {hit.Attacker?.ToString() ?? "?"} (ability {hit.Ability}, item {hit.Item}): {plan?.ToString() ?? "none"}";
+                if (Verbose) Log("fall " + LastFall);
+                if (plan != null && plan.Acts.Count > 0) Queue(__0, c, me, plan, setFinal);
+            }
+            catch (Exception e) { Hooks.WarnOnce("snesai-fall", e); }
+            return false;
         }
 
         // the act's targets from the plan (first prefix: a plugin's own run after)

@@ -24,6 +24,8 @@ namespace PrKit
             Ff5.WeaponRules.Start(Harmony);
         }
 
+        partial void RegisterGameAi() => Ff5.SnesAiFf5.Register();
+
         partial void RegisterGameRewards() => PortRewards.Install = Ff5.BattleRewards.Apply;
     }
 
