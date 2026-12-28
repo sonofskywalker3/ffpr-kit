@@ -85,3 +85,7 @@ They are part of how the SNES game plays, and the judge wants them:
     python -m romjudge.blow_ff5 [--rom ROM] [--each N] [--types 06,3A]                    the arithmetic, offline, a minute
     python -m romjudge.calc_ff5 batch PORT OUT.json --rom ROM --dll DLL --rules snes      a run for the workshop's runner
     python -m romjudge.calc_ff5 read LOG --rom ROM                                        ... and its log against the ROM
+
+With the Pixel Remaster's rules nothing changes: a Career Day seed (web-12345) ported with and without all this has the same
+552 files, byte for byte, and four more that only the SNES rules read (`snes_battle.json`, `snes_ai.json`, the monsters'
+stand-in script and its key), 2026-12-28.
