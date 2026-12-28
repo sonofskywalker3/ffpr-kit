@@ -101,7 +101,7 @@ class Route:
         if "answer" in words:
             at = words.index("answer")
             words, answers = words[:at], [int(x) for x in words[at + 1:]]
-        if not re.fullmatch(r"[ca]-?\d+,-?\d+|e\d+(/\d+)*|fly\d+,\d+|ride|land|free", words[0]):
+        if not re.fullmatch(r"[ca]-?\d+,-?\d+|e\d+(/\d+)*|fly\d+,\d+|ride|land|climb|free", words[0]):
             raise ValueError(f"line {k}: {words[0]}?")
         bad = [w for w in words[1:] if not re.match(r"(side|stand|face|secs)=", w)]
         if bad:

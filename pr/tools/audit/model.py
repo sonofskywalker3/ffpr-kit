@@ -236,6 +236,11 @@ class Port:
         (room_layouts.Layouts, as the package's writer goes by it)."""
         return self._layouts()(room, entity)
 
+    def puppets(self, room):
+        """The entities a room's load script moves about by itself (SetPuppet)."""
+        script = self._layouts().script(room) or {}
+        return {m["operands"]["iValues"][1] for m in script.get("Mnemonics") or [] if m.get("mnemonic") == "SetPuppet"}
+
     @lru_cache(maxsize=None)
     def rooms(self):
         """{PR map id: room name} (map.csv)."""

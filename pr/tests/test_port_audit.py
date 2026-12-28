@@ -786,6 +786,13 @@ class NeverShown(unittest.TestCase):
         self.assertEqual(found(), ["native/unfired/m5:tile:8,8:R"])
         room.update(steps=[[8, 8, 100]], triggers=room["triggers"][1:])
         self.assertEqual(found(), [])
+        # a wall of the remaster's on the step object's own cell, unless the room's load script moves it away
+        wall = {"layer": "ev_a", "type": 5, "x": 9, "y": 9, "props": {"entity_id": 7, "collision": True}}
+        seed.room_objects = lambda name: [{"layer": "ev_a", "type": 2, "x": 9, "y": 9, "props": {"entity_id": 6}}, wall]
+        seed.puppets = lambda name: set()
+        self.assertEqual(found(), ["native/unfired/m5:tile:8,9"])
+        seed.puppets = lambda name: {7}
+        self.assertEqual(found(), [])
         del seed.pkg["init_bits"]                                                   # not told: every one counts
         self.assertIsNone(Events.written_bits(Events(seed)))
 

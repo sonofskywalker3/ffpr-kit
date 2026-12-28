@@ -26,6 +26,7 @@ from .prscript import Scripts, weight
 
 AUDIT = "native"
 NPC = 6
+STEP, THING = 2, 5  # a trigger one steps on; a thing with a body, or a wall of the story's
 GOTO_MAP = 3      # a door: its map_id and point_id say where to
 CHEST_ACTION = 6
 NEAR = 2          # cells: how far the package looks for an NPC's PR object
@@ -261,6 +262,23 @@ def _in_the_way(seed, r, m, x, y):
     return None
 
 
+def _walled(seed, r, kind, x, y, entry):
+    """The entity of a wall object that stands on the step object acting for an SNES trigger in room r, in every story
+    layout the port can show, or None: nobody can step there (Ronka's front: the cannons' wall before the great one). A
+    wall the room's load script handles by itself is left out: it moves it away (Kuza's door)."""
+    tied = {t[6] for t in r["triggers"] if tuple(t[:4]) == (kind, x, y, entry) and len(t) > 6}
+    objs = seed.room_objects(r["name"])
+    own = [o for o in objs if o["props"].get("entity_id") in tied]
+    if not own or any(o["type"] != STEP for o in own):
+        return None                       # (an object that answers the action key needs nobody on its cell)
+    walls = [o["props"]["entity_id"] for o in objs
+             if o["type"] == THING and o["props"].get("collision") and o["props"].get("entity_id") not in tied
+             and any((o["x"], o["y"]) == (w["x"], w["y"]) for w in own)]
+    walls = [e for e in walls if seed.met(r["name"], e) == {True}]
+    handled = seed.puppets(r["name"]) if walls else ()
+    return next((e for e in walls if e not in handled), None)
+
+
 def _for_another(seed, m, r):
     """{(kind, x, y, entry): entity} of the step triggers of room row r whose object stands on the cell of another
     trigger tied to it, and acts for that one alone (the porter's own rule: FrontEnd.untie_beside)."""
@@ -299,7 +317,9 @@ def unfired(seed, rooms=None):
         for kind, x, y, entry in rows:
             fx = ev.entry_effects(entry)
             if (kind, x, y, entry) in tied:
-                block = {r["name"]: e for r in d["rooms"] for e in [_in_the_way(seed, r, m, x, y)] if e} if kind == "tile" else {}
+                block = {r["name"]: e for r in d["rooms"]
+                         for e in [(_in_the_way(seed, r, m, x, y) if kind == "tile" else None) or
+                                   _walled(seed, r, kind, x, y, entry)] if e}
                 for r, e in [(r, asleep[r["name"]].get((kind, x, y, entry))) for r in d["rooms"]]:
                     if e and fx.events:
                         out.append(finding(AUDIT, "unfired", f"m{m}:{kind}:{x},{y}:{r['name']}", "high" if fx.progress() else "medium",
@@ -309,7 +329,7 @@ def unfired(seed, rooms=None):
                                            rewards=sorted(set(fx.rewards)), events=sorted(fx.events)[:8], objects=[e]))
                 if block and fx.progress():
                     out.append(finding(AUDIT, "unfired", f"m{m}:{kind}:{x},{y}", "high",
-                                       f"{seed.place(m)}: nobody can step on the mod's tile at ({x},{y}): "
+                                       f"{seed.place(m)}: nobody can step on the mod's {kind} at ({x},{y}): "
                                        + ", ".join(f"object {e} of {n}" for n, e in block.items())
                                        + f" stands there: {fx.summary()}",
                                        snes_map=m, cell=[x, y], entry=entry, rewards=sorted(set(fx.rewards)),
