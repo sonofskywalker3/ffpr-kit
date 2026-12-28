@@ -25,6 +25,7 @@ ALL_ALLIES, ALL_FOES = 2, 4                  # ranges whose damage isn't shared 
 ITEM_HITS = 8
 BLIND = 1                                    # its bit in the SNES's status bytes
 NOTHING = (19, 0)                            # functions that do nothing
+DRAWS = 46                                   # brings another ability: one of a random group's
 RECOVERY, MAGIC, STATUS, STATUSES, CURE, CURES, ABSORB, ESCAPE, UNIQUE = 1, 3, 9, 10, 11, 12, 13, 16, 23
 OF_BASE, FILLS, ONE_DIGIT, OWN_STATUS, BY_NUMBER, OF_STAT = 33, 34, 36, 38, 49, 42
 QUIET = {4, 5, 6, 7, 15, 18, 19, 21, 22, 25, 26, 27, 28, 29, 35, 40, 41, 43, 50, 60, 72, 73}     # no number, no status told here
@@ -48,6 +49,7 @@ class Remaster:
         for r in table("condition_group").values():
             self.sets.setdefault(int(r["group_id"]), set()).add(int(r["condition_id"]))
         self.functions = table("function_group")
+        self.drawn = table("ability_random_group")
         self.battle = (combat or {}).get("ff4_battle") or {}
         self.limit = self.battle.get("hit_limit") or LIMIT
         self.once, self.sure, self.boss_once = (set(self.battle.get(k) or ()) for k in ("one_try", "sure_spells", "boss_once"))
@@ -80,6 +82,11 @@ class Remaster:
     def ability(self, i, kind="spell"):
         """kind: "spell", or "gear" for what a piece of gear casts when it is used as an item."""
         return self._row(i, self.abilities[i], kind)
+
+    def draws(self, i):
+        """The abilities a row brings one of, by chance."""
+        groups = {f[1] for f in self.ability(i).functions if f[0] == DRAWS}
+        return [int(r["ability_id"]) for r in self.drawn.values() if int(r["group_id"]) in groups]
 
     def item(self, i, content):
         return self._row(i, self.items[i], "item", content)

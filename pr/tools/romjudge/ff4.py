@@ -38,6 +38,7 @@ WINDOW = 24                                  # how much code a place is known by
 WAITS = (0x028006, 0x048004)                 # more of the pictures' and the sound's entries, which others call (JSL)
 ODDS, NEVER = 99, 0xFF                       # a chance is one of so many; the number no chance comes up at
 DICE = (0, 128, 255)                         # a roll's lowest, middle and highest
+AGAIN = 200                                  # how often the die is dealt after the numbers of `first`
 
 PARTY, MONSTERS = 5, 8                       # the fighters: five characters, then the monsters
 FIGHTERS, FIGHTER = 0x2000, 0x80             # each one's numbers in battle
@@ -93,6 +94,7 @@ class Act:
     command: int = MAGIC
     itself: bool = False             # aimed at who does it
     ram: tuple = ()                  # ((address, bytes)..): more memory, over everything
+    first: tuple = ()                # what the first questions for "a number from X to A" get before the die: which attack a call brings
 
 
 Change = namedtuple("Change", "hp mp gained lost")       # what an act did to someone past the numbers; statuses as 32 bits
@@ -207,7 +209,7 @@ class Game:
         if not ours:                          # a monster's act is the script its AI wrote: the command, the attack, the end
             ram[SCRIPTS + SCRIPT * (by - PARTY)] = [0xC0 + a.command, a.attack, 0xFF]
         ram.update({at: bytes(v) for at, v in a.ram})
-        return Job(self.at["act"], ram, [(FIGHTERS, FIGHTER * (PARTY + MONSTERS))], random=[die], p=0x20, steps=400000), by, on
+        return Job(self.at["act"], ram, [(FIGHTERS, FIGHTER * (PARTY + MONSTERS))], random=[*a.first, *[die] * (AGAIN if a.first else 1)], p=0x20, steps=400000), by, on
 
     def acts(self, acts, dice=DICE, lucky=True):
         """Each act's Outcome. lucky: every chance comes up, those of the target's evasion too; else none does."""

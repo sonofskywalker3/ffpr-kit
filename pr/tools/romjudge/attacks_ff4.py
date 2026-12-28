@@ -84,10 +84,10 @@ class Judge:
         self.records, self.items = {s.id: s for s in self.snes.spells()}, {i.id: i for i in self.snes.items()}
 
     # --- who does what --------------------------------------------------------------------------------
-    def spell(self, slot, ability, by):
+    def spell(self, slot, ability, by, **more):
         """An attack from a magic list (by: "character") or a monster's own."""
         r = self.records[slot]
-        return by, Case(f"{by}:{slot:02X}", slot, self.pr.ability(ability), (r.name or "").strip() or "no name", r.props, dict(attack=slot))
+        return by, Case(f"{by}:{slot:02X}", slot, self.pr.ability(ability), (r.name or "").strip() or "no name", r.props, dict(more, attack=slot))
 
     def gear(self, item, ability):
         """What a piece of gear casts when it is used as an item."""
@@ -106,8 +106,11 @@ class Judge:
                 seen.add((case.key, case.row))
                 out.append((by, case))
         learned = [(int(s), e["ability"]) for spells in ids["learned"].values() for s, e in spells.items()]
+        slot_of = {row: int(slot) for slot, row in ids["attacks"].items()}
         for slot, row in learned:
-            add(*self.spell(slot, row, "character"))
+            drawn = [d for d in self.pr.draws(row) if d in slot_of]       # a call that brings one of several attacks: each of them
+            for s, r in [(slot_of[d], d) for d in drawn] or [(slot, row)]:
+                add(*self.spell(s, r, "character", **({"first": (0,)} if drawn and s == slot else {})))      # the ROM draws here: the first
         for row, slot in ids.get("copies", {}).items():
             r, props = self.pr.ability(int(row)), self.records[slot].props
             if r.power == props["power"] and r.hit == props["hit"]:
@@ -146,7 +149,7 @@ class Judge:
             else:
                 by_ = Unit(actor=1 if ours else None, more=more, **caster)
                 on = Unit(actor=2 if ours == (whom <= ALLY_OR_FOE) else None, **{**HP, **target, **dead})
-            out[what] = Act(case.act["attack"], by_, on, case.act.get("targets", n), case.act.get("command", MAGIC), whom == ITSELF, ram)
+            out[what] = Act(case.act["attack"], by_, on, case.act.get("targets", n), case.act.get("command", MAGIC), whom == ITSELF, ram, case.act.get("first", ()))
         return out
 
     def used(self):
