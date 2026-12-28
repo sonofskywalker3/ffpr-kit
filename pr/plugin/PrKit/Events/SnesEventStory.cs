@@ -321,6 +321,8 @@ namespace PrKit.Events
                     return;
                 case Phase.Run:
                     quiet = busy == null ? quiet + 1 : 0;
+                    // (the way aboard can leave the field the player's for a moment first)
+                    if (target == "ride" && Riding == 0) { if (waited > 10f) Fail("the vehicle was asked, and the party isn't aboard"); return; }
                     if (quiet >= 30) { Finish(); return; }
                     if (waited > limit) Fail("never over: " + busy + Held());
                     return;

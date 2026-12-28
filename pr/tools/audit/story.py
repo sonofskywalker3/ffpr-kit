@@ -133,8 +133,8 @@ def steps_of(stop, seconds=SECONDS):
             *([f"snesev answer {' '.join(map(str, stop.answers))}"] if stop.answers else []),
             " ".join(["snesev play", stop.id, stop.target, *stop.options]),
             f"until play (done|failed) {re.escape(stop.id)}\\b {int(max(seconds, 2 * secs))} check snesev play status every 0.5",
-            # (the wrong room ends the run here: nothing after it would tell a thing)
-            *([rf"until play failed|; at {room} \d 2 check snesev play status every 0.5"] if room else []),
+            # (a stop that failed, or one that led to the wrong room, ends the run here: nothing after it would tell a thing)
+            rf"until play done {re.escape(stop.id)}\b" + (rf".*; at {room} \d" if room else "") + " 2 check snesev play status every 0.5",
             *(["snesev answer"] if stop.answers else [])]
 
 
