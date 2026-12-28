@@ -93,7 +93,6 @@ CONDS = {269: {b"\x02\x0b\x01\x00": b"\x02\x0d\x02\x00"}}
 SPECIAL[269] = {"r": {0xED: (715,)}}
 SPECIAL[270] = {"t": {0xAC: (691,)}}
 
-_E = "E%s"
 _run = lambda first, keys: {first + i: ([k] if isinstance(k, str) else list(k)) for i, k in enumerate(keys)}  # noqa: E731
 _pre = lambda p, *ends: [[p + x for x in e.split()] for e in ends]  # noqa: E731
 # battle line -> the message keys that say it in the PR (none: the PR tells it elsewhere or not at all)
@@ -259,6 +258,9 @@ def problems(ties, m, pids, turns, reacts, special, shown):
     for part, sets in (("t", turns), ("r", reacts)):
         for k, (conds, acts) in enumerate(sets):
             falls = DEAD in [c[0] for c in conditions(conds)]
+            for c in conditions(conds):
+                if c[0] == 0x0A or c[0] == 0x0B and c[2] != 0x1E or c[0] == 0x07 and c[3]:
+                    why.append("asks what the host doesn't know (%s)" % bytes(c).hex())
             cmds = commands(acts)
             for op, p in cmds:
                 if op == SHOW:
@@ -281,8 +283,9 @@ def problems(ties, m, pids, turns, reacts, special, shown):
 
 
 def package(mod, van, idm, elements, people=None, items=None):
-    """(snes_ai.json dict, {SNES monster: why it keeps the PR's script}, {SNES monster: attacks that do nothing}). mod, van: ff5snes.Game. elements: {PR
-    attribute: SNES element bits}. people: {PR character status id: SNES character 0-4}. items: {PR item id: SNES item}."""
+    """(snes_ai.json dict, {SNES monster: why it keeps the PR's script}, {SNES monster: attacks that do nothing}).
+    mod, van: ff5snes.Game. elements: {PR attribute: SNES element bits}. people: {PR character status id: SNES character
+    0-4}. items: {PR item id: SNES item}."""
     learned = load()
     ties = Ties(mod, idm, learned)
     monsters, vanilla = mod.monsters(), van.monsters()
