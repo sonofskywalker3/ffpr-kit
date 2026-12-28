@@ -38,7 +38,8 @@ namespace PrKit.Ff5
         public int ByPlace, OnPlace;
         public int Type, P1, P2, P3;                  // the attack type and its three numbers
         public int Targetting, Category, Power;       // of the attack or weapon record; Power: a weapon's
-        public int Targets = 1, Escapes, CurrentHp;   // CurrentHp: what White Wind heals (the caster's as the turn began)
+        public int Targets = 1;                       // how many the attack was aimed at; 0 for Fight, which never says (and any but 1 halves)
+        public int Escapes, CurrentHp;                // CurrentHp: what White Wind heals (the caster's as the turn began)
         public int ThrownPower;
         public long Gil;
         public bool Void, OnIsHere = true, OnComesBack = true;     // OnIsHere: alive and in the battle; OnComesBack: a monster that can be revived
@@ -133,7 +134,7 @@ namespace PrKit.Ff5
 
         void ManyTargetsHit()
         {
-            if ((Targetting & 0x40) == 0 && Targets > 1) HitChance = Math.Max(HitChance >> 1, 1);
+            if ((Targetting & 0x40) == 0 && Targets != 1) HitChance = Math.Max(HitChance >> 1, 1);
         }
 
         void ShellHit()
@@ -281,7 +282,7 @@ namespace PrKit.Ff5
         }
 
         // --- what changes it -------------------------------------------------------------------------------------------
-        void ManyTargets() { if ((Targetting & 0x40) == 0 && Targets > 1) attack >>= 1; }
+        void ManyTargets() { if ((Targetting & 0x40) == 0 && Targets != 1) attack >>= 1; }
 
         void Rows()
         {
@@ -683,7 +684,7 @@ namespace PrKit.Ff5
                 case 0x0E: HitSpellUnlessFoe(); if (!Miss) { Flare(); ShellAndToad(); DrainsMp(); } return;
                 case 0x0F: HitSpellUnlessFoe(); if (!Miss) ToCritical(); return;
                 case 0x10: NormalSpell(); defense = 0; ManyTargets(); Cures(); return;
-                case 0x11: NormalSpell(); defense = 0; if (Targets > 1) { ManyTargets(); Cures(); } else CuresAll(); return;
+                case 0x11: NormalSpell(); defense = 0; if (Targets != 1) { ManyTargets(); Cures(); } else CuresAll(); return;
                 case 0x12: HitSpell(); if (!Miss) Puts1(P3); return;
                 case 0x13: HitSpell(); if (!Miss) { LastsFor(); Puts2(P3); } return;
                 case 0x14: HitSpell(); if (!Miss) { LastsFor(); Puts3(P3); } return;

@@ -22,6 +22,7 @@ namespace PrKit
             Ff5.EndingCards.Enable(Harmony);
             Ff5.OneEachJobs.Start(Harmony);
             Ff5.WeaponRules.Start(Harmony);
+            Ff5.SnesRulesFf5.Start(Harmony);
 #if FF5_BUILD
             Ff5.HarnessCalc.Register(Harmony);
 #endif

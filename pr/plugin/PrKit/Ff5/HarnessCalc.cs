@@ -19,16 +19,19 @@ namespace PrKit.Ff5
     // it. Nobody is hurt. romjudge/calc_ff5.py asks the ROM the same questions and compares.
     //   calc units                                      every fighter's numbers, a "[calc] {json}" line each
     //   calc <by> <on> <times> <what> [targets]         "[calc] {"by":..,"on":..,"what":..}" lines. what: abilities (381,14-90),
-    //                                                   r or l (Fight with that hand), item:<content id>
+    //                                                   r or l (Fight with that hand; r:18 = command 18 with it),
+    //                                                   item:<content id>
     //   calc log on|off                                 every question a real hit asks from now on
     static class HarnessCalc
     {
         const int FightCommand = 1, UseItem = 2, Magic = 3;
+        static readonly Dictionary<int, int> waits = new Dictionary<int, int> { [8] = 821, [13] = 607 };     // what Focus and Jump do when their wait is over
         static bool logging, asking;
 
         internal static void Register(Harmony harmony)
         {
-            Harness.Register("calc", Command, "calc units | <by> <on> <times> <abilities|r|l|item:ID> [targets] | log on|off: FF V's battle arithmetic, asked directly");
+            Harness.Register("calc", Command, "calc units | <by> <on> <times> <abilities|r[:COMMAND]|l|item:ID> [targets] | log on|off: FF V's battle arithmetic, asked directly");
+            HarnessUnits.Register();
             Hooks.Patch(harmony, typeof(CalcControllerProvider), "GetUniqueStatus", typeof(HarnessCalc), postfix: nameof(Asked_Postfix));
         }
 
@@ -76,7 +79,7 @@ namespace PrKit.Ff5
             return JsonSerializer.Serialize(new
             {
                 unit = tag, id = pd != null ? own?.Id ?? 0 : u.TryCast<BattleEnemyData>()?.GetMonster()?.Id ?? 0, person = own?.characterStatusId ?? 0,
-                job = own?.JobId ?? 0, worn, back = pd?.corps?.Id == Last.Defaine.User.CorpsId.Back,
+                job = own?.JobId ?? 0, worn, skills = Of(own?.EquipmentAbilitys), back = pd?.corps?.Id == Last.Defaine.User.CorpsId.Back,
                 level = p.ConfirmedLevel(), hp = p.CurrentHP, max_hp = p.ConfirmedMaxHp(), mp = p.CurrentMP, strength = p.ConfirmedPower(), agility = p.ConfirmedAgility(),
                 vitality = p.ConfirmedVitality(), magic = p.ConfirmedMagic(), attack = p.ConfirmedAttack(), defense = p.ConfirmedDefense(), evade = p.ConfirmedEvasionRate(),
                 mdef = p.ConfirmedAbilityDefense(), mevade = p.ConfirmedAbilityEvasionRate(), accuracy = p.ConfirmedAccuracyRate(), weight = p.ConfirmedWeight(),
@@ -137,30 +140,33 @@ namespace PrKit.Ff5
             asking = true;
             try
             {
-                bool hand = a[3] == "r" || a[3] == "l";
+                var hand = a[3].Split(':');
+                bool strike = hand[0] == "r" || hand[0] == "l";
+                int fight = hand.Length > 1 && int.TryParse(hand[1], out int c) ? c : FightCommand;
                 int item = a[3].StartsWith("item:") && int.TryParse(a[3].Substring(5), out int id) ? id : 0;
-                foreach (int ability in hand || item > 0 ? new[] { 0 } : Numbers(a[3]))
+                foreach (int ability in strike || item > 0 ? new[] { 0 } : Numbers(a[3]))
                 {
                     var got = new Dictionary<string, int>();
-                    try { for (int k = 0; k < times; k++, asked++) { string s = Ask(by, on, ability, hand ? a[3] == "r" : null, item, sum); got[s] = got.GetValueOrDefault(s) + 1; } }
+                    try { for (int k = 0; k < times; k++, asked++) { string s = Ask(by, on, ability, strike ? hand[0] == "r" : null, fight, item, sum); got[s] = got.GetValueOrDefault(s) + 1; } }
                     catch (Exception e) { failed++; got["error " + e.Message.Split('\n')[0]] = 1; }
                     if (got.Count == 1 && got.ContainsKey("no such ability")) continue;
-                    Kit.Info("[calc] " + JsonSerializer.Serialize(new { by = a[0], on = a[1], what = hand || item > 0 ? a[3] : ability.ToString(), sum, times, got }));
+                    Kit.Info("[calc] " + JsonSerializer.Serialize(new { by = a[0], on = a[1], what = strike || item > 0 ? a[3] : ability.ToString(), sum, times, got }));
                 }
             }
             finally { asking = false; }
             return $"calc: {asked} asked, {failed} failed, {clock.ElapsedMilliseconds} ms";
         }
 
-        static string Ask(BattleUnitData by, BattleUnitData on, int ability, bool? right, int item, int sum)
+        static string Ask(BattleUnitData by, BattleUnitData on, int ability, bool? right, int fight, int item, int sum)
         {
             var masters = MasterManager.Instance;
+            var command = masters.GetData<Last.Data.Master.Command>(right != null ? fight : item > 0 ? UseItem : Magic);
+            if (right != null) ability = waits.GetValueOrDefault(command?.AbilityId ?? 0, command?.AbilityId ?? 0);   // a blow goes through the command's own ability
             var row = ability > 0 ? masters.GetData<Ability>(ability) : null;
             if (ability > 0 && row == null) return "no such ability";
             var me = by.TryCast<BattlePlayerData>()?.ownedCharacterData;
             var them = on.TryCast<BattlePlayerData>()?.ownedCharacterData;
             var provider = BattleControllerManagement.Instance().GetCurrentProvider().Cast<CalcControllerProvider>();
-            var command = masters.GetData<Last.Data.Master.Command>(right != null ? FightCommand : item > 0 ? UseItem : Magic);
             Last.Data.User.OwnedItemData used = null;
             if (item > 0)
             {

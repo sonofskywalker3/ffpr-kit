@@ -18,6 +18,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
+import ff5snes as F5  # noqa: E402
 from romjudge import ff5 as ROM  # noqa: E402
 from romjudge.run import KIT_PR  # noqa: E402
 
@@ -27,6 +28,8 @@ BEFORE = [ALL, (0x0000, 0x100), STATE, (ROM.HERE, 12), (ROM.GIL, 3)]
 AFTER = [ALL, (0x0000, 0x100), (0x7B69, 18), (0x3ED8, 1)]
 SPELLS = [*range(0x03, 0x1D), *range(0x24, 0x30), *range(0x3D, 0x43), 0x47, 0x49, *range(0x4B, 0x5B), 0x5C, 0x5D, 0x5F, 0x63, *range(0x6B, 0x6E), 0x6F, 0x70, 0x74]
 WEAPONS = [*range(0x30, 0x3D), 0x64, 0x6E, 0x72, 0x73]
+FLEEING = {"chicken_knife": 0x64, "brave_blade": 0x6E}
+HELD = [0x06, 0x0D, 0x28, 0x49, 0x6C]                                  # spells' types that a weapon has
 NATURAL = {ROM.WEAPON_BLOW: 0x01, ROM.SPECIALTY: 0x02}               # a monster's own blows, as the ROM has them
 STATUS_ODDS = 0.10
 
@@ -113,6 +116,8 @@ def questions(game, rng, each, types):
             by, on = rng.choice((party, monster)), rng.choice((party, monster))
             if t in WEAPONS:
                 todo.append((A(party, on, command=ROM.FIGHT), weapon(rng, t)))
+            elif t in HELD and rng.random() < 0.3:
+                todo.append((A(party, on, command=ROM.FIGHT), weapon(rng, t)))
             elif t == 0x45:
                 todo.append((A(party, on, command=ROM.THROW, spell=rng.randrange(2, 0x6C)), None))
             elif t == 0x46:
@@ -157,6 +162,7 @@ def cases(game, rng, each, types):
         jobs.append(job)
     got = game._run(jobs, data, hits=False, capture={game._code("blow"): BEFORE, game._code("struck"): AFTER}, parts=[p for _, p in parts.values()])
     out, errors = [], collections.Counter()
+    mine = {FLEEING[weapon]: n for weapon, n in F5.escapes_counted(data).items() if n != "?"}         # (a mod's own count)
     power = lambda item: data[game.tables["weapons"] + 12 * item + 7]  # noqa: E731
     for (a, _g), job, r in zip(todo, jobs, got):
         if r.error:
@@ -178,7 +184,7 @@ def cases(game, rng, each, types):
             aim = struct.unpack_from("<H", state, 0x7AFC - STATE_AT + 2 * multi)[0]
             aim = aim & 0xF0 or (aim & 0x0F) << 4 | aim >> 12
             out.append({"by": by, "on": on, "a": hit(by), "t": hit(on), "first": hit(0), "type": state[0x7B2D - STATE_AT + multi], "info": info.hex(), "p": list(zero[0x57:0x5A]),
-                        "targets": bin(aim).count("1"), "escapes": state[0x7C75 - STATE_AT], "gil": int.from_bytes(gil, "little"), "hp": struct.unpack_from("<H", state, 0x7C64 - STATE_AT)[0],
+                        "targets": bin(aim).count("1"), "escapes": mine.get(state[0x7B2D - STATE_AT + multi] & 0x7F, state[0x7C75 - STATE_AT]), "gil": int.from_bytes(gil, "little"), "hp": struct.unpack_from("<H", state, 0x7C64 - STATE_AT)[0],
                         "thrown": power(units[128 * by + 0x5A]), "void": state[0x7BE6 - STATE_AT] >> 6 & 1, "here": int(here[on] > 0),
                         "back": int(on < 4 or not state[0x7C0A - STATE_AT] & 0x80 >> on - 4), "wall": int(any(state[0x7C1E - STATE_AT:0x7C20 - STATE_AT])),
                         "die": job.random[0], "say": job.say,

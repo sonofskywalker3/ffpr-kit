@@ -884,6 +884,7 @@ class Port(SnesPort):
             self.port_weapon_numbers(name, wid, cid, was, now, used)
             if was["magic sword"] != now["magic sword"]:
                 self.set_group_member("weapon_group", MAGIC_SWORDS, "weapon_id", wid, now["magic sword"])
+        self.spell_copies = {copy: spell for casts in (known, used) for spell, copy in casts.items()}
         self.port_weapon_rules()
 
     def port_weapon_rules(self):
@@ -2282,6 +2283,18 @@ class Port(SnesPort):
                              "scripts the mod wrote over (the plain game's run)": self.ai_package.pop("mended"),
                              "attacks with no PR ability": lost}
 
+    def port_battle(self):
+        """The mod's battle records for the kit's SNES rules (ff5_battle): snes_battle.json (write_battle)."""
+        import ff5_battle as FB
+        self.battle_package = FB.package(self.mod, self.van, self.idm, self.gd, self._extra_van, made=self.spell_copies,
+                                         contents={i: self.content_of_item(i) for i in range(2, 256)},
+                                         special=[a for pair in self.ai_package["dialect"]["special"].values() for a in pair])
+        self.report["battle"] = {k: len(v) for k, v in self.battle_package.items() if isinstance(v, (dict, list))}
+
+    def write_battle(self):
+        import ff5_battle as FB
+        FB.write(self.out, self.battle_package)
+
     def _group_path(self, f):
         rel = os.path.relpath(f, self.gd.root).replace("\\", "/")
         group, path = rel.split("/", 1)
@@ -2289,8 +2302,8 @@ class Port(SnesPort):
 
     STAGES = ("port_levels", "port_items", "port_item_events", "port_spells", "port_monsters", "port_formations", "port_key_items", "port_shops",
               "port_chests", "port_rewards", "port_reward_lines", "port_inn_offers", "port_weapon_effects", "port_names", "port_character_names", "port_dialogue",
-              "write_battle_extra", "port_ai")
-    WRITE_STAGES = ("port_events", "write_ai")
+              "write_battle_extra", "port_ai", "port_battle")
+    WRITE_STAGES = ("port_events", "write_ai", "write_battle")
     vanilla_rom_path = staticmethod(F5.vanilla_rom_path)
     NO_FONT_HELP = "(FF IV's option; FF V reads names from its tables)"
     COMBAT_HELP = "default pr: the PR's own; snes: the mod's monster scripts run"
