@@ -42,6 +42,7 @@ namespace PrKit.Ff4
         internal static Func<CalcControllerProvider, int?> OwnAmount;
 
         static bool strengthBonus, twoWeapons, on;
+        internal static bool On => on;
         static int limit = SnesHitLimit.Vanilla;
         static HashSet<int> doublers = new HashSet<int>();
         static readonly Dictionary<int, int> fixedItems = new Dictionary<int, int>(), criticalRates = new Dictionary<int, int>();

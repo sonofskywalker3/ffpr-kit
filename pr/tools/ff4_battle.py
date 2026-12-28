@@ -145,11 +145,13 @@ def rates_loaded(data):
 
 
 def evasion(port, copies, sure=SURE):
-    """How the monsters evade, and which spells ask for it only once or land once whatever they do."""
+    """How the monsters evade, and which spells ask for it only once or land once whatever they do. "by_wisdom": rows of white
+    magic that are another attack on the SNES, one that goes by wisdom, not will."""
     records, rows = attack_records(port.mod.data, port.mod.rip), attack_rows(port, copies)
     blows, magic = rates_loaded(port.mod.data)
     monsters = {row: [m.defense[0], m.defense[1] * blows, m.magic_defense[0], m.magic_defense[1] * magic] for m, row in monsters_of(port)}
     return {"monsters": {str(row): v for row, v in sorted(monsters.items())},
+            "by_wisdom": sorted(row for row, slot in rows.items() if slot >= WHITE_END and str(port.mm.table("ability").rows[row]["type_id"]) == "1"),
             "one_try": sorted(row for row, slot in rows.items() if records[slot][3] & 0x80),
             "sure_spells": sorted(row for row, slot in rows.items() if any(slot in r for r in sure)),
             "boss_once": sorted(row for row, slot in rows.items() if any(slot in r for r in sure) and records[slot][2] & 0x80)}
@@ -183,6 +185,20 @@ def spells(port, rows, r, sure, mine, apart=()):
             if any(f[0] == TWICE_THE_ATTACK for f in has):
                 t.set(int(row), "battle_function_group_id", rows.function_group(*(DEALS if f[0] == TWICE_THE_ATTACK else f for f in has if f[0])))
     return out
+
+
+WHITE_END = 0x19                                        # the attacks before it go by the caster's will, all others by the wisdom (03/CEB7)
+HELPS = (0x04, 0x05, 0x06, 0x08, 0x09, 0x0A)            # Blink, Armor, Shell, Fast, Berserk, Wall: a hit rate of 100 in the remaster
+
+
+def fallible(port):
+    """The spells the remaster made certain get the hit rate of the ROM back (Armor and Shell have one try at theirs: 66 and
+    half the caster's mind). Not the copies that weapons and commands cast."""
+    records, table = attack_records(port.mod.data, port.mod.rip), port.mm.table("ability")
+    own = [(port.spell_row(slot), slot) for slot in HELPS] + [(row, slot) for (_, slot), row in getattr(port, "learned_ids", {}).items()]
+    for row, slot in own:
+        if row and slot in HELPS and int(table.rows[row]["accuracy_rate"]) == 100:
+            table.set(row, "accuracy_rate", records[slot][2] & 0x7F)
 
 
 FIGHT, DRAINS = 1, (13, 5, 100, 1)                    # the PR's plain blow; the function of a weapon that drains
@@ -367,14 +383,15 @@ def settings(port, rules):
     if rules.get("auto"):
         from ff4_battle_forms import autos
         result["ff4_battle"]["auto"] = autos(port, rows, rules["auto"])
-    if rules.get("evasion"):
-        result["ff4_battle"].update(evasion(port, rows.copies, rules.get("sure_attacks", SURE)))
-    if rules.get("spells") is not None:
+    if rules.get("spells") is not None:            # (before the hit rates change: a copy with one of its own is told by it)
         fight, mine = rules.get("fight") or {}, (result["ff4_battle"].pop("spells", None) or {}).get("abilities", {})
         out = spells(port, rows, rules["spells"], rules.get("sure_attacks", SURE), mine, fight.get("fixed_items", ()))
         for row in result["ff4_battle"].get("acts", {}).get("own_hp", {}):      # these have a rule already
             out["abilities"].pop(row, None)
         result["ff4_battle"]["spells"] = out
+    if rules.get("evasion"):
+        fallible(port)
+        result["ff4_battle"].update(evasion(port, rows.copies, rules.get("sure_attacks", SURE)))
     port.copies = dict(rows.copies)
     if rules.get("blows"):
         result["ff4_battle"]["blows"], own = blows(port, rows)

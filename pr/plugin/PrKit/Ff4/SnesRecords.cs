@@ -22,7 +22,6 @@ namespace PrKit.Ff4
     {
         const int Dead = (int)ConditionType.UnableFight, Undead = 4;                              // of condition.csv and of the species
         const int Weak = 1, HalfOf = 2, Absorbs = 4, VeryWeak = 0x191, Immune = 0x192;            // what a target does with an element
-        const int Sure = 255, Again = 40;
 
         enum Part { Number, Share, Status }
 
@@ -35,7 +34,6 @@ namespace PrKit.Ff4
 
         static readonly Dictionary<int, SnesSpell> abilities = new Dictionary<int, SnesSpell>(), items = new Dictionary<int, SnesSpell>();
         static readonly Dictionary<IntPtr, Rolled> last = new Dictionary<IntPtr, Rolled>();       // by the target
-        static bool asking;
 
         public static string Apply(Harmony h)
         {
@@ -50,9 +48,6 @@ namespace PrKit.Ff4
                 .Add(typeof(CalcControllerProvider), "GetFixedBaseValueRecoveryStatus", postfix: nameof(Heal_Postfix), priority: Priority.First + 1)
                 .Add(typeof(CalcControllerProvider), "GetFixedResultValueRecoveryStatus", postfix: nameof(Heal_Postfix), priority: Priority.First + 1)
                 .Add(typeof(CalcControllerProvider), "GetRecoveryCondition", postfix: nameof(Raise_Postfix), priority: Priority.First + 1)
-                .Add(typeof(CalcControllerProvider), "GetAddConditionStatus", postfix: nameof(Status_Postfix), args: new[] { typeof(int) }, priority: Priority.First + 1)
-                .Add(typeof(CalcControllerProvider), "GetAddConditionStatus", postfix: nameof(Statuses_Postfix),
-                     args: new[] { typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<int>) }, priority: Priority.First + 1)
                 .Apply();
             BattleLifecycle.Entered += _ => last.Clear();
             BattleLifecycle.Exited += _ => last.Clear();
@@ -147,7 +142,7 @@ namespace PrKit.Ff4
 
         static bool Mine(CalcControllerProvider calc, ICalcResult result, out SnesSpell r)
         {
-            r = asking || result == null || calc?.attack == null || calc.target == null ? null : RuleOf(calc);
+            r = result == null || calc?.attack == null || calc.target == null ? null : RuleOf(calc);
             return r != null && !SnesForms.Untouched(calc, result) && !SnesFight.Statuses(calc.target).Contains(Dead);
         }
 
@@ -184,45 +179,18 @@ namespace PrKit.Ff4
         {
             try
             {
-                if (asking || __result == null || __result.GetHitType() == HitType.Miss || __instance?.attack == null || __instance.target == null) return;
+                if (__result == null || __result.GetHitType() == HitType.Miss || __instance?.attack == null || __instance.target == null) return;
                 if (RuleOf(__instance) is not SnesSpell r || r.Does != SnesSpellKind.Life || !SnesFight.Statuses(__instance.target).Contains(Dead)) return;
                 if (Roll(__instance, r, Part.Status).Left <= 0) SnesMonsters.Miss(__result);
             }
             catch (Exception e) { Hooks.WarnOnce("ff4 life", e); }
         }
 
-        // ---- statuses ------------------------------------------------------------------------------------------------
-        public static void Status_Postfix(CalcControllerProvider __instance, int conditionId, ref ICalcResult __result) =>
-            __result = Take(__instance, __result, () => __instance.GetAddConditionStatus(conditionId));
-
-        public static void Statuses_Postfix(CalcControllerProvider __instance, Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<int> conditionIds, ref ICalcResult __result) =>
-            __result = Take(__instance, __result, () => __instance.GetAddConditionStatus(conditionIds));
-
-        // The game rolls a status once. Here it takes when a hit is left; the game is asked again until its own roll lets it
-        // through, and still says no for who is immune.
-        static ICalcResult Take(CalcControllerProvider calc, ICalcResult result, Func<ICalcResult> ask)
+        // whether the statuses of this act take: by the hits its number goes by. null: no rule for it (SnesSpells rolls them)
+        internal static bool? Takes(CalcControllerProvider calc)
         {
-            try
-            {
-                if (!Mine(calc, result, out var r)) return result;
-                if (Roll(calc, r, Part.Status).Left <= 0) { SnesMonsters.Miss(result); return result; }
-                if (result.GetHitType() != HitType.Miss) return result;
-                var row = calc.ability;
-                int rate = row?.AccuracyRate ?? 0;
-                asking = true;
-                try
-                {
-                    if (row != null) row.AccuracyRate = Sure;
-                    for (int i = 0; i < Again && result.GetHitType() == HitType.Miss; i++) result = ask() ?? result;
-                }
-                finally
-                {
-                    asking = false;
-                    if (row != null) row.AccuracyRate = rate;
-                }
-            }
-            catch (Exception e) { Hooks.WarnOnce("ff4 spell status", e); }
-            return result;
+            if (calc?.attack == null || calc.target == null || RuleOf(calc) is not SnesSpell r) return null;
+            return Roll(calc, r, Part.Status).Left > 0;
         }
     }
 }
