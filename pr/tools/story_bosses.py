@@ -101,14 +101,17 @@ def story_fights(mod=None):
 
 FREE = r"(?!.*(title window|; script ))"
 WAYS = 6                          # menus a scene may ask: the first choice each time
+# what a scene asks of the story before its fight comes
+BEFORE = {438: ["story flags ScenarioFlag1:120=1 ScenarioFlag1:121=0 ScenarioFlag1:122=1"]}     # the Ghost Train's three switches
 
 
 def scene(party, room, script):
     """The steps of a fight reached through its own scene. The room may lack people the scene moves (the story's state
-    isn't set up), and a walk of a missing one never ends: `skipmoves all`."""
-    return ["story undo", "story join 2 5", "skipmoves all", f"warp {room} 1", rf"until scene field; map {room};{FREE}.*field state Player 40", "freefield",
+    isn't set up), and a walk of a missing one never ends: `skipmoves all`. `finishfight` keeps the party up and ends what
+    the party can't: a monster that absorbs all it has, the Guardian, whom nothing hurts and the story runs from."""
+    return ["story undo", *BEFORE.get(party, []), "story join 2 5", "skipmoves all", f"warp {room} 1", rf"until scene field; map {room};{FREE}.*field state Player 40", "freefield",
             "partyheal", "answer" + " 0" * WAYS, f"script {script}", "until scene battle 60 every 0.8 repeat press action",
-            "until battle phase Play 60", "units", r"until (end judgment Win|scene field; map) 90 every 2 repeat enemyhp 1",
+            "until battle phase Play 60", "units", r"until (end judgment Win|scene field; map) 90 every 2 repeat finishfight",
             rf"until scene field; map [1-9]\d*;{FREE}.*field state Player 60 every 0.8 repeat press action", "state", "answer"]
 
 
@@ -127,7 +130,7 @@ def batch(mod, fights, chunks, scenes=False, setup=None):
             steps = (list(setup or SETUP.get(mod, ["tofield"])) if k == 0 else again) + [KEEP.get(mod, "aikeep on")]
             if scenes:
                 steps += scene(party, mp, sc)
-                name, want = f"{mod}-scene-{party}-{sc[3:]}", [f"script {sc} started", r"enemies \[monster ", r"menus: "]
+                name, want = f"{mod}-scene-{party}-{sc[3:]}", [f"script {sc} started", r"enemies \[monster ", "answer: menus answered"]
             else:
                 steps += [f"battle {party}", "until scene battle 60", "sleep 12"] + FINISH
                 name, want = f"{mod}-story-{party}", [f"battle {party} started"]
