@@ -161,6 +161,16 @@ def sites(root):
     return [(s.path, s.line, s.how, s.type, s.method, (s.usings, s.aliases), s.accepted) for s in found]
 
 
+def skips(path, ln):
+    """Can the hook installed at this line keep the game's own code from running: a prefix that returns bool (Hooks.Patch
+    refuses any other on short code)? The prefix is the call's named argument, its method one of the same file's."""
+    with open(path, encoding="utf-8-sig") as f:
+        text = f.read()
+    call = "\n".join(text.split("\n")[ln - 1:ln + 4]).split(";")[0]
+    m = re.search(r'\bprefix:\s*(?:nameof\((?:\w+\.)*(\w+)\)|"(\w+)")', call)
+    return bool(m and re.search(rf"\bstatic\s+bool\s+{m[1] or m[2]}\s*\(", text))
+
+
 def audit(dump, data, found, log=print, verbose=False):
     """Findings (strings) for the hook sites; the rest logged when verbose."""
     findings = []
@@ -182,15 +192,15 @@ def audit(dump, data, found, log=print, verbose=False):
             if others:
                 problem.append(f"code shared with {len(others)} other classes' methods: " +
                                ", ".join(f"{e[0].rsplit('.', 1)[-1]}.{e[1]}" for e in others[:4]) + (" ..." if len(others) > 4 else ""))
-            if short and how != "guarded":
-                problem.append(f"short code ({short})")
+            if short and (how != "guarded" or not skips(path, ln)):
+                problem.append(f"short code ({short})" + (", and no prefix that returns bool to skip it" if how == "guarded" else ""))
             what = f"{where} {how} {cls}.{name} (RVA 0x{rva:X}, {length or '?'} bytes)"
             if not problem:
                 if verbose:
                     note = f"; same-class twin {', '.join(e[1] for e in twins)}" if twins else ""
                     log(f"  ok {what}{note}")
                 continue
-            effect = "Hooks.Patch refuses it: the hook is off" if how == "guarded" and (tiny or others) else \
+            effect = "Hooks.Patch refuses it: the hook is off" if how == "guarded" and (tiny or others or short) else \
                 "nothing checks a raw hook" if how == "raw" else "check the helper"
             line = f"{what}: {'; '.join(problem)} ({effect})"
             if ok:
