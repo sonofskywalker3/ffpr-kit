@@ -1,5 +1,6 @@
 #if PRKIT_PORTS
 using System;
+using System.Collections.Generic;
 using HarmonyLib;
 using Last.Battle;
 using Last.Data.Master;
@@ -21,6 +22,7 @@ namespace PrKit.Ff4
     //   * a status is tried as often as a spell hits (mind / 4 + 1; once where the attack says so, "one_try"), and evaded as
     //     often as the target may; the game tries and evades once (AddConditionExection). Several statuses share one roll.
     //     What a command puts on one's own side (a guard, a hiding) isn't rolled at all, however blind its user.
+    //   * a raise can fail in the same way (one try): nobody gets up. The game never rolls for it.
     //   * who evades a quarter better is told by the caster's place, not the target's (03/D0B9), and some attacks of monsters
     //     always land once (SnesMonsters.Left).
     public static class SnesSpells
@@ -33,6 +35,7 @@ namespace PrKit.Ff4
         static Ability pair;
         static CalcControllerProvider status;            // the game counts a status, and whether it takes
         static bool? takes;
+        static readonly HashSet<IntPtr> down = new HashSet<IntPtr>();       // whom a raise has just failed
 
         // the last spell counted was a plain one: power, dice and defence, not a value of its own
         internal static bool Plain { get; private set; }
@@ -55,6 +58,8 @@ namespace PrKit.Ff4
                 .Add(calc, "GetAddConditionStatus", prefix: nameof(Status_Prefix), postfix: nameof(Status_Postfix), priority: Priority.First,
                      args: new[] { typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<int>) })
                 .Add(typeof(ClacExecuteFF4), "AddConditionExection", prefix: nameof(Takes_Prefix))
+                .Add(calc, "GetRecoveryCondition", postfix: nameof(Raise_Postfix))
+                .Add(calc, "GetFixedResultValueRecoveryStatus", postfix: nameof(Raised_Postfix))
                 .Apply();
             Statuses = statuses.Success;
             return $"{spells}; {statuses}";
@@ -134,6 +139,28 @@ namespace PrKit.Ff4
                 return false;
             }
             catch (Exception e) { Hooks.WarnOnce("ff4 statuses", e); return true; }
+        }
+
+        public static void Raise_Postfix(CalcControllerProvider __instance, int conditionId, ICalcResult __result)
+        {
+            var calc = __instance;
+            try
+            {
+                if (conditionId != (int)ConditionType.UnableFight || __result == null || __result.GetHitType() == HitType.Miss) return;
+                if (calc.ability == null || calc.item != null || calc.attack == null || SnesBattle.UnitOf(calc.target) == null) return;
+                down.Remove(calc.target.Pointer);
+                if (calc.ability.TypeId >= (int)AbilityType.Dark || Takes(calc)) return;
+                SnesMonsters.Miss(__result);
+                down.Add(calc.target.Pointer);
+            }
+            catch (Exception e) { Hooks.WarnOnce("ff4 raise", e); }
+        }
+
+        // the HP that go with a raise
+        public static void Raised_Postfix(CalcControllerProvider __instance, ICalcResult __result)
+        {
+            try { if (down.Count > 0 && __instance.item == null && __instance.target != null && down.Remove(__instance.target.Pointer)) SnesMonsters.Miss(__result); }
+            catch (Exception e) { Hooks.WarnOnce("ff4 raise", e); }
         }
 
         static bool Takes(CalcControllerProvider calc)

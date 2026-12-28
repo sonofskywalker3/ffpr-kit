@@ -155,12 +155,12 @@ def evasion(port, copies, sure=SURE):
 
 
 WHITE_END = 0x19                                        # the attacks before it go by the caster's will, all others by the wisdom (03/CEB7)
-HELPS = (0x04, 0x05, 0x06, 0x08, 0x09, 0x0A)            # Blink, Armor, Shell, Fast, Berserk, Wall: a hit rate of 100 in the remaster
+HELPS = (0x04, 0x05, 0x06, 0x08, 0x09, 0x0A, 0x13, 0x14)    # Blink, Armor, Shell, Fast, Berserk, Wall, both Lifes: a hit rate of 100 in the remaster
 
 
 def fallible(port):
-    """The spells the remaster made certain get the hit rate of the ROM back (Armor and Shell have one try at theirs: 66 and
-    half the caster's mind). Not the copies that weapons and commands cast."""
+    """The spells the remaster made certain get the hit rate of the ROM back (Armor, Shell and the Lifes have one try at
+    theirs and half the caster's mind). Not the copies that weapons and commands cast."""
     records, table = attack_records(port.mod.data, port.mod.rip), port.mm.table("ability")
     own = [(port.spell_row(slot), slot) for slot in HELPS] + [(row, slot) for (_, slot), row in getattr(port, "learned_ids", {}).items()]
     for row, slot in own:
