@@ -12,9 +12,11 @@ namespace PrKit.Ff6
     // is KO'd (C2/4603: $3205 bit 1 re-arms). The PR builds the first two from wear conditions
     // (ShellDying/ProteusDying, port_effects.CONDITION_BITS; SnesSosRelics re-arms them) and has none for bit 2,
     // so a mod's Zephyr Cape did nothing at low HP. A mod gives Rules: PR armor id -> the conditions its spell
-    // sets (Zephyr Cape -> Haste); after each action, a party member who is Dying, wears one and is armed
-    // gets them (Slow lifted with Haste, as the SNES's Haste does), and is armed again once KO'd. No spell
-    // animation: the statuses only.
+    // sets (Zephyr Cape -> Haste); as a battle opens and after each action, a party member who is Dying, wears one
+    // and is armed gets them (Slow lifted with Haste, as the SNES's Haste does), and is armed again once KO'd. No spell
+    // animation: the statuses only. As it opens: the SNES runs the same check in the battle's setup (C2/24AF calls
+    // C2/083F, which ends in C2/0A4A), so a wearer who walks in Near Fatal has it before anyone acts. A status that
+    // early needs EarlyStatusEffects. The opening's check needs the mod's runner to call BattleLifecycle.Update.
     public static class SnesSosConditions
     {
         public static Func<bool> On = () => false;
@@ -29,11 +31,21 @@ namespace PrKit.Ff6
         public static void Apply(Harmony h)
         {
             if (!BattleActionEnd.Observe(h, AfterAction)) Kit.Warn($"{Tag} SOS conditions: no action-end hook");
+            if (EarlyStatusEffects.Apply(h, Tag)) BattleLifecycle.FormationReady += AsBattleOpens;
+            else Kit.Warn($"{Tag} SOS conditions: none as a battle opens");
             Harness.Register("sos", _ => $"sos: {Fired} fired; last: {LastNote}; rules: {Rules.Count}",
                 "sos: the SOS equipment casts the kit added (SnesSosConditions)");
         }
 
-        static void AfterAction(BattleProgressATB atb, BattleUnitData unit, bool _)
+        static void AsBattleOpens(BattlePlugManager bm)
+        {
+            var atb = bm.BattleProgress?.TryCast<BattleProgressATB>();
+            if (atb != null) Check(atb);
+        }
+
+        static void AfterAction(BattleProgressATB atb, BattleUnitData unit, bool _) => Check(atb);
+
+        static void Check(BattleProgressATB atb)
         {
             if (Rules.Count == 0 || !On()) return;
             if (atb.Pointer != battle) { battle = atb.Pointer; spent.Clear(); }

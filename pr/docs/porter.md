@@ -332,8 +332,10 @@ Partial TXT: only edited lines.
   `battle_function_group_id` → `function_group` (function 9 = add status, value1 =
   condition id; function 3 = damage).
 - How a monster's special attack looks when it hits is a number a monster (vanilla: CF/37C0) and 8 bytes a number
-  (EC/E6E8). A mod that changed them registers `special_looks=port_special_looks.Specials(rom, monsters, records)` and
-  `special_looks_file`: each special takes the game's effect with its animation, in its palette's colors.
+  (EC/E6E8). A mod that changed them sets `special_looks = {}` in its profile (tables where vanilla has them), or
+  registers `special_looks=port_special_looks.Specials(rom, monsters, records)` on an image of its own, and
+  `special_looks_file` for new colors: each special takes the game's effect with its animation, in its palette's colors.
+  A monster that kept its special but hits with another look gets a copy of the row that differs in the effect alone.
 - A mod that rewrote the special effect routines (record byte 9) names them in its profile's `effect_routines`,
   and every ability row is built from what the record does under them (`tools/snes_spell_effects.py`; what no
   function does goes to the plugin, hooks.md "FF6 spell effects"). Without it the vanilla meanings are taken

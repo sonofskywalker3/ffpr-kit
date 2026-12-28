@@ -1688,6 +1688,12 @@ by its graphics pointer, not its pixels) for an input with no graphics.
   group lists past slot 1 up (or down) to one per equipped item granting it, through the game's own
   `AddAbility/RemoveAbility(ref character, id)`. `Has(character, id)` is the check to use. BNW (HP/MP
   percentages left to `SnesEquipmentMax`), T-Edition and BC apply it; WC's items have none.
+- **No criticals on one's own side** (2026-12-28): `PrKit/Ff6/OwnSideCriticals.cs`, on where a mod calls
+  `OwnSideCriticals.Apply(harmony, tag, on)`. The SNES's 1-in-32 roll is only for a target on the other side (C2/33FC,
+  the same in the ROMs of BNW, WC's base, Beyond Chaos and T-Edition); the PR rolls for any target, so a strike on an
+  ally could double. For such a strike the attacker's critical rate reads 0 inside `PhysicalExecution`. A weapon that
+  pays MP for its critical still doubles on an ally, as on the SNES. Harness: `critrate <0-100> [every-side]|game` sets
+  every strike's rate for a test (`every-side`: without this rule).
 - **Suplex and the monsters that can't be suplexed** (2026-11-20): `PrKit/Ff6/SnesSuplex.cs` with a per-mod
   `SnesSuplexMod` (its list of PR monster ids, its Suplex ability, `Enabled`): the SNES's monster byte $13 bit 2
   makes Suplex miss. The PR has its own list for it, `battle_extra_data.json`'s `monster_meteor_list` (132 monsters,

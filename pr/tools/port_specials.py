@@ -134,7 +134,8 @@ def plan(van, mod):
     (owner, {ability: (template ability, the mod byte, [monsters])}). An ability shared by monsters
     the mod treats alike is rebuilt in place, unless a boss moved to another number still uses it (moved_bosses);
     otherwise each mod byte that changed gets its own copy (COPY_BASE + n, in a fixed order) and the shared one
-    stays the PR's. When a rebuilt ability
+    stays the PR's. A monster that kept its byte but hits with another look (port_special_looks) gets the same, its
+    copies numbered after the others' (look_only: the row changes in nothing else). When a rebuilt ability
     has multiple SNES names, each name after the first gets a further copy of the same effect."""
     key = (id(van), id(mod))
     if key in _PLANS:
@@ -176,6 +177,26 @@ def plan(van, mod):
             writes[cid] = (a, byte, who)
             for e in who:
                 owner[e] = cid
+
+    # the mod kept the byte, but the hit looks different
+    for a in sorted(sharers, key=lambda a: (a in kept, a)):
+        es, looks = sharers[a], {}
+        for e in es:
+            if owner[e] == a and a not in writes and ve[e].raw[31] == be[e].raw[31] and look(e) != -1 \
+                    and not S.blank_enemy(mod, e):
+                looks.setdefault((be[e].raw[31], look(e)), []).append(e)
+        if a not in kept and len(looks) == 1 and sum(map(len, looks.values())) == len(es):
+            ((byte, _), who), = looks.items()
+            writes[a] = (a, byte, sorted(who))
+            continue
+        for (byte, _), who in sorted(looks.items()):
+            cid = COPY_BASE + n
+            n += 1
+            writes[cid] = (a, byte, sorted(who))
+            for e in who:
+                owner[e] = cid
+    if COPY_BASE + n > NAME_COPY_BASE:
+        raise ValueError(f"more than {NAME_COPY_BASE - COPY_BASE} copies of shared specials")
 
     # a monster the PR gives no special (pr_specials leaves it out) still has the mod's byte: its own ability, built
     # from the PR's commonest special (the plain-hit one most bosses share), one per distinct byte. The AI's Special
@@ -228,6 +249,11 @@ def plan(van, mod):
     LACKING.clear()
     LACKING.update(lacking_ids)
     return owner, writes
+
+
+def look_only(ve, aid, byte, who):
+    """Whether plan() wrote this ability for its look alone: its monsters kept the PR's own special."""
+    return aid not in LACKING and all(ve[e].raw[31] == byte for e in who)
 
 
 def special_of(van, mod, e, default=None):
@@ -326,21 +352,22 @@ def port(van, mod, tables, messages, log, profile=None):
     owner, writes = plan(van, mod)
     changed, mults, changed_content = set(), {}, set()
     for aid, (template, byte, who) in sorted(writes.items()):
-        funcs, system, unblockable, mult = build(byte)
         if aid != template and aid in ab.rows:
             raise ValueError(f"special copy {aid} would overwrite an ability")
         row = dict(ab[template])
         row["id"] = str(aid)
-        row["battle_function_group_id"] = str(groups.get(funcs))
-        row["system_id"] = system
         effect = port_special_looks.effect_of(mod, who[0])
         if effect is not None:
             row["battle_effect_asset_id"] = str(effect)
-        if unblockable:
-            row["content_flag_group_id"] = UNBLOCKABLE_FLAG
-        elif row["content_flag_group_id"] == UNBLOCKABLE_FLAG and "specials" in ROM_BITS:
-            # the template's (a mod's Slurm, Crawler and Asura copies couldn't be dodged; their bytes have no bit 7)
-            row["content_flag_group_id"] = "0"
+        if not look_only(ve, aid, byte, who):
+            funcs, system, unblockable, mult = build(byte)
+            row["battle_function_group_id"] = str(groups.get(funcs))
+            row["system_id"] = system
+            if unblockable:
+                row["content_flag_group_id"] = UNBLOCKABLE_FLAG
+            elif row["content_flag_group_id"] == UNBLOCKABLE_FLAG and "specials" in ROM_BITS:
+                # the template's (a mod's Slurm, Crawler and Asura copies couldn't be dodged; their bytes have no bit 7)
+                row["content_flag_group_id"] = "0"
         if aid in LACKING:
             # no vanilla special to keep: the row's own multiplier is the mod's (as port_monster_ext's), not the
             # template's x1.5, and the plugin adds nothing

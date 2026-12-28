@@ -42,7 +42,7 @@ namespace PrKit.Ff6
             Harness.Register("unithp", UnitHp, "unithp <unit> <hp> [mp]: set a fighter's HP (and MP); units p0.. / e0..");
             Harness.Register("cond", Cond, "cond <unit> +<ConditionType>|-<ConditionType>: add or remove a condition (name or number)");
             Harness.Register("finishfight", FinishFight, "finishfight [hp]: a battle test's end: every enemy left at <hp> (1) and the party fit to finish them (KO and the statuses that stop a member acting removed, HP full)");
-            Harness.Register("act", Act, "act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm]: queue an act");
+            Harness.Register("act", Act, "act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm] [left]: queue an act (left: a Fight's strike with the left hand)");
             Harness.Register("battlefocus", _ => $"battle focus: {Name(Last.UI.BattleUIManager.Instance?.GetSelectedTarget())}",
                 "battlefocus: the player currently choosing a command");
             Harness.Register("battleitem", BattleItem, "battleitem open [command]|pick <content>|target <unit>: drive the native Item menu callbacks (open 14: Tools)");
@@ -373,11 +373,16 @@ namespace PrKit.Ff6
             if (item == null) { new OwnedItemClient().AddOwnedItem(content, 1); item = udm.SearchOwnedItem(content); }
             if (item == null) return $"error: content {content} not in the inventory after giving it";
             var key = (EquipSlotType)es;
+            var hand = es == 1 ? EquipSlotType.Slot2 : EquipSlotType.Slot1;
+            bool Holds() => m.EquipmentData != null && m.EquipmentData.ContainsKey(hand) && m.EquipmentData[hand]?.Weapon is { TypeId: not 2 };   // (2: bare)
+            bool two = es <= 2 && Holds();
             new OwnedCharacterClient().SetEquip(m.Id, key, item, false, false);
             m.UpdateEquipParameter();
             var eq = m.EquipmentData;
+            // (SetEquip takes the first weapon off when a second goes in, unless the character may hold two)
+            string emptied = two && !Holds() ? "; the OTHER hand is empty now: two weapons need a Genji Glove (equip <who> 308 5) first" : "";
             bool worn = eq != null && eq.ContainsKey(key) && eq[key] != null && eq[key].ContentId == content;
-            return $"equip: {m.Name} (status {m.characterStatusId}) {(worn ? "wears" : "did NOT get")} content {content} in equip slot {es}";
+            return $"equip: {m.Name} (status {m.characterStatusId}) {(worn ? "wears" : "did NOT get")} content {content} in equip slot {es}{emptied}";
         }
 
         static string BattleItem(string[] args)
@@ -433,7 +438,7 @@ namespace PrKit.Ff6
 
         static string Act(string[] a)
         {
-            const string usage = "error: act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm]";
+            const string usage = "error: act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm] [left]";
             if (a.Length < 4 || !int.TryParse(a[1], out int command)) return usage;
             bool useItem = a[2].StartsWith("item:", StringComparison.OrdinalIgnoreCase);
             if (!int.TryParse(a[2].AsSpan(useItem ? 5 : 0), out int selection)) return usage;
@@ -488,9 +493,10 @@ namespace PrKit.Ff6
                 if (ab == null) return $"error: no ability {selection}";
                 var abilities = new Il2CppSystem.Collections.Generic.List<Ability>();
                 abilities.Add(ab);
+                bool left = a.Skip(4).Contains("left");
                 act = new BattleActData(who, arr, cmd, abilities, actType, tt,
-                    BattleActData.ArmType.Right, (BattleActData.ActAbilityType)0, 1, false);
-                action = $"ability {ab.Id}";
+                    left ? BattleActData.ArmType.Left : BattleActData.ArmType.Right, (BattleActData.ActAbilityType)0, 1, false);
+                action = $"ability {ab.Id}{(left ? " (left hand)" : "")}";
             }
             // "turn": not marked as a counter, so the target's counter conditions see it as a hit of a turn (a hit by
             // a counterattack matches none on the SNES: the AI host's CounterRules; a mod's Soul Train "if hit by Suplex")

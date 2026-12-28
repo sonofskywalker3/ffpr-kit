@@ -9,7 +9,7 @@ What it found on its first day, in ports whose audits all passed: two attacks of
 damage, two bosses' attacks that dealt none, a doubling that was missing and two that should not be there, a rocket attack
 that fired once in place of eight times, and a heal twice too strong.
 
-## Every attack, offline
+## Every attack, offline: FF VI
 
     python -m romjudge.attacks <port folder> --rom <the mod's ROM> [--plugin-data data.json] [--all]     (from tools/)
 
@@ -37,6 +37,34 @@ A randomizer has a ROM for every seed. Its audit marks a few seeds to be made fr
 An attack the mod's plugin computes itself is always a finding, because the port's data can't show it. Put it in the
 baseline with where it is computed and what the ROM and a game gave for it.
 
+## Every attack, offline: FF V
+
+    python -m romjudge.attacks_ff5 <port folder> --rom <the mod's ROM> [--all]     (from tools/)
+
+About fifteen seconds for some 900 weapons, pieces of armor, monsters, spells, items and job commands. Here the port's data
+goes into the *plain game's* ROM: its rows are read back as the SNES records they stand for (`rows_ff5`: which column
+stands for which byte is learned from the plain game's own pairs, not taken from the porter's tables). Then the same fights
+run on both ROMs, and any number, strike count, hit chance, status or stat that isn't equal is a finding. So it also finds
+what the mod's own code does and the port has no rule for. The verdicts are the ones above, except that `unknown` is a field the mod changed
+that the port's rows have no words for, or that no fight here shows.
+
+What is particular to FF V:
+
+- **A fighter is made by the ROM** (its start of a battle), so a weapon's bonus or a monster's element is what the ROM's
+  code makes of it. Armor is judged by that alone.
+- **What the remaster does by an item's number** isn't in any row: the blocks of the Guardian, the Hardened Dagger and the
+  Defender, Double Lance's second blow, the Masamune's first turn, the Wonder Rod, the escapes that the Chicken Knife and the
+  Brave Blade count. Where a mod has it otherwise, the port says so in `combat.json` (`weapon_rules`), the kit's
+  `Ff5/WeaponRules.cs` does it, and the judge applies the same rule to the port's side. The harness command `weaponrules`
+  tells what it did in a game.
+- **The plain game's own faults are in it**: a knife adds 0 or 1 for agility, not Level x Agility / 128.
+- **A weapon used as an item is the one in the hand.** The menu sets the action to "an item" and "worn" and names the hand;
+  the spell's number, the way a potion is told, casts another weapon's.
+- **Gear the port gave a row of its own** (what the game never hands out and a mod does) is found by its name's key,
+  `MSG_ITEM_NAME_PRKIT_<SNES id>`. What has no row at all is listed by `--all` as such.
+
+As a gate it is the audit `damage`: `"damage": ff5.damage(rom, plain)`, both given as functions, of the seed and of nothing.
+
 ## Real play
 
     python -m romjudge.log <ledger.csv> --rom <the mod's ROM>
@@ -62,7 +90,10 @@ gives the damage a formula in a plugin has to match, before it is written.
 
 ## What it can't tell
 
-- Whether an attack hits: every one does here. Hit rates, statuses and targets are the other audits' business.
+- Whether an attack hits: every one does here. FF V's judge compares the chance each strike would have hit with; FF VI's
+  hit rates, statuses and targets are the other audits' business.
+- What the remaster's own program makes of a row. `remaster` lists the rows the remaster itself has otherwise; a formula it
+  has otherwise shows only in a game.
 - What a mod's plugin does at run time, except from a ledger.
 - A hack that rewrote the places the judge starts from: `locate` looks for them by their code and refuses, by name, what it
   can't find. It has run vanilla, hacks of the US ROM and hacks of the Japanese one, also past 4 MB.
@@ -71,4 +102,4 @@ gives the damage a formula in a plugin has to match, before it is written.
 
 `run.py` and the runner know no game. A game needs a module like `ff6.py`: where its battle code takes an action, how a
 battle is set up in memory, where the numbers are when a strike is done, and which calls wait for pictures or sound. FF IV
-(LoROM) and FF V (HiROM) have none yet.
+(LoROM) has none yet.
