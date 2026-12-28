@@ -20,6 +20,7 @@ namespace PrKit.Ff4
     //     party to the party there is none). The game takes off nothing between two of a kind.
     //   * a status is tried as often as a spell hits (mind / 4 + 1; once where the attack says so, "one_try"), and evaded as
     //     often as the target may; the game tries and evades once (AddConditionExection). Several statuses share one roll.
+    //     What a command puts on one's own side (a guard, a hiding) isn't rolled at all, however blind its user.
     //   * who evades a quarter better is told by the caster's place, not the target's (03/D0B9), and some attacks of monsters
     //     always land once (SnesMonsters.Left).
     public static class SnesSpells
@@ -125,7 +126,10 @@ namespace PrKit.Ff4
             if (calc?.ability == null || calc.item != null || calc.attack == null || calc.target == null) return true;
             try
             {
-                takes ??= Takes(calc);
+                int type = calc.ability.TypeId;
+                bool command = calc.userCharaData != null && type >= (int)AbilityType.Dark && type != (int)AbilityType.PairSkill;
+                if (command && !SnesMonsters.IsHero(calc.target)) return true;
+                takes ??= command || Takes(calc);
                 __result = (int)(takes == true ? HitType.Hit : HitType.Miss);
                 return false;
             }
