@@ -50,7 +50,7 @@ namespace PrKit.Events
         static (int X, int Y)? cell, stand;
         static string side, face;
         static float limit, since, started;
-        static int frames, quiet, fights, tries, routed, ridingThen;
+        static int frames, quiet, fights, tries, routed, ridingThen, inScene;
         static bool inFight, failed;
         static readonly List<string> lines = new List<string>(), scripts = new List<string>();
         static readonly Queue<(int X, int Y, string Key)> stands = new Queue<(int, int, string)>();
@@ -272,8 +272,10 @@ namespace PrKit.Events
             string script = MapScripts.MainCoreAlive(Integrator.Instance) ? Integrator.Instance.scriptName : null;
             if (!string.IsNullOrEmpty(script) && !script.StartsWith("sc_map_", StringComparison.Ordinal) && !scripts.Contains(script) && scripts.Count < 8) scripts.Add(script);
             float waited = now - since;
-            // a message, a choice or a window of a scene's: the player's action key
-            if (busy != null && phase is Phase.Ready or Phase.Run && frames % 12 == 0 && !NamingWindow.IsOpen) Harness.HoldKey("action", 2);
+            // a message, a choice or a window of a scene's: the player's action key. Only in a scene that has gone on for a
+            // while: pressed as the party arrives somewhere, it would work what stands there (a ship's wheel under its feet)
+            inScene = busy != null && Harness.FieldState() == SubSceneManagerMainGame.State.Event ? inScene + 1 : 0;
+            if (inScene > 90 && phase is Phase.Ready or Phase.Run && frames % 12 == 0 && !NamingWindow.IsOpen) Harness.HoldKey("action", 2);
             switch (phase)
             {
                 case Phase.Ready:
@@ -362,6 +364,7 @@ namespace PrKit.Events
                 return;
             }
             if (ridingThen != 0) lines.Add($"aboard {ridingThen}");
+            if (target == "ride" && ridingThen != 0) { Finish(); return; }     // (the way out of a place can lead onto it)
             FieldEntity who = null;
             if (target == "ride")
             {

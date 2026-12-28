@@ -88,6 +88,9 @@ VEHICLE_GRAPHICS = {(6, 21): 17}
 VEHICLE_WORLDS = {(1, 2): 9, (6, 2): 19, (6, 4): 13}
 # and in the rooms that are flown through: the airship around the flying Ronka Ruins (sc_e_0072_1, sc_e_0485_4)
 VEHICLE_ROOMS = {(6, 221): 12}
+# ... while the one that climbed there (11) waits on the world below: the remaster's way down puts the party back on it
+# (sc_30190_to_world), and without it leaves them in the grass
+VEHICLE_WAITS = {12: 11}
 VEHICLE_ROWS = {1: (3, 9), 2: (5,), 3: (4,), 4: (8,), 5: (2, 10, 14, 15, 18), 6: (6, 7, 11, 12, 13, 17, 19, 20)}
 # the remaster's own SysCalls that put the party on a row, as its scenes use them after a SetVehicle on the party's cell
 # (sc_e_0005, sc_e_0202: Boko; sc_map_30450: a chocobo; sc_e_0025_2: the pirate ship), and the one that takes it off without
@@ -1074,7 +1077,7 @@ def place_vehicle(v, graphic, m, x, y, mn, *args):
     if not rows or not row:
         return None, None
     pid, _name, dx, dy, _aligned = rows[0]
-    return row, [mn("LoseVehicle", i=[t]) for t in VEHICLE_ROWS[v] if t != row] + \
+    return row, [mn("LoseVehicle", i=[t]) for t in VEHICLE_ROWS[v] if t not in (row, VEHICLE_WAITS.get(row))] + \
         [mn("SetVehicle", i=[row, pid, x + dx, y + dy, *args])]
 
 
@@ -1095,7 +1098,9 @@ def arrival_ops(op, b, mn):
     BOARD). None on foot, and in a room that isn't flown through: the party walks there on the SNES too, whatever the
     warp says (Fork Tower's 403, seen in the emulator)."""
     v = b[4] >> 5 if op in WARP_OPS and len(b) == 5 else 0
-    row, ops = place_vehicle(v, None, (b[0] | b[1] << 8) & 0x3FF, b[2], b[3], mn, 0, 2) if v in VEHICLES else (None, None)
+    m = (b[0] | b[1] << 8) & 0x3FF if v in VEHICLES else 0
+    # (in a room the column's top bits are the way the party faces)
+    row, ops = place_vehicle(v, None, m, b[2] if m < WORLDS else b[2] & 0x3F, b[3], mn, 0, 2) if v in VEHICLES else (None, None)
     return ops and [*ops, mn("SysCall", s=[BOARD[row]], comment=f"SNES {op:02X}: arrives on vehicle {v}")]
 
 
