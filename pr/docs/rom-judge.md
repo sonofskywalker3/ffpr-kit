@@ -92,6 +92,11 @@ Not judged: how often a help or a cure takes, an ailment on somebody who has ano
 keep a lesser one out), a spell a weapon casts with a power of its own, and blows (Fight, Jump, Aim, Kick).
 `ff4_fight_vectors.py` holds the blows' arithmetic against the ROM.
 
+The remaster's side is a model of the hooks, not the game: it can't see a hook that never runs or a field the game leaves empty.
+So play one attack of each kind once, with `ff4calc on low` (the log has every number and the rule it came from). That is how
+two such faults were found: FF IV never fills the calculator's `targetCharaData`, and a status whose function's second value is 1
+comes from `GetFixedStatus`, not from `GetAddConditionStatus`.
+
 ## Another game
 
 `run.py` and the runner know no game. A game needs a module like `ff6.py` or `ff4.py`: where its battle code takes an action,
