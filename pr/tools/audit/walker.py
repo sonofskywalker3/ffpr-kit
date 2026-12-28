@@ -347,6 +347,7 @@ def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=9
         # (a chain of plays stays in one launch, one longer than the limit too)
         ends = [n for n in range(k + 1, len(todo) + 1) if n == len(todo) or not todo[n].get("keep")]
         n = max((n for n in ends if n <= k + per_launch), default=ends[0])
+        n = next((i + 1 for i in range(k, n) if todo[i].get("ends")), n)        # (nothing is played after the game's end)
         part, k = todo[k:n], n
         strong = [STRONG] if any(c["kind"] == "start" for c in part) else []
         reqs = [{"id": "walk-start", "from": "the port's New Game, past its opening: the base every case starts from",
@@ -1090,6 +1091,12 @@ def walk(profile, evidence_path, workshop, machine, image_of, cache, only=None, 
         for e in {p.event for p in events} - {c["events"][0] for c in extra}:
             say(f"walker: {port.name}: event {e} can't be played: no PR object is tied to a trigger that starts it")
         todo += extra
+        if profile.build:       # (a mod's own build has no way back from the game's end: those last, each a launch of its own)
+            ev, over = Events(port), compare.snes_of(port).over(port)
+            for c in todo:
+                if any(x.pos in over for e in c["events"] for w in ev.within(e) for x in ev.cmds(w)):
+                    c["ends"] = True
+            todo.sort(key=lambda c: "ends" in c)
         for i, c in enumerate(todo):
             c["id"] = f"c{i:04d}"
         if logs:
