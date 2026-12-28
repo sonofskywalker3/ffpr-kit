@@ -314,6 +314,7 @@ namespace PrKit
             IdleCheck();
             MeasureClock();
             KeepAliveTick();
+            HarnessTasks.Tick();
 #if FF4_BUILD || FF5_BUILD || FF6_BUILD
             HarnessFights.Update();
 #endif
@@ -635,8 +636,11 @@ namespace PrKit
             }
             int after = a.Length == 2 && a[0] == "after" && int.TryParse(a[1], out var frames) ? frames : 0;
             if (tw == null)
-                return ngTries > 0 ? $"new game chosen (the title took it: {ngTries} {(ngTries == 1 ? "try" : "tries")}, {now - ngStart:0.0} s)"
-                    : after == 0 || now - ngStart > 60f ? "error: no title window" : null;
+            {
+                if (ngTries == 0) return after == 0 || now - ngStart > 60f ? "error: no title window" : null;
+                HarnessTasks.Expect("newgame");
+                return $"new game chosen (the title took it: {ngTries} {(ngTries == 1 ? "try" : "tries")}, {now - ngStart:0.0} s)";
+            }
             if (ngTitle < 0) ngTitle = Time.frameCount;
             if (Time.frameCount - ngTitle < after) { ngStart = now; return null; }
             if (!HarnessTitle.AtMenu(tw)) return HarnessTitle.WhyNot(tw, now - ngStart);
@@ -915,6 +919,7 @@ namespace PrKit
                 return $"loading save {slot.Id} ({slot.TimeStamp}) on the field";
             }
             var why = ModSaves.LoadAtTitle(slot);
+            if (why == null) HarnessTasks.Expect("load");
             return why == null ? $"loading save {slot.Id} ({slot.TimeStamp}) from the title" : $"error: {why}";
         }
 

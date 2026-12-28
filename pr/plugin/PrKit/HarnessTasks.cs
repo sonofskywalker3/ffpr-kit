@@ -12,21 +12,103 @@ namespace PrKit
     // map change is one machine: fade out, clear, load, music, fade in), each task a coroutine or a function that says when
     // it's done. A map load that never ends sits in one of them; this names it, with every running task under it:
     //   seq[ LoadMap@2 { par[ StopBgmWait@1 ] } ]    a machine in order or side by side, a coroutine at its step
+    // A map's files load in tasks of their own; the ones not done yet follow, each with its files and with the parts of the
+    // map its worker threads haven't handed back. (Such a part waits for ever if its worker threw: nobody sees that error.)
     // Read straight from the objects' own fields, so any task of any Pixel Remaster shows, named by the game's classes.
     static class HarnessTasks
     {
         const int Deepest = 12;
 
-        public static string Read(string[] a)
+        public static string Read(string[] a) => $"fieldtasks: {Waiting()}";
+
+        // --- a New Game's or a save's field that doesn't come: said once in the log, whoever runs the game ---
+
+        const float Patience = 45f;   // seconds; a slow machine's first field takes about 20
+        static float expected = -1f;
+        static string expectedBy;
+
+        // `newgame` or `load` went through: a field is on its way
+        public static void Expect(string by) { expected = UnityEngine.Time.realtimeSinceStartup; expectedBy = by; }
+
+        public static void Tick()
         {
+            if (expected < 0f || UnityEngine.Time.frameCount % 30 != 0) return;
+            var state = Harness.FieldState();
+            if (state != null && state != Last.Management.SubSceneManagerMainGame.State.Init
+                && state != Last.Management.SubSceneManagerMainGame.State.ChangeMap) { expected = -1f; return; }
+            float waited = UnityEngine.Time.realtimeSinceStartup - expected;
+            if (waited < Patience) return;
+            expected = -1f;
+            try { Kit.Warn($"[harness] {expectedBy}: no field after {waited:0} s: {Waiting()}"); }
+            catch (Exception e) { Kit.Warn($"[harness] {expectedBy}: no field after {waited:0} s ({e.Message})"); }
+        }
+
+        static string Waiting()
+        {
+            string preload = HarnessTitle.Preloaded() ? "" : "; the title's preload isn't done";
             var main = Object.FindObjectOfType<MainGame>();
-            if (main == null) return "fieldtasks: no main game";
+            if (main == null) return "no main game" + preload + Scenes() + Files();
             var seen = new HashSet<IntPtr>();
             string resident = main.residentMultiTask is { } r ? Machine(r.Pointer, seen, 0) : "none";
             string other = "";
             if (TaskManager.Instance is { } tm)
                 other = $"; task manager: running {Items(Pointer(tm.Pointer, "runningTaskList"), seen, 0)}, asked {Items(Pointer(tm.Pointer, "requestTaskQueue"), seen, 0)}";
-            return $"fieldtasks: field state {Harness.FieldState()}; {resident}{other}{Fade()}";
+            return $"field state {Harness.FieldState()}; {resident}{other}{preload}{Fade()}{Scenes()}{Files()}{Loads()}";
+        }
+
+        // the scenes Unity hasn't finished (its scene list counts one from the start of its load)
+        static string Scenes()
+        {
+            var not = new List<string>();
+            for (int i = 0; i < UnityEngine.SceneManagement.SceneManager.sceneCount; i++)
+            {
+                var scene = UnityEngine.SceneManagement.SceneManager.GetSceneAt(i);
+                if (!scene.isLoaded) not.Add(scene.name);
+            }
+            return not.Count == 0 ? "" : $"; scenes not loaded: {string.Join(" ", not)}";
+        }
+
+        // the files the game itself asked for and doesn't hold yet, each with its load's status (2: loaded, not taken over),
+        // "held" if something else put one of that name in meanwhile: the game's own loop over its loads throws at such a file
+        // every frame, and every load after it waits for good
+        static string Files()
+        {
+            try
+            {
+                var files = ResourceManager.Instance;
+                if (files?.loadOperationDic == null) return "";
+                var open = new List<string>();
+                foreach (var load in files.loadOperationDic)
+                    open.Add($"{load.Key}#{Int(load.Value.Pointer, "resourceStatus")}{(files.completeAssetDic.ContainsKey(load.Key) ? " held" : "")}");
+                return open.Count == 0 ? "" : $"; {open.Count} files open: {string.Join(", ", open.Take(12))}";
+            }
+            catch (Exception e) { return $"; files ? ({e.Message})"; }
+        }
+
+        // what the map load still waits for
+        static string Loads()
+        {
+            try
+            {
+                var maps = Last.Map.MapLoadProcessor.Instance?.mapManager;
+                if (maps == null) return "";
+                var waiting = List(Pointer(maps.Pointer, "loadTaskList")).Select(Loader).ToList();
+                return waiting.Count == 0 ? "" : "; loading " + string.Join(", ", waiting);
+            }
+            catch (Exception e) { return $"; loading ? ({e.Message})"; }
+        }
+
+        static string Loader(IntPtr loader)
+        {
+            string text = $"{Name(loader)}@{Int(loader, "state")}";
+            if (Text(loader, "<AssetName>k__BackingField") is { } file) return $"{text} {Text(loader, "<AssetGroupName>k__BackingField")}/{file}";
+            IntPtr parts = Pointer(loader, "completeThreadCheckList");
+            var not = new List<string>();
+            if (parts != IntPtr.Zero)
+                foreach (var part in new Il2CppSystem.Collections.Generic.Dictionary<string, bool>(parts))
+                    if (!part.Value) not.Add(part.Key);
+            var inner = List(Pointer(loader, "loaderList")).Concat(List(Pointer(loader, "loadTaskList"))).Select(Loader).ToList();
+            return text + (not.Count == 0 ? "" : $" without {string.Join(" ", not)}") + (inner.Count == 0 ? "" : $" [{string.Join(", ", inner)}]");
         }
 
         static string Fade()
@@ -48,16 +130,21 @@ namespace PrKit
 
         static string Items(IntPtr list, HashSet<IntPtr> seen, int depth)
         {
-            if (list == IntPtr.Zero) return "[]";
+            return "[" + string.Join(", ", List(list).Select(task => Task(task, seen, depth + 1))) + "]";
+        }
+
+        // a List<T>'s objects
+        static List<IntPtr> List(IntPtr list)
+        {
+            var found = new List<IntPtr>();
             IntPtr items = Pointer(list, "_items");
             int n = Int(list, "_size");
-            var said = new List<string>();
             for (int i = 0; i < n && items != IntPtr.Zero; i++)
             {
-                IntPtr task = Marshal.ReadIntPtr(items, 4 * IntPtr.Size + i * IntPtr.Size);   // an il2cpp array's first element
-                if (task != IntPtr.Zero) said.Add(Task(task, seen, depth + 1));
+                IntPtr one = Marshal.ReadIntPtr(items, 4 * IntPtr.Size + i * IntPtr.Size);   // an il2cpp array's first element
+                if (one != IntPtr.Zero) found.Add(one);
             }
-            return "[" + string.Join(", ", said) + "]";
+            return found;
         }
 
         static string Task(IntPtr task, HashSet<IntPtr> seen, int depth)
@@ -117,6 +204,7 @@ namespace PrKit
         }
 
         static IntPtr Pointer(IntPtr o, string name) => o != IntPtr.Zero && Field(o, name, out int at) ? Marshal.ReadIntPtr(o, at) : IntPtr.Zero;
+        static string Text(IntPtr o, string name) => Pointer(o, name) is var p && p != IntPtr.Zero ? IL2CPP.Il2CppStringToManaged(p) : null;
         static int Int(IntPtr o, string name) => o != IntPtr.Zero && Field(o, name, out int at) ? Marshal.ReadInt32(o, at) : -1;
     }
 }
