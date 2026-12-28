@@ -17,6 +17,8 @@ SNES ids, each with the bytes that prove it at its address, so another version o
      "rewards": {"drops": {"rates": {rate in the monster's record: of 99}, "weights": [..], "twice": {"held": gear}},
                  "gil": {"held": gear}, "experience": {"held": gear}},
      "evasion": True,                           monsters evade blows and spells as their records say (the PR's never do)
+     "spells": {"does": {effect: what}},        what spells, monsters' attacks, weapons' casts and items do is counted by their records on
+                                                the SNES (ff4_spells.py); does: the effects of the mod's own code, as that file calls them
      "growth": {item: {"stats": ["Power"..], "add", "most"}},       an item that raises these for good, beside what its record says
      "magnetic_while": switch,                  the maps the ROM calls magnetic stop who wears metal while this event switch is on
      "blows": True,                             a monster's plain blow has the elements and statuses of its record
@@ -42,6 +44,7 @@ Items are SNES item ids, battles the ROM's numbers, creature bits the SNES's (0x
 from collections import Counter
 
 import ff4_effects as FX
+import ff4_spells as SP
 from ff4_battle_rows import PAIR, PAIR_GROUP, SURE, BattleRows
 
 def rom_bytes(data, where, n):
@@ -150,6 +153,36 @@ def evasion(port, copies, sure=SURE):
             "one_try": sorted(row for row, slot in rows.items() if records[slot][3] & 0x80),
             "sure_spells": sorted(row for row, slot in rows.items() if any(slot in r for r in sure)),
             "boss_once": sorted(row for row, slot in rows.items() if any(slot in r for r in sure) and records[slot][2] & 0x80)}
+
+
+DEALS, TWICE_THE_ATTACK = (3, 1, 0, 0), 42            # functions: a spell's number; the remaster's own for a blow of twice the attack
+
+
+def spells(port, rows, r, sure, mine, apart=()):
+    """What every ability and item of the port does, by its record on the SNES. mine: {ability: rule} of the mod's own rows, apart:
+    the items another rule answers for. A copy with a power or a hit rate of its own keeps them. A row that lands on a boss too
+    is let at bosses, where its rule says what comes of it."""
+    records, items = {s.id: s.props for s in port.mod.spells()}, {i.id: i for i in port.mod.items()}
+    slots, t = attack_rows(port, rows.copies), port.mm.table("ability")
+    casts = {row: (items[i].equip["spellCast"], items[i].spell_power) for i, row in getattr(port, "cast_ids", {}).items() if i in items}
+    uses = {row[1]: items[i].use for i, row in port.idm.items.items() if row and row[0] == "item" and i in items and items[i].use and i not in apart}
+    out = SP.table(slots, records, casts, uses, sure, port.mod.layout.exceptions(), r.get("does"))
+    number = lambda row, column: int(t.rows[row][column] or 0)      # noqa: E731
+    for row, slot in rows.copies.items():
+        base, rule = port.spell_row(slot), out["abilities"][str(row)]
+        for column, name in (("standard_value", "power"), ("accuracy_rate", "hit")):
+            if number(row, column) != number(base, column):
+                rule[name] = number(row, column)
+    out["abilities"].update({str(row): rule for row, rule in mine.items()})
+    for row, rule in out["abilities"].items():
+        if rule.get("least") and rule.get("boss"):
+            t.set(int(row), "invalid_boss", 0)
+        if rule["does"] == SP.STRIKE:
+            group = port.mm.table("function_group").rows[number(int(row), "battle_function_group_id")]
+            has = [tuple(int(group[f"function{k}_{c}"] or 0) for c in ("id", "value1", "value2", "value3")) for k in (1, 2, 3)]
+            if any(f[0] == TWICE_THE_ATTACK for f in has):
+                t.set(int(row), "battle_function_group_id", rows.function_group(*(DEALS if f[0] == TWICE_THE_ATTACK else f for f in has if f[0])))
+    return out
 
 
 FIGHT, DRAINS = 1, (13, 5, 100, 1)                    # the PR's plain blow; the function of a weapon that drains
@@ -336,6 +369,13 @@ def settings(port, rules):
         result["ff4_battle"]["auto"] = autos(port, rows, rules["auto"])
     if rules.get("evasion"):
         result["ff4_battle"].update(evasion(port, rows.copies, rules.get("sure_attacks", SURE)))
+    if rules.get("spells") is not None:
+        fight, mine = rules.get("fight") or {}, (result["ff4_battle"].pop("spells", None) or {}).get("abilities", {})
+        out = spells(port, rows, rules["spells"], rules.get("sure_attacks", SURE), mine, fight.get("fixed_items", ()))
+        for row in result["ff4_battle"].get("acts", {}).get("own_hp", {}):      # these have a rule already
+            out["abilities"].pop(row, None)
+        result["ff4_battle"]["spells"] = out
+    port.copies = dict(rows.copies)
     if rules.get("blows"):
         result["ff4_battle"]["blows"], own = blows(port, rows)
         if getattr(port, "ai_package", None):

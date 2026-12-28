@@ -84,7 +84,7 @@ namespace PrKit.Ff4
             bool hero = calc.userCharaData != null;
             return new SnesCaster
             {
-                Hero = hero, Blind = SnesFight.Statuses(a).Contains((int)ConditionType.Blind), First = calc.isUserLeader,
+                Hero = hero, Blind = SnesFight.Statuses(a).Contains((int)ConditionType.Blind), First = SnesRanks.First(a, calc.isUserLeader),
                 Wisdom = hero ? a.ConfirmedIntelligence() : a.ConfirmedMagic(), Will = hero ? a.ConfirmedSpirit() : a.ConfirmedMagic(),
                 Hp = a.CurrentHP, Mp = a.CurrentMP, Attack = Math.Min(a.ConfirmedAttack(), 255),
             };
@@ -130,13 +130,20 @@ namespace PrKit.Ff4
             var by = By(calc);
             var on = On(calc);
             int left = SnesSpellRules.Left(r, by, on, SnesBattle.Dice);
-            var now = new Rolled { Act = act, Left = left, Number = SnesSpellRules.Amount(r, by, on, Math.Max(1, calc.numTarget), left, SnesHitLimit.Now, SnesBattle.Dice) };
+            int shares = SnesMonsters.Aimed(calc) is > 0 and int places ? places : Math.Max(1, calc.numTarget);
+            if (left > 0 && SnesSalve.Spread(calc) is (int hits, int among)) (left, shares) = (hits, among);
+            var now = new Rolled { Act = act, Left = left, Number = SnesSpellRules.Amount(r, by, on, shares, left, SnesHitLimit.Now, SnesBattle.Dice) };
             now.Told.Add(part);
             SnesBattle.Tell(() => $"spell {Harness.Who(SnesBattle.UnitOf(calc.attack))} -> {Harness.Who(SnesBattle.UnitOf(calc.target))} {(act < 0 ? "item " + -act : "ability " + act)}: " +
                 $"{r.Does} power {r.Power} hits {SnesSpellRules.Tries(r, by)} evades {SnesSpellRules.Evades(r, by, on)}, {now.Left} left; element {on.Halves}/2{(on.Absorbs ? " absorbed" : "")} " +
-                $"defence {on.Defense} x{calc.numTarget} = {now.Number?.ToString() ?? "nothing"}");
+                $"defence {on.Defense} x{shares} = {now.Number?.ToString() ?? "nothing"}");
             return last[calc.target.Pointer] = now;
         }
+
+        // what so many hits of an item do to the target, in so many shares; null: "spells" doesn't have it
+        internal static int? OfItem(CalcControllerProvider calc, int item, int hits, int shares) =>
+            hits > 0 && calc?.attack != null && calc.target != null && items.TryGetValue(item, out var r)
+                ? SnesSpellRules.Amount(r, By(calc), On(calc), Math.Max(1, shares), hits, SnesHitLimit.Now, SnesBattle.Dice) : null;
 
         static bool Mine(CalcControllerProvider calc, ICalcResult result, out SnesSpell r)
         {

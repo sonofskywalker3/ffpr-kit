@@ -10,8 +10,9 @@ numbers, how much of them lands on average, and the ailments left.
 
 Who does what: the spells of the magic lists, and those a command, a song or a weapon has as they are in the ROM, by a
 character; every attack in a monster's script by a monster; what gear casts and what an item does by a character with the Item
-command. The port's snes_ids.json says which row is which. Not compared: helps and cures, whose status isn't an ailment; an
-attack a weapon has with a power of its own.
+command; Salve by its command. The port's snes_ids.json says which row is which. Not compared: helps and cures, whose status
+isn't an ailment; an attack a weapon has with a power of its own; blows (Fight, Jump, Aim, Kick ..), whose arithmetic
+ff4_fight_vectors.py holds against the ROM.
 
   differs    not what the ROM does: how far off, and where
   unknown    the row runs a function nobody has written down (remaster_ff4.py) and the ROM's attack does something
@@ -39,6 +40,8 @@ ITSELF, ONE_ALLY, ALLIES, ALLY_OR_FOE = 0, 1, 2, 3          # whom a record is a
 SEVERAL = (2, 3, 5, 6, 7)                                   # the target numbers that can take more than one
 EVERY = 0x3F                                                # the six elements
 FROM_GEAR, GEAR = 0x10, 0x32DA                              # $2050: the item is a piece of gear; where its data stands ($2055)
+SALVE, BAG = 0x0A, 0x321A                                   # the command, and the items it looks through: flags, item, how many
+OTHERS = 4                                                  # .. it is aimed at everyone: the rest of the party beside its user
 SONGS = 0x49                                                # attacks below it are on a character's lists in the plain game
 
 WEAK, STRONG = (dict(wisdom=n, will=n, level=v, attack=(1, 99, n)) for n, v in ((40, 50), (99, 90)))
@@ -117,6 +120,11 @@ class Judge:
         for item, e in ids["items"].items():
             if e["table"] == "item" and self.items[int(item)].use:
                 add(*self.item(int(item), e["row"], e["content"]))
+                row = self.pr.salve(e["content"])
+                if row:
+                    like = next(int(i) for i, x in ids["items"].items() if x["content"] == row.item)
+                    add("character", Case(f"command:{SALVE:02X}", None, row, f"Salve: {self.items[int(item)].name}", self.items[like].use,
+                                          dict(command=SALVE, attack=0, targets=OTHERS, ram=((BAG, bytes([0, int(item), 9, 0])),))))
         return out
 
     def item(self, item, row, content=None):
@@ -138,7 +146,7 @@ class Judge:
             else:
                 by_ = Unit(actor=1 if ours else None, more=more, **caster)
                 on = Unit(actor=2 if ours == (whom <= ALLY_OR_FOE) else None, **{**HP, **target, **dead})
-            out[what] = Act(case.act["attack"], by_, on, n, case.act.get("command", MAGIC), whom == ITSELF, ram)
+            out[what] = Act(case.act["attack"], by_, on, case.act.get("targets", n), case.act.get("command", MAGIC), whom == ITSELF, ram)
         return out
 
     def used(self):

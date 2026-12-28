@@ -36,7 +36,7 @@ PLACES = {                                   # {what: where vanilla has it (bank
 }
 WINDOW = 24                                  # how much code a place is known by
 WAITS = (0x028006, 0x048004)                 # more of the pictures' and the sound's entries, which others call (JSL)
-ODDS = 99                                    # a chance is one of so many
+ODDS, NEVER = 99, 0xFF                       # a chance is one of so many; the number no chance comes up at
 DICE = (0, 128, 255)                         # a roll's lowest, middle and highest
 
 PARTY, MONSTERS = 5, 8                       # the fighters: five characters, then the monsters
@@ -137,9 +137,9 @@ class Game:
             self.data = self.data[0x200:]
         self.at = locate(self.data, os.path.basename(path))
         waits = {self._called(self.at[w]) for w in ("pictures", "song")} | set(WAITS)
-        self.rom, self.unlucky, self.rolled = (
+        self.rom, self.rolled = (
             Rom(path, "lorom", stubs={**dict.fromkeys(waits, "rtsl"), self.at["roll"]: "span", self.at["percent"]: percent})
-            for percent in ("=0", "=FF", "rng"))
+            for percent in ("say", "rng"))
         self._base = None
 
     def _called(self, at):
@@ -212,8 +212,10 @@ class Game:
     def acts(self, acts, dice=DICE, lucky=True):
         """Each act's Outcome. lucky: every chance comes up, those of the target's evasion too; else none does."""
         acts = list(acts)
-        return self._outcomes(self.rom if lucky else self.unlucky, acts, [(i, die, *self._job(a, die)) for i, a in enumerate(acts) for die in dice],
-                              dice[len(dice) // 2])
+        jobs = [(i, die, *self._job(a, die)) for i, a in enumerate(acts) for die in dice]
+        for _, _, job, *_ in jobs:
+            job.say = 0 if lucky else NEVER
+        return self._outcomes(self.rom, acts, jobs, dice[len(dice) // 2])
 
     def rolls(self, acts, dealt):
         """Each act's Outcome with numbers of its own (0-98) dealt one after another: a chance comes up under its rate, and a number

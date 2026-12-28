@@ -8,8 +8,8 @@ Last.Systems.CalcControllerProvider, and the functions of a row in Last.Battle.F
 judge's (ff4.py): every hit lands, and what a hit's chance was is said beside the numbers.
 
 The kit's hooks (PrKit/Ff4) come on top when the port names them in "ff4_battle": SnesHitLimit, SnesMonsters (monsters
-evade), SnesActs (own_hp, by_stat), SnesFight (fixed_items) and SnesSpells (the SNES's arithmetic where the game's is
-another: ff4_spells.py).
+evade), SnesActs (own_hp, by_stat), SnesFight (fixed_items), SnesSalve and SnesSpells (the SNES's arithmetic where the
+game's is another: ff4_spells.py).
 """
 from collections import namedtuple
 from math import comb
@@ -41,7 +41,7 @@ Row = namedtuple("Row", "id kind power hit elements range functions school boss 
 
 class Remaster:
     def __init__(self, table, combat=None):
-        self.abilities, self.items = table("ability"), table("item")
+        self.abilities, self.items, self.table = table("ability"), table("item"), table
         self.groups, self.sets = {}, {}
         for r in table("attribute_group").values():
             self.groups.setdefault(int(r["group_id"]), set()).add(int(r["attribute_id"]))
@@ -83,6 +83,17 @@ class Remaster:
 
     def item(self, i, content):
         return self._row(i, self.items[i], "item", content)
+
+    def salve(self, used):
+        """Salve with this content used up: it works like the item its rule names, on everyone; None without such a rule."""
+        r = self.battle.get("salve") or {}
+        like = (r.get("heals") or {}).get(str(used))
+        if like is None:
+            return None
+        i = int(self.table("content")[like]["type_value"])
+        if ("item", i) in self.rules and r.get("hits"):
+            self.rules["salve", i] = {**self.rules["item", i], "hits": r["hits"], "among": r.get("among")}
+        return self._row(i, self.items[i], "salve", like)
 
     # --- the arithmetic ---------------------------------------------------------------------------
     @staticmethod
@@ -232,7 +243,7 @@ class Remaster:
                                                                                           or row.kind == "spell" and row.id in self.own_hp):
                 rolls = what != FILLS or rule["does"] == SP.LIFE
                 level = self.level(row, a.on)
-                number = SP.amount(rule, a.by, a.on, a.targets, level, self.left(row, a), die, self.limit)
+                number = SP.amount(rule, a.by, a.on, rule.get("among") or a.targets, level, self.left(row, a), die, self.limit)
                 mp = rule["does"] in (SP.DRAIN_MP, SP.MP)
             elif what == MAGIC:
                 rolls = True

@@ -1197,6 +1197,7 @@ class WholePort(Port):
                 "learned": {kind: {s: {"ability": a, "content": self.idm.content(("ability", a))} for (k, s), a in sorted(self.learned_ids.items()) if k == kind}
                             for kind in self.KINDS},
                 "lists": {k: v for k, v in sorted(self.list_kinds().items())}, "casts": dict(sorted(self.cast_ids.items())),
+                "copies": dict(sorted(getattr(self, "copies", {}).items())),
                 "late_gains": getattr(self, "late_gains", {}),
                 "messages": {n: self.key("BMSG", n) for n in sorted(self.messages)},
                 "monsters": {m: self.monster_row(m) for m in range(224) if self.monster_row(m)},
