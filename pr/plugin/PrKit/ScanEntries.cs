@@ -34,8 +34,10 @@ namespace PrKit
             if (data.TryGetProperty("never", out var list)) never.UnionWith(list.EnumerateArray().Select(x => x.GetInt32()));
             if (data.TryGetProperty("says", out var key)) says = key.GetString();
             Harness.Register("scanentries", (a, tick) =>
-                $"scan entries: last {last}; {PictureBookSaveManager.Instance()?.SaveData?.MonsterDefeats?.Count ?? -1} monsters in the bestiary",
-                "scanentries: what the last scan put into the bestiary, and how many monsters stand there");
+            {
+                foreach (var id in a) if (int.TryParse(id, out int monster)) Enter(monster);
+                return $"scan entries: last {last}; {PictureBookSaveManager.Instance()?.SaveData?.MonsterDefeats?.Count ?? -1} monsters in the bestiary";
+            }, "scanentries [monster..]: what the last scan put into the bestiary, and how many monsters stand there; monsters named are entered as by a scan");
             var report = new HookGroup(h, typeof(ScanEntries), "scan entries")
                 .Add(typeof(ScanBattleFunction), "AddDisplayMessages", postfix: nameof(Messages_Postfix)).Apply();
             return report.Success ? null : report.ToString();
@@ -66,7 +68,7 @@ namespace PrKit
             bool found = false;
             foreach (var entry in entries) found |= !there.ContainsKey(entry.Key);
             if (!found) return false;
-            book.UpdateDefeatCount(entries);
+            foreach (var entry in entries) if (!there.ContainsKey(entry.Key)) there.Add(entry.Key, entry.Value);
             book.Save();
             return true;
         }

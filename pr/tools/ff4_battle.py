@@ -18,6 +18,7 @@ SNES ids, each with the bytes that prove it at its address, so another version o
                  "gil": {"held": gear}, "experience": {"held": gear}},
      "evasion": True,                           monsters evade blows and spells as their records say (the PR's never do)
      "growth": {item: {"stats": ["Power"..], "add", "most"}},       an item that raises these for good, beside what its record says
+     "map_grounds": True,                       every fight has the background of the map it is on, not of its party
      "magnetic_while": switch,                  the maps the ROM calls magnetic stop who wears metal while this event switch is on
      "blows": True,                             a monster's plain blow has the elements and statuses of its record
      "mixed": {battle: {"monsters": [SNES monster..], "carries": n, "strong": (of, from, index)}},
@@ -331,6 +332,9 @@ def settings(port, rules):
         out["growth"] = {str(c): v for i, v in rules["growth"].items() for c in items([i])}
     if "magnetic_while" in rules:
         out["magnetism"] = {"maps": [m for m, raw in enumerate(port.mod.img.records("mapProperties")) if raw[0] & 0x80], "while": rules["magnetic_while"]}
+    if rules.get("map_grounds"):
+        grounds = ((m, port.map_background(m)) for m in range(len(port.mod.img.records("mapProperties"))))
+        out["grounds"] = {str(m): g for m, g in grounds if g}
     if rules.get("pass_turn"):
         out["pass_turn"] = rules["pass_turn"]
     result = {"ff4_battle": out}
