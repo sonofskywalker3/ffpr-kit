@@ -107,6 +107,7 @@ class Unit:
     absorb: int = None
     kind: int = None         # creature types, the ROM's bits (1 undead .. 128 human)
     states: tuple = ()       # names of STATES
+    exact: tuple = ()        # (name of AT, number): what the fighter has in the end, over everything above
 
 
 @dataclass(frozen=True)
@@ -310,6 +311,8 @@ class Game:
         for s in u.states:
             at, bit = STATES[s]
             f[at] |= bit
+        for n, v in u.exact:
+            f[AT[n]:AT[n] + (2 if n in WIDE else 1)] = v.to_bytes(2 if n in WIDE else 1, "little")
         return bytes(f), gear
 
     def _side(self, u, monsters, parts):

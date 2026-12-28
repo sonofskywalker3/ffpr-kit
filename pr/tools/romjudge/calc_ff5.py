@@ -9,8 +9,12 @@ read   that run's log: the ROM is asked the same with the same fighters, and wha
 """
 import argparse
 import collections
+import dataclasses
+import functools
 import json
+import math
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")))
@@ -19,6 +23,7 @@ import ff5_ai_batch as BATCH  # noqa: E402
 import ff5_idmap as M5  # noqa: E402
 from audit.walker import REQFILE  # noqa: E402
 import ff5snes as F5  # noqa: E402
+from romjudge import ff5 as ROM  # noqa: E402
 
 TIMES = 48
 # the conditions put on both fighters, two in each battle
@@ -130,6 +135,128 @@ def questions(path):
     return out
 
 
+# --- the ROM's side ------------------------------------------------------------------------------------------------------
+MISS, ZERO = 2, 3
+WORD = {0: "damage", 1: "damage", 4: "heal", 5: "mp damage", 6: "mp heal", 7: "mp damage", 8: "damage", 9: "mp damage"}      # HitType -> run's word
+PARTY_EXACT = {"level": "level", "hp": "hp", "max_hp": "max_hp", "mp": "mp", "strength": "strength", "agility": "agility", "vitality": "vitality", "magic": "magic",
+               "defense": "defense", "evade": "evade", "mdef": "mdef", "mevade": "mevade"}
+MONSTER_EXACT = {k: v for k, v in PARTY_EXACT.items() if k not in ("strength", "agility", "vitality")} | {"attack": "attack"}
+NOT_HELD = 0x80
+
+
+def status_bytes(conditions):
+    """{name of AT: byte} of the PR's conditions"""
+    out = collections.Counter()
+    for bit, c in ff5_ai.STATUS.items():
+        if bit[1:2] == "." and c in conditions and bit != "1.0":         # (two images: the second bit)
+            out[f"status{int(bit[0]) + 1}"] |= 1 << int(bit[2])
+    return dict(out)
+
+
+def rom_unit(u, idm, content):
+    """The judge's Unit of a `calc units` line."""
+    exact = {n: min(u[k], 0xFFFF if n in ROM.WIDE else 0xFF) for k, n in (PARTY_EXACT if u["unit"][0] == "p" else MONSTER_EXACT).items() if k in u}
+    states = {**dict.fromkeys(("status1", "status2", "status3"), 0), **status_bytes(u["conditions"])}
+    exact.update(states)
+    if u["unit"][0] == "e":
+        return ROM.Unit(monster=MONSTERS(idm)[u["id"]], exact=tuple(exact.items()))
+    held = {int(slot): content.get(c, 0) for slot, c in u["worn"].items()}
+    hands = [held.get(1), held.get(2)]
+    shield = next((h for h in hands if h and h > NOT_HELD), NOT_HELD)              # (what is armor in a hand)
+    right, left = (NOT_HELD if not h or h > NOT_HELD else h for h in hands)
+    if right == left == NOT_HELD:
+        right = ROM.FISTS
+    return ROM.Unit(level=u["level"], worn=(right, left, *(held.get(k, NOT_HELD) for k in (3, 4, 5)), shield), states=("back",) if u["back"] else (),
+                    exact=tuple(exact.items()))
+
+
+@functools.lru_cache(None)
+def MONSTERS(_idm):
+    out = {}
+    for snes in range(384):
+        out.setdefault(_idm.monster(snes), snes)
+    return out
+
+
+def said(answer):
+    """(HitType, number, the conditions, the rest) of one of the harness's answers"""
+    m = re.match(r"(\d+):(-?\d+)(.*?)((?: \+\d+(?:\+\d+)*)?)$", answer)
+    return (int(m[1]), int(m[2]), tuple(int(x) for x in m[4].split("+")[1:]), m[3].strip()) if m else (None, 0, (), answer)
+
+
+def compare(path, rom):
+    """[(units, question, attack, Outcome without the chances, with them)] of a log against a ROM"""
+    game, idm, content = ROM.Game(rom), M5.load(), content_of()
+    spell_of = {}
+    for s in range(256):
+        spell_of.setdefault(idm.spell(s), s)
+    asked, attacks = [], []
+    for units, q in questions(path):
+        what = q["what"]
+        by, on = (rom_unit(units[q[k]], idm, content) for k in ("by", "on"))
+        if what == "l":
+            continue
+        if what == "r" or int(what) == 381:
+            a = ROM.Attack(by, on, command=ROM.FIGHT)
+        elif int(what) in spell_of:
+            a = ROM.Attack(by, on, spell=spell_of[int(what)], targets=min(q["sum"], 3))
+        else:
+            continue
+        asked.append((units, q))
+        attacks += [a, dataclasses.replace(a, percent=ROM.ALWAYS)]
+    got = game.attacks(attacks)
+    return [(u, q, attacks[2 * i], got[2 * i], got[2 * i + 1]) for i, (u, q) in enumerate(asked)]
+
+
+def hit_chance(o):
+    """Of the ROM: the chance to hit less the chance to evade, None when it rolls none"""
+    if not o.hit:
+        return None
+    to_hit, evade = o.hit
+    return min(to_hit, 100) / 100 * (1 - min(evade, 99) / 100)
+
+
+def differences(units, q, a, never, always):
+    """[(what, text)] where an answer of the game's isn't what the ROM does"""
+    got = [(*said(k), n) for k, n in q["got"].items()]
+    times, out = sum(n for *_x, n in got), []
+    if any(h is None for h, *_x in got):
+        return [("error", str(q["got"]))]
+    if never.error:
+        return [("the ROM", never.error)]
+    hits = sum(n for h, *_x, n in got if h != MISS)
+    p = hit_chance(never)
+    miss = all(s.missed or not s.words for r in never.runs for s in r.strikes) and not any(k[1] not in ("mp",) for r in never.runs for k in r.changes)
+    want = 0 if miss else 1 if p is None else p
+    if abs(hits / times - want) > 0.05 + 2.6 * math.sqrt(max(want * (1 - want), 0.01) / times):
+        out.append(("hits", f"{hits / times:.2f} of the time, the ROM {want:.2f}"))
+    spans = collections.defaultdict(list)
+    for h, v, _c, _r, _n in got:
+        if h not in (MISS, ZERO) and h in WORD:
+            spans[WORD[h]].append(v)
+    if hits and want:
+        for word in ("damage", "heal", "mp damage", "mp heal"):
+            rom = [s for s in (never.span(word), always.span(word)) if s]
+            lo, hi = (min(s[0] for s in rom), max(s[1] for s in rom)) if rom else (0, 0)
+            lo, hi = min(lo, 9999), min(hi, 9999)
+            mine = [v for v in spans.get(word, ()) if v]
+            if not mine and hi:
+                out.append((word, f"none, the ROM {lo}-{hi}"))
+            elif mine and (min(mine) < lo or max(mine) > hi):
+                out.append((word, f"{min(mine)}-{max(mine)}, the ROM {lo}-{hi}"))
+            elif mine and hits >= 30 and hi > lo and (max(mine) - min(mine)) < 0.6 * (hi - lo):
+                out.append((word, f"only {min(mine)}-{max(mine)}, the ROM {lo}-{hi}"))
+        mine = {c for *_x, cs, _r, _n in got for c in cs}
+        rom = set()
+        for r in never.runs + always.runs:
+            for (who, name), (before, after) in r.changes.items():
+                if who == "on" and name.startswith("status"):
+                    rom |= {ff5_ai.STATUS.get(f"{int(name[-1]) - 1}.{b}", f"{name[-1]}.{b}") for b in range(8) if after & ~before & 1 << b}
+        if mine != rom:
+            out.append(("status", f"{sorted(mine)}, the ROM {sorted(rom, key=str)}"))
+    return out
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="romjudge.calc_ff5", description=__doc__.split("\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -145,6 +272,27 @@ def main(argv=None):
         for q in doc["runs"][0]["requests"]:
             print(q["id"], "|", q["from"], "|", len(q["steps"]))
         return 0
+    game = load(a.rom)
+    names, items = {s.id: (s.name, s.props["atk_type"] & 0x7F) for s in game.spells()}, {i.id: i for i in game.items()}
+    seen, rows = collections.Counter(), []
+    for units, q, attack, never, always in compare(a.log, a.rom):
+        if attack.command == ROM.FIGHT and attack.by.worn:
+            held = attack.by.worn[0] if attack.by.worn[0] != NOT_HELD else attack.by.worn[1]
+            name, kind = items[held].name, items[held].props["atk_type"] & 0x7F
+        else:
+            name, kind = ("Fight", 1) if attack.command == ROM.FIGHT else names[attack.spell]
+        found = differences(units, q, attack, never, always)
+        seen[bool(found)] += 1
+        states = lambda k: "+".join(map(str, units[q[k]]["conditions"]))  # noqa: E731
+        who = " ".join(f"{q[k]}{'(' + states(k) + ')' if states(k) else ''}" for k in ("by", "on"))
+        rows.append((kind, name, who, q["sum"], attack.spell, units[q["on"]]["id"] if q["on"][0] == "e" else 0, found, q["got"], hit_chance(never)))
+    print(f"{seen[False]} questions of {sum(seen.values())} have the ROM's answer")
+    for kind, name, who, n, spell, target, found, got, _p in sorted(rows, key=lambda r: (r[0], str(r[1]), r[2])):
+        for what, text in found if not a.all else found or [("same", str(got))]:
+            print(f"  type {kind:02X} {name} {who}{f' x{n}' if n > 1 else ''} on {target}: {what} {text}")
+    if a.save:
+        with open(a.save, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(rows, f, indent=0)
     return 0
 
 
