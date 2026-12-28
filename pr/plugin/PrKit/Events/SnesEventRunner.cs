@@ -37,6 +37,7 @@ namespace PrKit.Events
             SnesEventStory.Update();
 #endif
             FieldTimers.Update();
+            UpdateForGame();
             if (Vm == null) return;
             // the game went to its title under an event (a lost battle, a reset): nothing of it may play there
             if (Busy && FieldMaps.Controller == null && UnityEngine.Time.frameCount % 15 == 0 && FieldMaps.AtTitle) { Leave(); return; }
@@ -157,6 +158,7 @@ namespace PrKit.Events
         // tiles, shops, unequips, timers, parties, level averages), answered while a package is loaded. A timer's expiry event runs on the VM:
         // the package writes its script as "snesev:<event address>".
         static partial void EnableForGame(HarmonyLib.Harmony h, Func<bool> loaded);   // a game's own (its folder's PortHosts.cs)
+        static partial void UpdateForGame();                                         // and its own each frame
 
         static void EnableScriptCommands(HarmonyLib.Harmony h)
         {
