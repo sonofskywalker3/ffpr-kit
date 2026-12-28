@@ -135,26 +135,6 @@ def op(mnemonic, i=(), s=(), r=(), label="", kind=1):
     return PS.op(mnemonic, i, s, [float(v) for v in r], label=label, kind=kind)
 
 
-def party_walk(cmds, silent):
-    """Where the party's own walk in a scene ends, its commands silenced; None without one. The party is hidden, and here it
-    needn't stand near the way: a Route across half the world map never ends, and the game closes."""
-    at = None
-    for c in cmds:
-        if c["mnemonic"] != "SetPuppet" or c["operands"]["iValues"][1] != PARTY:
-            continue
-        i = c["operands"]["iValues"][2]
-        while cmds[i]["mnemonic"] != "Exit":
-            v = cmds[i]["operands"]["iValues"]
-            if cmds[i]["mnemonic"] == "Route":
-                at = list(v[:2])
-                silent(cmds[i])
-            elif cmds[i]["mnemonic"] == "MoveTo" and at and v[1] == 0:       # one axis, to a cell
-                at[v[0]] = v[2]
-                silent(cmds[i])
-            i += 1
-    return at
-
-
 def puppets(bodies, name="p", wait=True):
     """(the main commands, the blocks) that have several figures act at once. bodies: [(entity, [commands])]."""
     main = [op("SetPuppet", (k, entity, f"@{name}{k}"), kind=2) for k, (entity, _b) in enumerate(bodies)] + [op("ExecPuppet", (0 if wait else 1,), kind=2)]
@@ -312,8 +292,7 @@ class Scenes:
         # the beginning: nobody of ours in the picture
         begin = [op("SwitchVehicleActive", (1,))] if empty else []
         begin += [op("SetEntities", s=[lay]) for lay in loads]
-        at = party_walk(cmds, silent)
-        bodies = [(PARTY, [*([op("SetPos", (*at, 2))] if at else []), op("Hide")]), *((e, [op("Hide")]) for e in part.hide)]
+        bodies = [(PARTY, [op("Hide")]), *((e, [op("Hide")]) for e in part.hide)]
         if part.camera:
             bodies.append((CAMERA, [op("SetPos", (*part.camera, 2))]))
         main, blocks = puppets(bodies, "sn_p")

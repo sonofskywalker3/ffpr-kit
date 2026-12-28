@@ -1047,6 +1047,9 @@ namespace PrKit
                 var mg = Object.FindObjectOfType<MainGame>();
                 return mg == null ? (SubSceneManagerMainGame.State?)null : mg.CurrentState<SubSceneManagerMainGame.State>();
             }
+            // the title still has the main game while a save loads: no field state yet, and nothing to warn about (a won fight
+            // failed a merge train on this warning, 2026-12-28)
+            catch (Exception e) when (e.Message.Contains("SubSceneManagerTitle")) { return null; }
             catch (Exception e) { Hooks.WarnOnce("harness-field-state", e); return null; }
         }
 

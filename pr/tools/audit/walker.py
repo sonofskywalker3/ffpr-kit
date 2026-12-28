@@ -46,6 +46,7 @@ from .events import Events, answered
 from .model import finding
 
 VERSION = 1
+REQFILE = "battleoptions_test.request"        # what the host plugin of these runs listens to
 RULES = {"live-reward": "live", "live-scene": "live", "entry-scene": "enter", "unfired": "unfired"}
 SNES_RULES = ("map", "flags", "fights", "gil", "reward", "questions", "over", "unrecorded", "asked")
 OWN = "own action started"         # the game's word for an object whose own script ran (SnesEventWalker)
@@ -376,7 +377,7 @@ def batch(name, port_dir, dll, todo, bits, per_launch=150, saves=None, seconds=9
         run = {"name": f"{name}-{len(runs) + 1}", "kind": "kit", "game": build.game if build else "ff5",
                "graphics": not blind, "reuse": False, "minutes": int(6 + len(part) * 0.5)}
         if not build:
-            run.update(reqfile="battleoptions_test.request",
+            run.update(reqfile=REQFILE,
                        setup=[["python", "tools/ff5_port_check.py", "setup", port_dir.replace("\\", "/"), dll.replace("\\", "/")]],
                        undo=[["python", "tools/ff5_port_check.py", "undo", port_dir.replace("\\", "/")]])
         run["requests"] = reqs

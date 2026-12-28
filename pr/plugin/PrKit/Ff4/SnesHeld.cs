@@ -24,7 +24,7 @@ namespace PrKit.Ff4
             BattleLifecycle.Exited += _ => until = null;
             return $"{battles.Count} battles: " + new HookGroup(h, typeof(SnesHeld), "FF IV held party")
                 .Add(typeof(BattleController), "InitBattleFormation", postfix: nameof(Formation_Postfix))
-                .Add(typeof(BattleATBOrderUiStack), "Update", prefix: nameof(Queue_Prefix)).Apply();
+                .Add(typeof(BattleProgressATB), "IsNextTurn", postfix: nameof(Turn_Postfix)).Apply();
         }
 
         static BattleProgressATB Gauges => BattlePlugManager.Instance()?.BattleProgress?.TryCast<BattleProgressATB>();
@@ -46,13 +46,13 @@ namespace PrKit.Ff4
             catch (Exception e) { Hooks.WarnOnce("ff4 held party", e); }
         }
 
-        // Whoever begins with a full gauge is in the queue for a command all the same, and would have the window open for the
-        // whole scene: the queue stays empty as long as the party waits.
-        public static void Queue_Prefix(BattleATBOrderUiStack __instance)
+        // Whoever begins with a full gauge is first in the queue for a command all the same, and would have the window open for
+        // the whole scene: while the party waits it is nobody's turn.
+        public static void Turn_Postfix(BattleUnitData __0, ref bool __result)
         {
-            if (until == null) return;
-            try { __instance.Clear(); }
-            catch (Exception e) { Hooks.WarnOnce("ff4 held queue", e); }
+            if (until == null || !__result) return;
+            try { if (__0?.TryCast<BattlePlayerData>() != null) __result = false; }
+            catch (Exception e) { Hooks.WarnOnce("ff4 held turn", e); }
         }
 
         internal static void Acted(int ability)

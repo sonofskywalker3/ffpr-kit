@@ -44,7 +44,7 @@ namespace PrKit
             Harness.Register("pace", Pace, "pace [KEY1 KEY2 [frames [seconds]]]: walk back and forth (up/down, 24 frames each way) " +
                 "until the place's own random encounter starts or the time is up (90 s)");
             Harness.Register("fixture", Run,"fixture [join|leave ID.. | level ID|party LV | give CONTENT COUNT.. | gil N | name ID NAME | optimize ID|party | " +
-                "job ID JOB | spells | learn ID ABILITY.. | abilities ID|party | flags CAT:I=V.. | heal | hurt ID|party HP MP [CONDITION..] | cure ID|party [CONDITION..] | items CONTENT.. | vehicles | mount NAME | dismount | saves LIST]: put the game at a story point through its own calls " +
+                "job ID JOB | spells | learn ID ABILITY.. | abilities ID|party | flags CAT:I=V.. | heal | hurt [HP] | hurt ID|party HP MP [CONDITION..] | cure ID|party [CONDITION..] | items CONTENT.. | vehicles | mount NAME | dismount | saves LIST]: put the game at a story point through its own calls " +
                 "(party, levels by experience, items, Optimize, jobs, flags); items: how many of each content the party holds, " +
                 "and its gil (read only; gil N sets it); vehicles: the save's vehicles as the game stores them (read only); no argument: the party");
         }
@@ -439,11 +439,19 @@ namespace PrKit
                 }
                 case "hurt":
                 {
+                    // no one named: everyone owned, the reserve too, down to this HP (1): what an inn or a full heal then has to do
+                    int left = 1;
+                    if (a.Length <= 1 || a.Length == 2 && int.TryParse(a[1], out left))
+                    {
+                        foreach (var c in Owned())
+                            if (c.Parameter != null) c.Parameter.CurrentHP = Math.Min(c.Parameter.CurrentHP, left);
+                        return Describe();
+                    }
                     // a field member's HP and MP set, and conditions added by their row in the condition table (KO: 5), for
                     // the field menu's heals and revives; the list printed holds condition types, as cure's does
-                    var who = a.Length > 1 ? Pick(a[1]) : null;
+                    var who = Pick(a[1]);
                     if (who == null || who.Count == 0 || a.Length < 4 || !int.TryParse(a[2], out int hp) || !int.TryParse(a[3], out int mp))
-                        return "error: fixture hurt ID|party HP MP [CONDITION ...]";
+                        return "error: fixture hurt [HP], or hurt ID|party HP MP [CONDITION ...]";
                     var asked = a.Skip(4).Where(x => int.TryParse(x, out _)).Select(int.Parse).ToList();
                     return "fixture hurt: " + string.Join("; ", who.Select(c =>
                     {

@@ -12,8 +12,7 @@ namespace PrKit.Ff6
 {
     // Battle probes over the harness for any FF6 mod (2026-11-25, first for a mod's unclear readme rows): a test sets a
     // battle up and has any fighter act, then reads the result, without menus. A plugin opts in with Register().
-    //   units, stats, setstat, unithp, cond, act, partyheal, equip   the probes FF IV and V have too (PrKit.BattleProbes)
-    //   finishfight [hp]               enemies at <hp> (1), the party revived, cured of what stops acting, HP full; enemy evasion 0
+    //   (units, unithp, cond, act, equip, finishfight, stats, setstat, partyheal: PrKit.HarnessUnits and PrKit.BattleProbes, registered with these)
     //   endfight                       every enemy dies the game's way (the kit's AI host: SnesAiHost.KillAllForTest)
     //   giveespers [all|<content id>..]   magicite into the inventory (memory only; content type 9), e.g. to see
     //                                  a mod's Magicite list in a test
@@ -21,6 +20,9 @@ namespace PrKit.Ff6
     // Units: p<n> = the n-th party member (GetPlayerUnits order, dead ones included), e<n> = the n-th monster.
     public static class HarnessBattle
     {
+        internal static BattleUnitData Unit(string s) => HarnessUnits.Unit(s);
+        public static string Name(BattleUnitData u) => HarnessUnits.Name(u);
+
         static double lastAiTimer = -1;   // aitimer's last reading
         static bool registered;
 
@@ -28,9 +30,9 @@ namespace PrKit.Ff6
         {
             if (registered) return;
             registered = true;
-            BattleProbes.Register();   // units, unithp, cond, act, partyheal, equip: the ones every game has
-            Harness.Register("finishfight", FinishFight, "finishfight [hp]: a battle test's end: every enemy left at <hp> (1) and the party fit to finish them (KO and the statuses that stop a member acting removed, HP full)");
-            Harness.Register("battlefocus", _ => $"battle focus: {Name(Last.UI.BattleUIManager.Instance?.GetSelectedTarget())}",
+            BattleProbes.Register();   // units, unithp, cond, act, equip, finishfight, stats, setstat, partyheal
+            HarnessUnits.KillAll = () => SnesAiHost.KillAllForTest("finishfight");
+            Harness.Register("battlefocus", _ => $"battle focus: {HarnessUnits.Name(Last.UI.BattleUIManager.Instance?.GetSelectedTarget())}",
                 "battlefocus: the player currently choosing a command");
             Harness.Register("battleitem", BattleItem, "battleitem open [command]|pick <content>|target <unit>: drive the native Item menu callbacks (open 14: Tools)");
             // the AI host's test kill (a mod's own AI fight tests may have the same): every enemy dies the game's way, so a scripted story
@@ -85,50 +87,25 @@ namespace PrKit.Ff6
             return (lines.Count == 0 ? "no ticks yet" : string.Join(" | ", lines)) + " || " + clock;
         }
 
-        internal static BattleUnitData Unit(string s) => BattleProbes.Unit(s);
-
-        public static string Name(BattleUnitData u) => BattleProbes.Name(u);
-
-        // finishfight [hp]: a sweep's judgment, after the monsters' own turns were tested: every enemy left at <hp> (1) and
-        // the party able to finish them: KO'd members back up, the statuses that stop a member acting or aiming removed,
-        // HP full. Monsters that confuse or KO the whole party (Confusion on all, the members then beat each other) left
-        // the test fight running with nobody able to land the last hit.
-        const int GiveUpAfter = 15;
-        static IntPtr finishBattle;
-        static int finishCalls;
-
-        static string FinishFight(string[] a)
+        // a long idle test fight (nobody acts, the monsters' turns are what's tested): the party kept standing
+        static string PartyHeal()
         {
-            int hp = a.Length > 0 && int.TryParse(a[0], out int h) && h >= 1 ? h : 1;
-            var bm = BattlePlugManager.Instance();
-            var cc = bm?.BattleConditionController;
-            if (bm == null || cc == null || !bm.IsBattle()) return "error: not in battle";
-            int enemies = 0, fit = 0;
-            var foes = bm.GetEnemyUnits();
-            if (foes != null)
-                foreach (var e in foes)
-                {
-                    var p = e?.BattleUnitDataInfo?.Parameter;
-                    if (p == null || p.CurrentHP <= 0) continue;
-                    p.CurrentHP = Math.Min(hp, p.ConfirmedMaxHp());
-                    // a monster that dodges every blow (evasion 255: its real-game answer is magic, which an auto party
-                    // doesn't cast) still takes the last hit
-                    if (p.BaseEvasionRate > 0) p.BaseEvasionRate = 0;
-                    enemies++;
-                }
-            var party = bm.GetPlayerUnits();
-            if (party != null)
-                foreach (var u in party)
-                {
-                    if (Harness.MakeFit(cc, u)) fit++;
-                }
-            // the party had its chance (an auto party may only Defend, or the monsters keep confusing it): after
-            // GiveUpAfter calls in one battle with enemies still up, they die the game's way (the endfight path)
-            IntPtr key = foes != null && foes.Length > 0 && foes[0] != null ? foes[0].Pointer : IntPtr.Zero;
-            if (key != finishBattle) { finishBattle = key; finishCalls = 0; }
-            if (enemies > 0 && ++finishCalls > GiveUpAfter)
-                return $"finishfight: the party landed no last hit in {GiveUpAfter} calls: " + SnesAiHost.KillAllForTest("finishfight");
-            return $"finishfight: {enemies} enemies at {hp} HP, {fit} party members made fit to fight";
+            var cc = BattlePlugManager.Instance()?.BattleConditionController;
+            if (cc == null) return "error: no battle";
+            int n = 0;
+            foreach (var u in HarnessUnits.Players())
+            {
+                var p = u?.BattleUnitDataInfo?.Parameter;
+                if (p == null) continue;
+                bool fixedOne = false;
+                var has = new HashSet<ConditionType>();
+                if (p.CurrentConditionList != null) foreach (var c in p.CurrentConditionList) if (c != null) has.Add((ConditionType)c.ConditionType);
+                foreach (var t in new[] { ConditionType.UnableFight, ConditionType.Mineralization })
+                    if (has.Contains(t)) { cc.InterruptRemoveCondition(u, t); fixedOne = true; }
+                if (p.CurrentHP < p.ConfirmedMaxHp()) { p.CurrentHP = p.ConfirmedMaxHp(); fixedOne = true; }
+                if (fixedOne) n++;
+            }
+            return $"partyheal: {n} healed";
         }
 
         const int MagiciteType = 9;   // content.csv type_id of the 27 espers
@@ -153,13 +130,11 @@ namespace PrKit.Ff6
             return $"giveespers: {n} added, {udm.OwnedMagicStoneList.Count} owned";
         }
 
-        static OwnedCharacterData Member(string who) => BattleProbes.Member(who);
-
         static string MenuCast(string[] a)
         {
             if (a.Length < 3 || !int.TryParse(a[1], out int ability)) return "error: menucast <party 0-3|cN> <ability> <party 0-3|cN|all>";
-            var by = Member(a[0]);
-            var on = (a[2] == "all" ? new[] { "0", "1", "2", "3" } : new[] { a[2] }).Select(Member).Where(m => m != null).ToList();
+            var by = HarnessUnits.Member(a[0]);
+            var on = (a[2] == "all" ? new[] { "0", "1", "2", "3" } : new[] { a[2] }).Select(HarnessUnits.Member).Where(m => m != null).ToList();
             if (by == null || on.Count == 0) return $"error: no character {(by == null ? a[0] : a[2])}";
             var client = new OwnedCharacterClient();
             bool all = on.Count > 1;
@@ -218,7 +193,7 @@ namespace PrKit.Ff6
             }
             if (args.Length == 2 && args[0] == "target")
             {
-                var actor = Unit(args[1]);
+                var actor = HarnessUnits.Unit(args[1]);
                 var target = controller.targetSelectController;
                 // a consumable aims as the item it is; a piece of equipment that casts aims as its spell
                 if (actor == null || target?.OnTargetSelect == null || (target.TargetItem == null && target.TargetAbility == null))
@@ -229,9 +204,10 @@ namespace PrKit.Ff6
                 var type = actor.TryCast<BattlePlayerData>() != null
                     ? BattleActData.TargetType.SingleMember : BattleActData.TargetType.SingleEnemy;
                 target.OnTargetSelect.Invoke(list.Cast<Il2CppSystem.Collections.Generic.IEnumerable<BattleUnitData>>(), type);
-                return $"battleitem: item target {Name(actor)}";
+                return $"battleitem: item target {HarnessUnits.Name(actor)}";
             }
             return "error: battleitem open|pick <content>|target <unit>";
         }
+
     }
 }

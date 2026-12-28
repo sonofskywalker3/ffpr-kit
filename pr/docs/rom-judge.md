@@ -63,6 +63,10 @@ What is particular to FF V:
 - **Gear the port gave a row of its own** (what the game never hands out and a mod does) is found by its name's key,
   `MSG_ITEM_NAME_PRKIT_<SNES id>`. What has no row at all is listed by `--all` as such.
 
+The same ROM code judges the SNES side of the combat rules: the arithmetic of a hit (`romjudge.blow_ff5`), what the game
+itself answers (`romjudge.calc_ff5`; both in `ff5-battle-rules.md`) and the monsters' scripts (`romjudge.ai_ff5`,
+`ff5-monster-ai.md`).
+
 As a gate it is the audit `damage`: `"damage": ff5.damage(rom, plain)`, both given as functions, of the seed and of nothing.
 
 ## Real play

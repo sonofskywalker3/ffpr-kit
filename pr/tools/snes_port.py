@@ -789,6 +789,14 @@ class SnesPort:
         self.report["tables"]["monster_party"] = n
         return n
 
+    # --- monster AI ----------------------------------------------------------------------------------
+    ai_package = None       # what a game's port_ai stage made for the kit's SNES AI host (PrKit/Ai/SnesAiPort.cs)
+
+    def write_ai(self):
+        """snes_ai.json beside the port's data (a WRITE_STAGES entry of a game with a port_ai stage)."""
+        with open(os.path.join(self.out, "snes_ai.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(self.ai_package, f, separators=(",", ":"))
+
     # --- the pipeline ------------------------------------------------------------------------------
     STAGES = ()            # the game's stages before the Magicite folder is written (method names, in order)
     WRITE_STAGES = ()      # and after it (files beside the written folder)
