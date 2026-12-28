@@ -1524,6 +1524,9 @@ class StartCases(Tmp):
         run, = walker.batch("n", "port", "dll", [self.case(0, kind="routed")], {}, build=build)["runs"]
         self.assertEqual((run["game"], run["requests"][0]["steps"]), ("ff4", build.start))
         self.assertFalse({"setup", "undo", "reqfile", "set"} & set(run))       # (nothing is put in over it)
+        runs = walker.batch("n", "port", "dll", [self.case(0), dict(self.case(1), ends=True), dict(self.case(2), ends=True)], {},
+                            build=build)["runs"]
+        self.assertEqual([len(r["requests"]) for r in runs], [3, 2], "a case that ends the game is the last of its launch")
         write(self.port, "event_vm.json", '{"game": "ff4"}')
         path = os.path.join(self.tmp, "mod.zip")
         for package, fails in ((None, True), ("{}", True), ('{"game": "ff4"}', False)):

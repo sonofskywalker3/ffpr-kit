@@ -931,6 +931,9 @@ class Port(SnesPort):
         rom = EV.Rom(mod, van)
         pkg["dialect"] = "event_dialect.json"
         self.added_npcs(pkg["added"], pkg["people"])
+        if getattr(self, "map_port", None):
+            gone = FP.one_use(self.map_port, {r["look"] for v in pkg["added"].values() for r in v if r["look"] and not r.get("body")})
+            self.log("people: story layers out of their rooms, a figure is a thing there and somebody here: " + (", ".join(f"{a} {b}" for a, b in gone) or "none"))
         self.added_points(pkg["added_points"])
         t = self.mm.table("monster_party")
         scripted = [i for i, r in t.rows.items() if r["script_name"] not in ("", "0")]

@@ -115,6 +115,35 @@ def clear(mp):
     return tally
 
 
+def one_use(mp, looks):
+    """The game loads a figure once, as whatever names it first: a thing's one picture, or somebody with all their movements
+    (MapManager.entityAssetLoadList goes by the group's name alone), and a room that needs the other never opens. So a story
+    layer of the remaster's that has a thing of a figure the mod's people use (looks: their mapobject ids) leaves its
+    room's package. Returns [(room, layer)]; a layer that a scene of the port puts up can't go: ValueError."""
+    groups = {int(i): r["asset_name"] for i, r in mp.mm.table("mapobject").rows.items()}
+    out, figures = [], {groups[k] for k in looks}
+    for room in mp.files.values():
+        if not room.cleared or not room.source:
+            continue
+        for file in sorted(os.listdir(room.source)):
+            if not (file.startswith("ev_") and file.endswith(".json")):
+                continue
+            with open(os.path.join(room.source, file), encoding="utf-8-sig") as f:
+                things = {groups.get(int(p.get("asset_id") or 0)) for lay in MP.walk(json.load(f)["layers"]) for o in lay.get("objects") or ()
+                          if (p := MP.props(o)).get("object_type") == SPOT}
+            if not things & figures:
+                continue
+            layer = file[:-5]
+            if any(layer in x["operands"]["sValues"] for s in room.scripts.values() for x in s.get("Mnemonics", ())):
+                raise ValueError(f"{room.name}: {layer} has {sorted(things & figures)} as a thing, and a scene of the port puts it up")
+            package = mp.package(room)
+            entry = next(e for e in package["map"] if e["name"] == room.name)
+            entry["entity"] = [e for e in entry.get("entity") or [] if e["name"] != layer]
+            mp.mm.asset(room.group, f"{MP.RES}/{room.folder}/package.json", package)
+            out.append((room.name, layer))
+    return out
+
+
 def tile_animations(room):
     """The tiles that move only in the remaster's story layers (a bridge that falls), kept: they lie still until something
     plays them. Returns how many."""
@@ -252,10 +281,11 @@ class People:
                 inside = [r for r in d["rooms"] if (at := C.row_cell(r, p.x, p.y)) and all(0 <= v < n for v, n in zip(at, size(r["name"])))]
                 self.tally["off the room"] += not inside
                 for r in inside or d["rooms"][:1]:
-                    self.add(m, p, r, added)
+                    self.add(m, p, r, added, off=not inside)
         return self.tally
 
-    def add(self, m, p, r, added):
+    def add(self, m, p, r, added, off=False):
+        """off: beside the room the remaster has of the map (its second copy of a corridor, a row above the walls): out of sight there."""
         at = C.row_cell(r, p.x, p.y, anyway=True)
         dx, dy = at[0] - p.x, at[1] - p.y
         ground = self.ground(m, p.x, p.y) if p.wanders else None
@@ -272,6 +302,8 @@ class People:
                     more["thing"] = True
                 else:
                     more.update({k: True for k, v in (("turns", p.turns), ("steps", p.steps)) if v})
+            if off:
+                more["off"] = True
             if ground is not None and len(ground) > 1 and "body" not in more:
                 more.update(speed=p.speed, ground=self.ground_row(ground, dx, dy))
             if away is not None:
