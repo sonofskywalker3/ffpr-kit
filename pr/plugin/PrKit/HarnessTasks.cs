@@ -45,15 +45,14 @@ namespace PrKit
 
         static string Waiting()
         {
-            string preload = HarnessTitle.Preloaded() ? "" : "; the title's preload isn't done";
             var main = Object.FindObjectOfType<MainGame>();
-            if (main == null) return "no main game" + preload + Scenes() + Files();
+            if (main == null) return "no main game" + (HarnessTitle.Preloaded() ? "" : "; the title's preload isn't done") + Scenes() + Files();
             var seen = new HashSet<IntPtr>();
             string resident = main.residentMultiTask is { } r ? Machine(r.Pointer, seen, 0) : "none";
             string other = "";
             if (TaskManager.Instance is { } tm)
                 other = $"; task manager: running {Items(Pointer(tm.Pointer, "runningTaskList"), seen, 0)}, asked {Items(Pointer(tm.Pointer, "requestTaskQueue"), seen, 0)}";
-            return $"field state {Harness.FieldState()}; {resident}{other}{preload}{Fade()}{Scenes()}{Files()}{Loads()}";
+            return $"field state {Harness.FieldState()}; {resident}{other}{Fade()}{Scenes()}{Files()}{Loads()}";
         }
 
         // the scenes Unity hasn't finished (its scene list counts one from the start of its load)

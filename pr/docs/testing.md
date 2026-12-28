@@ -225,8 +225,8 @@ launch ~30 s to the title, then a fixed 25 s, New Game, the warp: ~90 s before a
   can't get either. A mod's own test command must not give the title a command itself: use `newgame` and `load`.
   `newgame after <frames>` waits for the title window, then that many frames, before it asks.
 - **A field that never comes**: 45 s after a `newgame` or `load` the harness logs `newgame: no field after 45 s:` with what
-  the map change waits for. `fieldtasks` says the same at any time: its steps, the title's preload, the screen's fade, the
-  scenes and files not loaded.
+  the map change waits for. `fieldtasks` says the same at any time: its steps, the screen's fade, the scenes and files not
+  loaded.
 - **Boot without fixed sleeps.** `boot` = until the title window, `newgamego` (New Game 12 s after
   the title appears, not 25: asked in its first seconds the title holds it, its state at NewGame, until
   its attract demo ~74 s later, live "2 tries, 75.1 s"; the idle title's state is None throughout; a

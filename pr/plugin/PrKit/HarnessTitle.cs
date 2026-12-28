@@ -8,10 +8,11 @@ namespace PrKit
 {
     // The title screen for the harness's own commands (`newgame`, `load`): through its menu, as a player goes.
     //
-    // A launch's title loads what every field and fight shares in the background (SceneTitle.RequestPreload: the characters',
-    // the field's, the effects', the sounds' files). The idle title takes no key until that's done, so a player's New Game
-    // or Load always comes after it. A command given straight to the title can come in the middle, and then the new field's
-    // own loads may never end: "map 0, field state ChangeMap" for good, only ever on a launch's first New Game or Load.
+    // The title loads what every field and fight shares in the background (SceneTitle.RequestPreload: the characters', the
+    // field's, the effects', the sounds' files; long only at a launch's first title), and takes no key until that's done.
+    // A new field takes those files as they are: it neither asks for them itself nor waits for them. So a player always gets
+    // a whole field, but a command given straight to the idle title could leave it in the middle, and then the field's start
+    // hangs for good on map 0 (field state Init or ChangeMap; only ever a launch's first New Game or Load).
     //
     // FF V and VI also play a show on the idle title: the logo sequence after the start, and the demo once it's left alone.
     // Opening the menu ends it. Under a command given past the menu it runs on, and the field waits for it (FF VI: 70 s).
