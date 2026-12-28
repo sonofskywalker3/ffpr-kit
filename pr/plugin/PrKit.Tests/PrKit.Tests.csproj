@@ -42,6 +42,7 @@
     <Compile Include="..\PrKit\Ff5\ReequipRules.cs" />
     <!-- FF IV's: the arithmetic of a blow -->
     <Compile Include="..\PrKit\Ff4\SnesFightRules.cs" />
+    <Compile Include="..\PrKit\Ff4\SnesSpellRules.cs" />
     <Compile Include="..\PrKit\Ff4\SnesArmsRules.cs" />
     <!-- run here: BepInEx's config/logging and Harmony's types (plain .NET; no patching happens), and
          Il2CppInterop's, which loading the kit's Hooks class needs (its methods' Il2CppObjectBase constraints) -->

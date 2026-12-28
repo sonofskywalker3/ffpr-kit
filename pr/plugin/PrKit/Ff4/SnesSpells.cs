@@ -137,18 +137,26 @@ namespace PrKit.Ff4
         }
 
         public static void Status_Prefix(CalcControllerProvider __instance) => (status, takes) = (__instance, null);
+
         public static void Status_Postfix() => status = null;
 
         public static bool Takes_Prefix(ref int __result)
         {
             var calc = status;
-            if (calc?.ability == null || calc.item != null || calc.attack == null || calc.target == null) return true;
+            if (calc?.attack == null || calc.target == null) return true;
             try
             {
+                takes ??= SnesRecords.Takes(calc);   // an act counted by its record: with the hits of its number
+                if (takes is bool sure)
+                {
+                    __result = (int)(sure ? HitType.Hit : HitType.Miss);
+                    return false;
+                }
+                if (calc.ability == null || calc.item != null) return true;
                 int type = calc.ability.TypeId;
                 bool command = calc.userCharaData != null && type >= (int)AbilityType.Dark && type != (int)AbilityType.PairSkill;
                 if (type == (int)AbilityType.Fight || command && !SnesMonsters.IsHero(calc.target)) return true;
-                takes ??= command || Takes(calc);
+                takes = command || Takes(calc);
                 __result = (int)(takes == true ? HitType.Hit : HitType.Miss);
                 return false;
             }
@@ -159,27 +167,31 @@ namespace PrKit.Ff4
         public static void Raise_Prefix(FunctionBase __instance) => certain = __instance.Value1 == (int)ConditionType.UnableFight ? __instance : null;
         public static void Certain_Postfix() => certain = null;
 
+        // Whom the record spares is safe from an item too; what else an item does always takes.
         public static void Fixed_Postfix(CalcControllerProvider __instance, HitType hitType, ICalcResult __result)
         {
             if (certain == null || hitType == HitType.Miss || __result == null) return;
             var calc = __instance;
             try
             {
-                if (calc.ability == null || calc.item != null || calc.attack == null || SnesBattle.UnitOf(calc.target) == null) return;
+                if (calc.attack == null || SnesBattle.UnitOf(calc.target) == null) return;
                 bool raise = certain.TryCast<RecoveryConditionFunction>() != null;
                 if (raise) down.Remove(calc.target.Pointer);
-                if (calc.ability.TypeId >= (int)AbilityType.Dark || calc.ability.AccuracyRate >= Certain) return;
-                if (raise ? certain.overrideFunctionToUndead || Takes(calc) : Takes(calc)) return;
+                if (!SnesRecords.Barred(calc))
+                {
+                    if (calc.ability == null || calc.item != null || calc.ability.TypeId >= (int)AbilityType.Dark || calc.ability.AccuracyRate >= Certain) return;
+                    if (raise && certain.overrideFunctionToUndead || (SnesRecords.Takes(calc) ?? Takes(calc))) return;
+                }
                 SnesMonsters.Miss(__result);
                 if (raise) down.Add(calc.target.Pointer);
             }
             catch (Exception e) { Hooks.WarnOnce("ff4 certain", e); }
         }
 
-        // the game takes the condition away whatever came of it
+        // the game takes the condition away whatever came of it, and gives it to the undead
         public static bool Stays_Prefix(RecoveryConditionFunction __instance)
         {
-            try { return __instance.overrideFunctionToUndead || __instance.GetCalcResult()?.GetHitType() != HitType.Miss; }
+            try { return __instance.GetCalcResult()?.GetHitType() != HitType.Miss; }
             catch (Exception e) { Hooks.WarnOnce("ff4 raise", e); return true; }
         }
 

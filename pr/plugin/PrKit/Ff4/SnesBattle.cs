@@ -20,6 +20,7 @@ namespace PrKit.Ff4
     //   arms              what the held weapons, fists and a bow with its arrows add up to (SnesArms)
     //   sweeps            {ability: {...}}: the attacks on every monster at once
     //   monsters, mixed   how the monsters evade blows and spells; battles whose monsters are put together anew (SnesMonsters)
+    //   spells            what spells, attacks, casts and items do, by their records (SnesRecords)
     //   swings            how many swings a hand shows (SnesSwings)
     //   acts              what an act brings with it: a weapon's cast, a price, a status, a change of numbers (SnesActs)
     //   steal             the chance, the thief's penalty, which item, and the hits that steal (SnesThief)
@@ -61,6 +62,7 @@ namespace PrKit.Ff4
                 Part("wards", () => SnesWards.Apply(h));
                 Part("arms", () => SnesArms.Apply(h));
                 Part("monsters", () => SnesMonsters.Apply(h));
+                Part("records", () => SnesRecords.Apply(h));
                 Part("swings", () => SnesSwings.Apply(h));
                 Part("acts", () => SnesActs.Apply(h));
                 Part("steal", () => SnesThief.Apply(h));

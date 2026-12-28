@@ -105,6 +105,7 @@ namespace PrKit.Ff4
         // The game's result for a spell on anyone: a monster's evasion and the limit. The game rolled the caster's hits.
         internal static void Spell(CalcControllerProvider calc, ICalcResult result)
         {
+            if (SnesRecords.Counts(calc)) return;
             if (result == null || SnesForms.Untouched(calc, result) || result.GetHitType() is not (HitType.Hit or HitType.Critical or HitType.Recovery)) return;
             int value = result.GetValue(true);
             if (SnesActs.Healing(calc) is int own) result.SetValue(value = value < 0 ? -own : own);
@@ -139,6 +140,7 @@ namespace PrKit.Ff4
         {
             try
             {
+                if (SnesRecords.Rolls(__instance)) return;
                 if (__result == null || SnesForms.Untouched(__instance, __result) || __result.GetHitType() == HitType.Miss || Of(__instance.target) is not Monster m || m.MagicTimes == 0) return;
                 if (__instance.attack == null || (__instance.item == null && SnesSpells.Statuses)) return;          // a spell's are rolled there, evasion and all
                 const int landed = 8;                                                // an item tries so often
@@ -187,16 +189,18 @@ namespace PrKit.Ff4
         // By how many the SNES divides instead, where that is another number (0: it isn't): a monster's spell at a whole side, and
         // one of a battle that plays itself, is aimed at every place there is, and only who has fallen or is out of reach is
         // taken from the count (03/D2BC). So a party of two takes the fifths of a spell. The player's own choice counts who is there.
-        static int Places(CalcControllerProvider calc)
+        static int Places(CalcControllerProvider calc) => calc.ability?.BattleRengeId is 2 or 4 ? 0 : Aimed(calc);
+
+        internal static int Aimed(CalcControllerProvider calc)
         {
-            if (calc.item != null || calc.ability == null || calc.ability.BattleRengeId is 2 or 4) return 0;
+            if (calc.item != null || calc.ability == null) return 0;
             var foes = SnesBattle.UnitOf(calc.target)?.TryCast<BattleEnemyData>() != null;
             int places = calc.userCharaData == null ? SnesAiFf4.Places(SnesBattle.UnitOf(calc.attack), calc.ability.Id) : SnesAuto.Playing && foes ? 8 : 0;
             if (places == 0) return 0;
             return Math.Max(1, places - (foes ? BattleProbes.Enemies() : BattleProbes.Players()).Count(OutOfReach));
         }
 
-        static bool OutOfReach(BattleUnitData u)
+        internal static bool OutOfReach(BattleUnitData u)
         {
             var has = SnesFight.Statuses(u?.BattleUnitDataInfo?.Parameter);
             return !SnesActs.Stands(u) || has.Contains((int)ConditionType.Mineralization) || has.Contains(SnesFight.Jump) || has.Contains((int)ConditionType.Hide);
