@@ -407,6 +407,25 @@ class Gate(Tmp):
         self.assertEqual(doc["new"], ["a/r/k3"])
         self.assertEqual(doc["findings"][0]["ports"], ["one", "two"])
 
+    def test_a_reason_says_somebody_looked(self):
+        """What the first run listed stays named until somebody looks, and nothing high goes in without a look."""
+        self.findings([["k1", "medium"]])
+        self.run_gate()
+        with contextlib_null():
+            gate.accept(self.profile, [], new="untriaged: listed by the first run")
+        code, out = self.run_gate()
+        self.assertEqual(code, 0)
+        self.assertIn("1 of them never looked at", out)
+        self.assertRegex(out, r"NOBODY LOOKED +medium a/r/k1")
+        self.findings([["k1", "medium"], ["k2", "high"]])
+        self.run_gate()
+        for why in ("untriaged", "not reviewed yet: later"):
+            with self.assertRaises(SystemExit):
+                gate.accept(self.profile, ["a/r/k2", why])
+        with contextlib_null():
+            gate.accept(self.profile, ["a/r/k1", "right: the mod's own", "a/r/k2", "right: seen in the game"])
+        self.assertIn("0 of them never looked at", self.run_gate()[1])
+
     def test_an_audit_that_breaks_is_a_finding(self):
         self.profile.audits["b"] = self.mod.broken
         self.findings([])
