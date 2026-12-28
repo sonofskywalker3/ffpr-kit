@@ -248,6 +248,8 @@ none of comes from the mod's ROM through `art.json`), its facing, whether it tur
 - An NPC that looks like whoever is with the party (a row of friends) has a body for each; the story picks one as the room loads.
 - Attacks that only show something (effect 7E) are acts without a blow: `ff4_helpers.py` ties them to the remaster's own scenes, and
   `helpers` of the battle rules says whom a mod shows in the last fight (`SnesHelpers`, `EffectLooks.Shown`).
+- A script names a party member by their number (`ff4_party`: Kain is 2, then 15); `ff4_ai.members` says who that is in the remaster, and
+  each of a person's numbers fits them. When the one it names isn't there, only that act is left out: an FD..FC chain goes on (03/BB89).
 - Show switches (F4/F5) count at the next map load, as on the SNES (`npc_switches_at_load`).
 - The game loads a figure once, as whatever names it first: a thing's one picture (object type 5) or a person's movements. A room
   whose story layers have one as a thing while one of the mod's people wears it never opens (field state `ChangeMap`, a black

@@ -130,6 +130,9 @@ class Vanilla(unittest.TestCase):
         self.assertEqual({int(k) for k in d["species"]}, set(species))
         bosses = {str(self.port.monster_row(m.id)) for m in self.port.van.monsters() if m.props["boss"]}
         self.assertFalse(bosses & set(d["flees"]))
+        # whom a script means by a character's number: Kain is 2, 15 and 20, the paladin 11, Rosa 6 and 16, Edge 18
+        who = ff4_ai.members(self.port)
+        self.assertEqual([who[n] for n in (1, 11, 2, 15, 20, 6, 16, 18)], [1, 13, 2, 2, 2, 3, 3, 11])
 
     def test_monsters_that_come_later(self):
         from ff4_battle_forms import forms
