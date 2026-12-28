@@ -58,6 +58,7 @@ namespace PrKit.Ff4
                 .Add(calc, "GetAddConditionStatus", prefix: nameof(Status_Prefix), postfix: nameof(Status_Postfix), priority: Priority.First, args: new[] { typeof(int) })
                 .Add(calc, "GetAddConditionStatus", prefix: nameof(Status_Prefix), postfix: nameof(Status_Postfix), priority: Priority.First,
                      args: new[] { typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<int>) })
+                .Add(calc, "GetFixedStatus", postfix: nameof(Sure_Postfix), args: new[] { typeof(HitType) })
                 .Add(typeof(ClacExecuteFF4), "AddConditionExection", prefix: nameof(Takes_Prefix))
                 .Add(calc, "GetRecoveryCondition", postfix: nameof(Raise_Postfix))
                 .Add(calc, "GetFixedResultValueRecoveryStatus", postfix: nameof(Raised_Postfix))
@@ -126,12 +127,13 @@ namespace PrKit.Ff4
 
         public static void Status_Prefix(CalcControllerProvider __instance) => (status, takes) = (__instance, null);
 
-        // what an item does isn't rolled by the game (Takes_Prefix never hears of it), and still a boss may be safe from it
-        public static void Status_Postfix(ICalcResult __result)
+        public static void Status_Postfix() => status = null;
+
+        // a status marked as sure (the function's second value is 1; most items') is never rolled: the game asks for a plain hit.
+        // By its record a boss or a kind may still be safe from it.
+        public static void Sure_Postfix(CalcControllerProvider __instance, HitType hitType, ICalcResult __result)
         {
-            var calc = status;
-            status = null;
-            try { if (calc != null && takes == null && __result != null && __result.GetHitType() != HitType.Miss && SnesRecords.Takes(calc) == false) SnesMonsters.Miss(__result); }
+            try { if (hitType != HitType.Miss && __result != null && SnesRecords.Barred(__instance)) SnesMonsters.Miss(__result); }
             catch (Exception e) { Hooks.WarnOnce("ff4 statuses", e); }
         }
 

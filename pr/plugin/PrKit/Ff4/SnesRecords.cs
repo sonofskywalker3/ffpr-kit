@@ -73,6 +73,7 @@ namespace PrKit.Ff4
         internal static bool Rolls(CalcControllerProvider calc) => RuleOf(calc) != null;
 
         // ---- the two sides -------------------------------------------------------------------------------------------
+        // (the calculator's targetCharaData is never filled in FF IV: the unit tells whether a target is of the party)
         static SnesCaster By(CalcControllerProvider calc)
         {
             var a = calc.attack;
@@ -93,7 +94,7 @@ namespace PrKit.Ff4
             var (halves, absorbs) = Element(calc);
             return new SnesTarget
             {
-                Hero = calc.targetCharaData != null, Blind = has.Contains((int)ConditionType.Blind), Small = has.Contains(SnesFight.Frog) || has.Contains(SnesFight.Focus),
+                Hero = SnesMonsters.IsHero(t), Blind = has.Contains((int)ConditionType.Blind), Small = has.Contains(SnesFight.Frog) || has.Contains(SnesFight.Focus),
                 Undead = IsUndead(calc), Boss = SnesBattle.UnitOf(t)?.GetMonster()?.Boss > 0,
                 EvadeTimes = monster?.MagicTimes ?? t.ConfirmedMagicDefenseCount(), EvadeRate = monster?.MagicRate ?? t.ConfirmedAbilityEvasionRate(false),
                 Defense = Math.Min(t.ConfirmedAbilityDefense(), 255), Halves = halves, Absorbs = absorbs,
@@ -156,7 +157,7 @@ namespace PrKit.Ff4
                 if (r.Does == SnesSpellKind.Life && IsUndead(calc)) return;                          // kills them: the game's own
                 var roll = Roll(calc, r, part);
                 if (roll.Number is not int n) { SnesMonsters.Miss(result); return; }
-                bool undead = calc.userCharaData != null && calc.targetCharaData == null && IsUndead(calc);
+                bool undead = calc.userCharaData != null && !SnesMonsters.IsHero(calc.target) && IsUndead(calc);
                 if (r.Does is SnesSpellKind.Drain or SnesSpellKind.DrainMp) n = Math.Abs(n);      // of the undead: the game turns both shares round
                 else if (heals && !undead) n = -n;                                                // a healing result gives, and is turned round for the undead
                 if (n > 0 && !heals) n = SnesActs.Within(calc, n);
@@ -178,10 +179,20 @@ namespace PrKit.Ff4
         internal static bool? Takes(CalcControllerProvider calc)
         {
             if (calc?.attack == null || calc.target == null || RuleOf(calc) is not SnesSpell r) return null;
-            if (Roll(calc, r, Part.Status).Left <= 0 || r.Harmed && Element(calc).Absorbs) return false;
-            if (calc.targetCharaData != null || r.Spares.Count == 0 || !r.Spares.Overlaps(SnesFight.Set(calc.target.ConfirmedRaceList()))) return true;
-            SnesBattle.Tell(() => $"spell on {Harness.Who(SnesBattle.UnitOf(calc.target))}: its kind is spared");
-            return false;
+            return Roll(calc, r, Part.Status).Left > 0 && !Barred(calc, r);
+        }
+
+        // whom the statuses of this act never take, whatever is rolled
+        internal static bool Barred(CalcControllerProvider calc) =>
+            calc?.attack != null && calc.target != null && RuleOf(calc) is SnesSpell r && Barred(calc, r);
+
+        static bool Barred(CalcControllerProvider calc, SnesSpell r)
+        {
+            string why = r.Boss && !r.Least && SnesBattle.UnitOf(calc.target)?.GetMonster()?.Boss > 0 ? "a boss" : r.Harmed && Element(calc).Absorbs ? "it absorbs the harm"
+                       : r.Spares.Count > 0 && !SnesMonsters.IsHero(calc.target) && r.Spares.Overlaps(SnesFight.Set(calc.target.ConfirmedRaceList())) ? "its kind is spared" : null;
+            if (why == null) return false;
+            SnesBattle.Tell(() => $"status on {Harness.Who(SnesBattle.UnitOf(calc.target))}: none, {why}");
+            return true;
         }
     }
 }

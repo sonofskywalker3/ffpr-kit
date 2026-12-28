@@ -36,7 +36,7 @@ namespace PrKit.Ff4
 
         // an item the command used on the whole party: its hits, and among how many it is shared
         internal static (int Hits, int Among)? Spread(CalcControllerProvider calc) =>
-            command > 0 && hits > 0 && among > 0 && calc.item != null && calc.numTarget > 1 && calc.userCharaData != null && calc.targetCharaData != null ? (hits, among) : null;
+            command > 0 && hits > 0 && among > 0 && calc.item != null && calc.numTarget > 1 && calc.userCharaData != null && SnesMonsters.IsHero(calc.target) ? (hits, among) : null;
 
         // the healing the game divides by the party's number: Salve's alone
         public static void Shared_Postfix(CalcControllerProvider __instance, ICalcResult __result)
