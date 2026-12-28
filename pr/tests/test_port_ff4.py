@@ -21,6 +21,8 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 PR = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PR, "tools"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ff4_state import setUpModule  # noqa: E402,F401
 import snes_font as F  # noqa: E402
 import snes_pr_map as SM  # noqa: E402
 import snes_patch as P  # noqa: E402

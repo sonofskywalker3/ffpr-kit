@@ -61,11 +61,15 @@ class ItemTables(unittest.TestCase):
         item = lambda slot: M.item(slot)[1]                                        # noqa: E731
         tent, potion = 0xF7, 0xE8
         tables = {t: P.Table(t) for t in ("weapon", "armor", "item")}
-        port.port_items(self.van, self.rom(**{f"i{tent}_0": 0x06, f"i{potion}_0": 0x26}), tables, None)
+        rom = self.rom(**{f"i{tent}_0": 0x06, f"i{potion}_0": 0x26})
+        port.port_items(self.van, rom, tables, None)                               # (leaves the use alone)
+        port.port_item_use(self.van, rom, tables)
         game = P.Table("item")
         uses = lambda t, slot: [t[item(slot)][f"{k}_function_group_id"] for k in ("battle", "menu")]     # noqa: E731
         self.assertEqual((uses(game, tent), uses(tables["item"], tent)), (["0", "11"], ["0", "0"]))
         self.assertEqual((uses(game, potion), uses(tables["item"], potion)), (["1", "1"], ["1", "0"]))
+        ranges = lambda slot: [tables["item"][item(slot)][k] for k in ("renge_id", "battle_renge_id", "menu_renge_id")]     # noqa: E731
+        self.assertEqual((ranges(tent), ranges(potion)[2]), (["0", "0", "0"], "0"))
         changed = {k for k in game.rows if any(game.rows[k][c] != tables["item"].rows[k][c] for c in ("battle_function_group_id",
                                                                                                     "menu_function_group_id"))}
         self.assertEqual({int(k) for k in changed}, {int(item(tent)), int(item(potion))})

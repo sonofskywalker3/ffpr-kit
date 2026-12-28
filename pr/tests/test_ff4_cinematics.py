@@ -16,6 +16,8 @@ import unittest
 HERE = os.path.dirname(os.path.abspath(__file__))
 PR = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(PR, "tools"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ff4_state import setUpModule  # noqa: E402,F401
 import ff4_cinematics as FC  # noqa: E402
 import ff4_events as E  # noqa: E402
 import ff4_map_port as MP  # noqa: E402
