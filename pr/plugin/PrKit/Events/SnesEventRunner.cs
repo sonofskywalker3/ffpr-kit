@@ -435,6 +435,7 @@ namespace PrKit.Events
             foreach (var a in answers) Vm.Answers.Enqueue(a);
             Vm.Trace.Echo = l => Kit.Info("[snesev] " + l);
             Vm.Began = Began;
+            SnesEventRouter.Began();
             Vm.Start(addr);
             if (!Package.Entries.ContainsKey(addr))     // an event run by its own address, not from a trigger's case list
                 foreach (var id in Package.Events.Where(e => e.Value == addr).Select(e => e.Key).ToArray()) Began(id);

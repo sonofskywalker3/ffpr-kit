@@ -83,22 +83,35 @@ namespace PrKit.Events
             SnesEventRunner.Dialect != null && SnesEventRunner.State != null &&
             new SnesEventVm(SnesEventRunner.Dialect, SnesEventRunner.Package, SnesEventRunner.State, SnesEventRunner.Host) { SnesMap = snesMap }.Done(addr);
 
-        // The events run so far since the player last had the party, each the trigger under the last one's landing
-        static readonly HashSet<int> landed = new HashSet<int>();
+        // The events run so far since the player last had the party, each the trigger under the last one's landing, with
+        // the cell each began on
+        static readonly HashSet<(int Event, (int X, int Y)? Cell)> landed = new HashSet<(int, (int, int)?)>();
+
+        // the room visit and the party's cell when the event that runs now began (SnesEventRunner.Run)
+        static (int Revision, (int X, int Y)? Cell) began;
+        internal static void Began() => began = (FieldMaps.Active?.Revision ?? -1, SnesEventRunner.PlayerCell());
 
         // An event ended and the party stands on a step trigger whose case list names an event now: that one goes on
         // with the scene, without a step. A warp put it there (landing; every game: the Fork Tower's, where each half of
         // the party is set up on arrival and the screen fades in there), or, in a game that looks at the party's cell
         // whenever it rests on one (the dialect's cell_after_event), it stood there all along: a talk or a fight set the
         // bit its cell waits for (Ramuh's fight, the ward that opens behind a beaten boss, a scene in several parts).
-        // Not a trigger that goes by the way the party faces or by the button: those answer the player. ran: the event
-        // that ended (0: not known). No event twice in one such chain.
+        // Not a trigger that goes by the way the party faces or by the button: those answer the player. But an event that
+        // walked the party to another cell of the room in such a game left it facing the way it walked, and the cell it
+        // came to answers that too (the stepping stones of FF V's ship graveyard: one jump event lands on the next stone,
+        // whose trigger is the next jump; the remaster has objects for the first and the last stone only, so the SNES
+        // map's own cells count there). ran: the event that ended (0: not known). No event twice from one cell in such a
+        // chain, and none twice at all but by such a walk.
         public static void EventDone((int SnesMap, int X, int Y, (int X, int Y) Cell)? landing, int ran)
         {
             try
             {
-                if (ran > 0) landed.Add(ran);
-                if (!On || CellTrigger(landing) is not { } under || !landed.Add(under.Event)) { landed.Clear(); return; }
+                var cell = SnesEventRunner.PlayerCell();
+                bool walked = landing == null && SnesEventRunner.Dialect.CellAfterEvent && cell != null && began.Cell != null &&
+                              began.Cell != cell && began.Revision == FieldMaps.Active?.Revision;
+                if (ran > 0) landed.Add((ran, began.Cell));
+                if (!On || CellTrigger(landing, walked, walked) is not { } under ||
+                    landed.Any(e => e.Event == under.Event && (!walked || e.Cell == cell))) { landed.Clear(); return; }
                 Routed++;
                 LastRoute = $"map {MapScripts.MapId}: {(under.Landed ? "landed" : "still")} on ({under.X},{under.Y}) -> SNES map {under.Here.SnesMap} event {under.Entry:X6}";
                 Kit.Info("[snesev] route " + LastRoute);
@@ -134,9 +147,9 @@ namespace PrKit.Events
         }
 
         // the step trigger under the party once an event is over, and the event it runs then; null: none. faces: the way
-        // the party faces is the game's own too, so a case may go by it
+        // the party faces is the game's own too, so a case may go by it. bare: a cell only the SNES map has a trigger for counts
         static ((int SnesMap, SnesEventPackage.Room Room, SnesEventPackage.PrRoom Pr) Here, int X, int Y, int Entry, int Event, bool Landed)? CellTrigger(
-            (int SnesMap, int X, int Y, (int X, int Y) Cell)? landing, bool faces = false)
+            (int SnesMap, int X, int Y, (int X, int Y) Cell)? landing, bool faces = false, bool bare = false)
         {
             var cell = SnesEventRunner.PlayerCell();
             if (Here() is not { } here || cell == null) return null;
@@ -144,7 +157,8 @@ namespace PrKit.Events
             if (!landed && (!SnesEventRunner.Dialect.CellAfterEvent || HoldActions && HoldNext || MapScripts.Busy)) return null;
             var (x, y) = landed ? (landing.Value.X, landing.Value.Y) : here.Pr.SnesCell(cell.Value.X, cell.Value.Y);
             int entry = here.Pr.Steps.TryGetValue((x, y), out int step) ? step
-                : here.Pr.Triggers.Find(t => t.Kind == "tile" && t.X == x && t.Y == y)?.Event ?? 0;
+                : here.Pr.Triggers.Find(t => t.Kind == "tile" && t.X == x && t.Y == y)?.Event ??
+                  (bare && here.Room.Tiles.TryGetValue((x, y), out int own) ? own : 0);
             if (entry <= 0 || !SnesEventRunner.Package.Entries.TryGetValue(entry, out var en) || en.Button ||
                 !faces && en.Compares.Any(c => c.Any(q => q.Quantity == "facing")) || !landed && !Rides(here.SnesMap, x, y)) return null;
             int ev = EventOf(entry, here.SnesMap);
