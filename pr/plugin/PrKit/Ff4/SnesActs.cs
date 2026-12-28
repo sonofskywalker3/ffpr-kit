@@ -188,6 +188,7 @@ namespace PrKit.Ff4
                     $"{act.TargetUnitDatas?.Length ?? 0} targets, {act.CurrentTargetType}");
                 SnesForms.Acted(who, ability, Targets(act));
                 SnesArrivals.Acted(ability);
+                SnesHeld.Acted(ability);
                 Ride(act, who, ability);
                 SnesRegen.Acted(who, act.abilityList[0]);
                 if (raises.TryGetValue(ability, out string life)) Raise(life);

@@ -32,6 +32,7 @@ namespace PrKit.Ff4
     //   grounds           the background of each map's fights (SnesGrounds)
     //   growth            items that raise several numbers for good (SnesGrowth)
     //   arrivals          a party member who comes in the middle (SnesArrivals)
+    //   held              battles in which the party gets no turn before a monster has done an act: {"<monster party>": [ability..]} (SnesHeld)
     //   auto              battles that play themselves (SnesAuto)
     //   forms             monsters that come, turn into others or can't be touched (SnesForms)
     // Harness: `ff4battle` (what is on), `ff4calc` (every calculated hit with its inputs).
@@ -72,6 +73,7 @@ namespace PrKit.Ff4
                 Part("rows", SnesRanks.Apply);
                 Part("auto", () => SnesAuto.Apply(h));
                 Part("arrivals", SnesArrivals.Apply);
+                Part("held", SnesHeld.Apply);
                 Part("magnetism", () => SnesMagnet.Apply(h));
                 Part("grounds", () => SnesGrounds.Apply(h));
                 Part("growth", () => SnesGrowth.Apply(h));

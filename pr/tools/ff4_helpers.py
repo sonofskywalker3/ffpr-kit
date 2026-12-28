@@ -12,6 +12,8 @@ A mod may choose who the helpers are: `helpers` of its battle rules (ff4_battle)
 says what the numbers of the picture table (0D/FD1C) mean which vanilla doesn't have: 10-2F is the so-many-th of the classes in
 `away` whose bit is off, in that order; `others` are single ones. looks() is what EffectLooks shows for them, and settings()
 what the plugin needs to know who is away (PrKit/Ff4/SnesHelpers).
+
+In the last fight nobody in the party is asked for a command before the last of the pairs has come: held().
 """
 from ff4_rows import FIRST
 
@@ -23,6 +25,8 @@ LIKE = {APPROACH: 343}
 IDLE, SHAKES = 226, 168                 # the remaster's idle act (ability) and its shaking (battle_effect_asset)
 TABLE, ROW = 0x0DFD1C, {0xB4: 1, 0xB5: 2, 0xB6: 3, 0xB7: 4}         # two pictures and two palettes a row, 8 bytes
 AWAY = range(0x10, 0x30)
+HOLD = 0x03A37B, ("ad0018c9", "d00aad0118f005adf738f060")               # a fighter whose turn has come: battle 1xx, and $38F7 is 0
+SCENES, FIRST_SCENE, LETS = 0x01EE26, 0xA9, "eef738"                    # a scene's routine that begins with INC $38F7
 FRAME = "Sprite0{}"                      # the pair's two layers in the remaster's effects
 
 
@@ -45,6 +49,19 @@ def pictures(data, at=TABLE):
     """{attack: (picture, picture)}: the high bytes of the two sprites' addresses."""
     base = (at >> 16) * 0x8000 + (at & 0x7FFF)
     return {a: (data[base + 8 * k + 1], data[base + 8 * k + 3]) for a, k in ROW.items()}
+
+
+def held(data):
+    """{battle: the attacks after which the party gets its turns}."""
+    def read(at, size):
+        o = (at >> 16) * 0x8000 + (at & 0x7FFF)
+        return bytes(data[o:o + size])
+    at, (head, tail) = HOLD
+    code = read(at, 17)
+    if code[:4].hex() != head or code[5:].hex() != tail:
+        return {}
+    scenes = {a: int.from_bytes(read(SCENES + 2 * (a - FIRST_SCENE), 2), "little") for a in SHOWS}
+    return {0x100 + code[4]: sorted(a for a, routine in scenes.items() if read(SCENES & 0xFF0000 | routine, 3).hex() == LETS)}
 
 
 def changed(mod, van, rules):

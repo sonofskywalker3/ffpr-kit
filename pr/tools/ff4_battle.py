@@ -402,6 +402,8 @@ def settings(port, rules):
     if rules.get("arrivals"):
         result["ff4_battle"]["arrivals"] = {str(party(b)): {**a, "by": sorted(row for slot in a["by"] for row in rows.rows_of(slot))}
                                             for b, a in rules["arrivals"].items()}
+    import ff4_helpers
+    result["ff4_battle"]["held"] = {str(party(b)): [ff4_helpers.SHOWS[a] for a in by] for b, by in ff4_helpers.held(port.mod.img.data).items()}
     if getattr(port, "ai_package", None):
         weapons = result["ff4_battle"].get("acts", {}).get("casts", {}).get("weapons", {})
         port.ai_package["dialect"].update(struck(port, rows, {w["ability"] for w in weapons.values()}, rules.get("called", CALLED)))
