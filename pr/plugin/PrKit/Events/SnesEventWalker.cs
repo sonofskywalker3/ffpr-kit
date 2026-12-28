@@ -287,6 +287,7 @@ namespace PrKit.Events
         {
             if (Harness.InBattle && !Harness.StaleBattle()) return "a battle";
             if (NamingWindow.IsOpen) return "the window that names a character";
+            if (NamingWindow.ListIsOpen) return "Namingway's window";
             if (SnesEventRunner.Busy) return "the VM's event";
             if (ScriptRuns()) return "script " + (Integrator.Instance?.scriptName ?? "?");
             var fb = Harness.FieldBusy();
@@ -553,7 +554,12 @@ namespace PrKit.Events
             if (busy != null && frames % 12 == 0 && phase != Phase.Warp) Harness.HoldKey("action", 2);
             // the window that names a character takes no action key before a name is entered: the case's own steps may type
             // one (`naming NAME`); else the offered name is taken. Left open, it would hold every case after this one.
-            if (!NamingWindow.IsOpen) namingSince = now;
+            // Namingway's own window renames nobody here: seen, then closed
+            if (!NamingWindow.IsOpen && !NamingWindow.ListIsOpen) namingSince = now;
+            else if (NamingWindow.ListIsOpen)
+            {
+                if (now - namingSince > 3f) { namingSince = now; lines.Add("Namingway's window"); NamingWindow.CloseList(); }
+            }
             else if (now - namingSince > NamingPatience)
             {
                 namingSince = now;
