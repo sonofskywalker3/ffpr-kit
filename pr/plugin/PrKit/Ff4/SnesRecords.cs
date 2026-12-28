@@ -7,6 +7,8 @@ using HarmonyLib;
 using Last.Battle;
 using Last.Battle.Function;
 using Last.Data;
+using Last.Data.Master;
+using Last.Data.User;
 using Last.Defaine;
 using Last.Management;
 using Last.Systems;
@@ -51,7 +53,8 @@ namespace PrKit.Ff4
                 .Add(typeof(CalcControllerProvider), "GetFixedRecoveryStatus", postfix: nameof(Heal_Postfix), args: Type.EmptyTypes, priority: Priority.First + 1)
                 .Add(typeof(CalcControllerProvider), "GetFixedBaseValueRecoveryStatus", postfix: nameof(Heal_Postfix), priority: Priority.First + 1)
                 .Add(typeof(CalcControllerProvider), "GetFixedResultValueRecoveryStatus", postfix: nameof(Heal_Postfix), priority: Priority.First + 1)
-                .Add(typeof(ResultValueFixedHPRecoveryFunction), "Calc", postfix: nameof(Filled_Postfix))
+                .Add(typeof(ResultValueFixedHPRecoveryFunction), "Calc", postfix: nameof(Filled_Postfix),
+                     args: new[] { typeof(CharacterParameterBase), typeof(CharacterParameterBase), typeof(Ability), typeof(OwnedItemData) })   // its base has a Calc too
                 .Apply();
             BattleLifecycle.Entered += _ => last.Clear();
             BattleLifecycle.Exited += _ => last.Clear();
