@@ -42,8 +42,9 @@ namespace PrKit.Ff6
             Hooks.Patch(h, typeof(UnityEngine.Mathf), "Clamp", typeof(DamageScope),
                 prefix: nameof(Clamp_Prefix), args: new[] { typeof(int), typeof(int), typeof(int) });
             Harness.Register("damagescope", _ => $"damagescope: last uncapped {LastUncapped}, roll fixed {LastRollFixed}, " +
-                                                  $"fixed rule {(FixedRoll != null ? "on" : "off")}",
-                "damagescope: the last damage execution's value before the 9999 clamp and whether its variance roll was fixed");
+                                                  $"fixed rule {(FixedRoll != null ? "on" : "off")}; the game's clamp to 0..10 of -5, 5, 15: " +
+                                                  $"{UnityEngine.Mathf.Clamp(-5, 0, 10)} {UnityEngine.Mathf.Clamp(5, 0, 10)} {UnityEngine.Mathf.Clamp(15, 0, 10)}",
+                "damagescope: the last damage execution's value before the 9999 clamp, whether its variance roll was fixed, and the hooked clamp's answers (0 5 10)");
         }
 
         static void Enter(OwnedCharacterData target)
