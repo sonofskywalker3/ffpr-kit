@@ -27,6 +27,7 @@ SNES ids, each with the bytes that prove it at its address, so another version o
      "late": {battle: ticks},                   the monsters begin, the party's first turns come so many timer ticks later
      "opening": [{"attack": slot, "who": PR character, "job": PR job, "chance": of 256, "when": switch, "off": [PR condition type..]}],
      "tally": {"word", "won", "ran", "least", "most", "attack": {item: 1 or -1}},      weapons as strong as the count of fights won
+     "scan_entries": {"never": [monster..], "says": battle message},      a scan puts the monster into the bestiary and says so
      "pass_turn": {"command", "ability"},       X in the command window: the turn goes by with this ability, one that does nothing
      "any_gear": {"worn": [item..], "who": [{"character", "when"}], "users": {item: [PR character..]}},      who may equip and use
                                                 anything, and an item the PR gives to some alone, for these too
@@ -263,6 +264,10 @@ def settings(port, rules):
     result = {"ff4_battle": out}
     if rules.get("tally"):
         result["battle_tally"] = tally(port, rules["tally"])
+    if rules.get("scan_entries"):
+        r = rules["scan_entries"]
+        result["scan_entries"] = {"never": sorted(row for m, row in monsters_of(port) if m.id in r.get("never", ())),
+                                  "says": port.key("BMSG", r["says"])}
     if rules.get("wide_numbers"):
         result["wide_numbers"] = True
     if rules.get("any_gear"):
