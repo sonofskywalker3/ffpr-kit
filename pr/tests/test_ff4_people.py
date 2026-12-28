@@ -155,18 +155,18 @@ class TheGamesOwn(unittest.TestCase):
                     seen["wanders"] += 1
         self.assertGreater(seen["wanders"], 100)
 
-    def test_who_is_away(self):
-        """An NPC that stands for whoever is away has an object for each of them, and one for nobody."""
+    def test_who_is_with_the_party(self):
+        """An NPC that stands for whoever is with the party has an object for each of them, and one for nobody."""
         who = FP.Person(0, 7, 5, 5, 0xF1, ("n", 0), 2, 0, False, True, False)
-        self.people.rule = {"first": 0xF0, "away": [(0x10, 1), (0x11, 5)]}
+        self.people.rule = {"first": 0xF0, "members": [(0x10, 1), (0x11, 5)]}
         try:
             self.assertEqual(self.people.bodies(who), [(1, ("p", 0), 0), (5, ("p", 2), 1), (FP.NOBODY, ("n", 0), -1)])
             added, room = C.AddedPeople(0x7000), {"id": 1, "name": "Map_1", "dx": 1, "dy": 0, "entities": {}, "triggers": []}
             self.people.add(3, who, room, added)
             rows = added.document()["1"]
-            self.assertEqual([(r["rank"], r["away"], r.get("body")) for r in rows], [(1, 0, None), (1, 1, None), (1, -1, "spot")])
+            self.assertEqual([(r["rank"], r["member"], r.get("body")) for r in rows], [(1, 0, None), (1, 1, None), (1, -1, "spot")])
             self.assertEqual({t[6] for t in room["triggers"]}, {r["entity"] for r in rows})
-            self.assertEqual(self.people.document()["away"], [0x10, 0x11])
+            self.assertEqual(self.people.document()["members"], [0x10, 0x11])
         finally:
             self.people.rule = None
 

@@ -285,6 +285,9 @@ def settings(port, rules):
         return sorted(species[b] for b in bits if b in species)
 
     out = {}
+    if rules.get("helpers"):
+        import ff4_helpers
+        out["helpers"] = ff4_helpers.settings(port, rules["helpers"])
     if rules.get("hit_limit"):
         out["hit_limit"] = rules["hit_limit"]
     if rules.get("fight") is not None:

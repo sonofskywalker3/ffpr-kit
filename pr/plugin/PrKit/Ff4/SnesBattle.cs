@@ -73,6 +73,7 @@ namespace PrKit.Ff4
                 Part("magnetism", () => SnesMagnet.Apply(h));
                 Part("grounds", () => SnesGrounds.Apply(h));
                 Part("growth", () => SnesGrowth.Apply(h));
+                Part("helpers", SnesHelpers.Apply);
                 return null;
             });
         }

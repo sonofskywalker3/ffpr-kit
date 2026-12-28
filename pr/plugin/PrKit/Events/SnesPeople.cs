@@ -10,7 +10,7 @@ namespace PrKit.Events
 {
     // The NPCs a port put into its rooms (package "added"), as the SNES game has them beside where they stand: SnesEventRouter
     // shows and hides them (ShowAdded), this gives
-    //   - an NPC of several looks the one the story asks for when the room loads (AddedNpc.Rank, package "people"/"away"), and
+    //   - an NPC of several looks the one the story asks for when the room loads (AddedNpc.Rank, package "people"/"members"), and
     //     the SNES object is that one from then on, for talks and scenes;
     //   - a wanderer its ground, cell by cell (the remaster's own keep to a rectangle), its pace, and how it picks its way: on
     //     as it goes half the time, else to a side, back only where nothing else is open. It stands between two cells as long
@@ -46,7 +46,7 @@ namespace PrKit.Events
             foreach (var a in list)
             {
                 if (a.Thing || a.Unseen) things[a.Entity] = a.Facing;
-                if (a.Rank < 0 || a.SnesMap != snesMap || p.BodyOf(a.Rank, SnesEventRunner.State) != a.Away) continue;
+                if (a.Rank < 0 || a.SnesMap != snesMap || p.BodyOf(a.Rank, SnesEventRunner.State) != a.Member) continue;
                 bodies.Add(a.Entity);
                 int obj = (SnesEventRunner.Dialect?.NpcFirst ?? 0) + a.Npc;
                 if (room != null && a.Follows <= 0) room.Entities[obj] = a.Entity;

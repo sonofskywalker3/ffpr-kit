@@ -40,31 +40,31 @@ namespace PrKit.Events
         public readonly Dictionary<int, ItemEvent> ItemEvents = new Dictionary<int, ItemEvent>();
         // NPC objects the port added to a host room (package "added", by PR map): a map no PR room stands for borrows
         // another's room; its NPCs show only while that room stands for their SNES map and their show bit is set
-        // (a game whose port places all its people says more of them, for SnesPeople: Rank and Away: one look of an NPC who is
-        // the Rank-th of those who are away, shown while that one is `People` row Away, -1 nobody; Follows: a picture that is
+        // (a game whose port places all its people says more of them, for SnesPeople: Rank and Member: one look of an NPC who is
+        // the Rank-th of those with the party, shown while that one is `People` row Member, -1 nobody; Follows: a picture that is
         // there while that entity is, or with Tiles the room's own at X, Y, played to its end while it is; Pose: the animation it holds; Ground, Speed: a wanderer's cells and pace; Thing: it has no sides, only its
         // picture; Facing: the SNES game's number of the way it faces all the same)
         public sealed class AddedNpc
         {
-            public int SnesMap, Npc, ShowBit, Entity, Rank = -1, Away = -1, Follows, Ground = -1, Speed, X, Y, Facing;
+            public int SnesMap, Npc, ShowBit, Entity, Rank = -1, Member = -1, Follows, Ground = -1, Speed, X, Y, Facing;
             public bool Tiles, Unseen, Thing;
             public bool Off;        // beside the PR room: its cell is out of the room's map
             public string Pose;
         }
-        // package "people": the event flag of each one who can be away, in the order the game counts them, and the wanderers'
+        // package "people": the event flag of each one who can be with the party, in the order the game counts them, and the wanderers'
         // grounds: the cells of a PR room, rows of bits from its corner
-        public int[] Away = Array.Empty<int>();
+        public int[] Members = Array.Empty<int>();
         public sealed class Ground
         {
             public int X, Y; public long[] Rows = Array.Empty<long>();
             public bool Has(int x, int y) => y >= Y && y < Y + Rows.Length && x >= X && x < X + 63 && (Rows[y - Y] >> (x - X) & 1) != 0;
         }
         public readonly List<Ground> Grounds = new List<Ground>();
-        // which of those who can be away the rank-th one away is: its place in Away; -1: fewer are
+        // who the rank-th one with the party is: its place in Members; -1: fewer are
         public int BodyOf(int rank, SnesEventState s)
         {
-            for (int k = 0; k < Away.Length; k++)
-                if (s != null && s.Bit(Away[k]) && rank-- == 0) return k;
+            for (int k = 0; k < Members.Length; k++)
+                if (s != null && s.Bit(Members[k]) && rank-- == 0) return k;
             return -1;
         }
         public readonly Dictionary<int, List<AddedNpc>> Added = new Dictionary<int, List<AddedNpc>>();
@@ -601,7 +601,7 @@ namespace PrKit.Events
                         int Int(string k, int none) => v.TryGetProperty(k, out var i) ? i.GetInt32() : none;
                         l.Add(new AddedNpc { SnesMap = v.GetProperty("snes_map").GetInt32(), Npc = v.GetProperty("npc").GetInt32(),
                                              ShowBit = v.GetProperty("show_bit").GetInt32(), Entity = v.GetProperty("entity").GetInt32(),
-                                             Rank = Int("rank", -1), Away = Int("away", -1), Follows = Int("follows", 0), Ground = Int("ground", -1),
+                                             Rank = Int("rank", -1), Member = Int("member", -1), Follows = Int("follows", 0), Ground = Int("ground", -1),
                                              Speed = Int("speed", 0), X = Int("x", 0), Y = Int("y", 0), Facing = Int("facing", 2),
                                              Thing = v.TryGetProperty("thing", out var th) && th.ValueKind == JsonValueKind.True,
                                              Off = v.TryGetProperty("off", out var beside) && beside.ValueKind == JsonValueKind.True,
@@ -612,7 +612,7 @@ namespace PrKit.Events
                 }
             if (e.TryGetProperty("people", out var pe) && pe.ValueKind == JsonValueKind.Object)
             {
-                if (pe.TryGetProperty("away", out var aw)) p.Away = aw.EnumerateArray().Select(v => v.GetInt32()).ToArray();
+                if (pe.TryGetProperty("members", out var aw)) p.Members = aw.EnumerateArray().Select(v => v.GetInt32()).ToArray();
                 if (pe.TryGetProperty("grounds", out var gs))
                     foreach (var area in gs.EnumerateArray())
                         p.Grounds.Add(new Ground { X = area[0].GetInt32(), Y = area[1].GetInt32(), Rows = area[2].EnumerateArray().Select(v => v.GetInt64()).ToArray() });

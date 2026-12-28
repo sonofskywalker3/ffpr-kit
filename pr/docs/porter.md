@@ -245,7 +245,9 @@ the map is drawn as: its look by its sprite and palette (`ff4_sprites.py` finds 
 none of comes from the mod's ROM through `art.json`), its facing, whether it turns to who talks to it, and its walk.
 
 - A wanderer gets its ground cell by cell (`added` rows' `Ground`): the cells one can walk to on the SNES from where it stands.
-- An NPC that looks like whoever is away (FF II's rows of friends) has a body for each; the story picks one as the room loads.
+- An NPC that looks like whoever is with the party (a row of friends) has a body for each; the story picks one as the room loads.
+- Attacks that only show something (effect 7E) are acts without a blow: `ff4_helpers.py` ties them to the remaster's own scenes, and
+  `helpers` of the battle rules says whom a mod shows in the last fight (`SnesHelpers`, `EffectLooks.Shown`).
 - Show switches (F4/F5) count at the next map load, as on the SNES (`npc_switches_at_load`).
 - The game loads a figure once, as whatever names it first: a thing's one picture (object type 5) or a person's movements. A room
   whose story layers have one as a thing while one of the mod's people wears it never opens (field state `ChangeMap`, a black
