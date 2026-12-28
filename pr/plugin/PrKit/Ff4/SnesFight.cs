@@ -236,7 +236,8 @@ namespace PrKit.Ff4
             {
                 Attack = Math.Min(a.ConfirmedAttack(), 255), HitRate = Math.Min(a.ConfirmedAccuracyRate(false), 255),
                 Multiplier = a.ConfirmedDamageDiemeter(), CritRate = a.ConfirmedCriticalRate(), CritBonus = 0,
-                Blind = mine.Contains((int)ConditionType.Blind), BackRow = calc.userCorpsId == CorpsId.Back, FirstSlot = calc.isUserLeader,
+                Blind = mine.Contains((int)ConditionType.Blind), BackRow = SnesRanks.Back(a, calc.userCorpsId),
+                FirstSlot = SnesRanks.First(a, calc.isUserLeader),
                 Berserk = mine.Contains((int)ConditionType.Bersak), Cursed = mine.Contains(Curse),
                 Small = mine.Contains(Frog) || mine.Contains(Mini), Jumping = mine.Contains(Jump), Focused = mine.Contains(Focus),
                 IgnoresRows = act?.NoRows == true || (hero != null && Reaches(right, left)),
@@ -264,7 +265,8 @@ namespace PrKit.Ff4
             var on = new SnesFighter
             {
                 Defense = Math.Min(t.ConfirmedDefense(), 255), EvadeRate = t.ConfirmedEvasionRate(false), DefenseMultiplier = t.ConfirmedDefenseCount(),
-                Blind = theirs.Contains((int)ConditionType.Blind), BackRow = calc.targetCorpsId == CorpsId.Back, FirstSlot = calc.isTargetLeader,
+                Blind = theirs.Contains((int)ConditionType.Blind), BackRow = SnesRanks.Back(t, calc.targetCorpsId),
+                FirstSlot = SnesRanks.First(t, calc.isTargetLeader),
                 Cursed = theirs.Contains(Curse), Small = theirs.Contains(Frog) || theirs.Contains(Mini),
                 Defending = theirs.Contains((int)ConditionType.Defend), Focused = theirs.Contains(Focus),
             };

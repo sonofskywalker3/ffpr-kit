@@ -250,6 +250,7 @@ namespace PrKit
                 AnyGear.Start(Harmony);
                 ScanEntries.Start(Harmony);
                 WideNumbers.Start(Harmony);
+                LostFights.Start(Harmony);
             }
             catch (Exception e) { Kit.Error($"[port] rules: {e}"); }
         }

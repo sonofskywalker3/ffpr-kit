@@ -12,8 +12,9 @@ using Il2CppDictionary = Il2CppSystem.Collections.Generic.Dictionary<int, int>;
 
 namespace PrKit.Ff4
 {
-    // What the remaster's monsters lost: on the SNES they evade blows and magic, each hit by itself, as the party does. Its
-    // monster rows have 0 for both rates and no place for how often a monster tries. The port's "ff4_battle" brings them:
+    // How the SNES's monsters evade blows and magic, each hit by itself, as the party does. The original loads no rates (both
+    // are 0, as in the remaster's rows): a monster evades from the moment its script gives it another defence, and magic only
+    // with 255 magic defence. The port's "ff4_battle" says what its game loads:
     //   "monsters": {"<monster>": [times, rate, times against magic, rate against magic]}
     //   "one_try": [ability..]        spells with one hit: a monster tries once to evade them, however often it could
     //   "sure_spells": [ability..]    one hit of these always lands (the monsters' own attacks are such)
@@ -68,6 +69,7 @@ namespace PrKit.Ff4
         static void Clear()
         {
             now.Clear();
+            SnesAiFf4.Forget();
             foreach (var undo in after) try { undo(); } catch (Exception e) { Hooks.WarnOnce("ff4 monsters", e); }
             after.Clear();
         }
@@ -118,6 +120,13 @@ namespace PrKit.Ff4
                     result.SetValue(value);
                 }
             }
+            if (value != 0 && Places(calc) is int places && places > 0)
+            {
+                int before = value;
+                value = Math.Sign(value) * (int)Math.Max(1, (long)Math.Abs(value) * Shares(calc) / places);
+                result.SetValue(value);
+                SnesBattle.Tell(() => $"shared by {places} places, not {Shares(calc)}: {before} -> {value}");
+            }
             int most = SnesActs.Within(calc, Math.Clamp(value, -SnesHitLimit.Now, SnesHitLimit.Now));
             if (most != value) result.SetValue(most);
         }
@@ -156,7 +165,7 @@ namespace PrKit.Ff4
             if (m.Boss && bossOnce.Contains(ability)) { evaded = landed - 1; return 1; }
             var has = SnesFight.Statuses(t);
             if (has.Contains((int)ConditionType.Blind)) rate /= 2;
-            if (calc.isUserLeader) rate = (rate * 5 / 4) & 0xFF;       // the caster's place, not the monster's
+            if (SnesRanks.First(calc.attack, calc.isUserLeader)) rate = (rate * 5 / 4) & 0xFF;       // the caster's place, not the monster's
             if (times > 0 && oneTry.Contains(ability)) times = 1;
             if (has.Contains(SnesFight.Frog) || has.Contains(SnesFight.Focus)) times = 0;
             if (t.ConfirmedAbilityDefense() >= Unhurt) times = rate = Always;
@@ -167,6 +176,24 @@ namespace PrKit.Ff4
 
         // by how many the game divided the damage: not where the spell always strikes all (range 2 and 4)
         internal static int Shares(CalcControllerProvider calc) => calc.ability?.BattleRengeId is 2 or 4 ? 1 : Math.Max(1, calc.numTarget);
+
+        // By how many the SNES divides instead, where that is another number (0: it isn't): a monster's spell at a whole side, and
+        // one of a battle that plays itself, is aimed at every place there is, and only who has fallen or is out of reach is
+        // taken from the count (03/D2BC). So a party of two takes the fifths of a spell. The player's own choice counts who is there.
+        static int Places(CalcControllerProvider calc)
+        {
+            if (calc.item != null || calc.ability == null || calc.ability.BattleRengeId is 2 or 4) return 0;
+            var foes = SnesBattle.UnitOf(calc.target)?.TryCast<BattleEnemyData>() != null;
+            int places = calc.userCharaData == null ? SnesAiFf4.Places(SnesBattle.UnitOf(calc.attack), calc.ability.Id) : SnesAuto.Playing && foes ? 8 : 0;
+            if (places == 0) return 0;
+            return Math.Max(1, places - (foes ? BattleProbes.Enemies() : BattleProbes.Players()).Count(OutOfReach));
+        }
+
+        static bool OutOfReach(BattleUnitData u)
+        {
+            var has = SnesFight.Statuses(u?.BattleUnitDataInfo?.Parameter);
+            return !SnesActs.Stands(u) || has.Contains((int)ConditionType.Mineralization) || has.Contains(SnesFight.Jump) || has.Contains((int)ConditionType.Hide);
+        }
 
         // ---- the battle put together anew ---------------------------------------------------------------------------
         static void Mix(BattlePlugManager battle)
@@ -185,7 +212,9 @@ namespace PrKit.Ff4
                     {
                         if (Of(u) is not Monster m) continue;
                         (m.Script, m.Counter) = (script, counter);
-                        if (stat < 3) Triple(u, stat, strong[2].EnumerateArray().Select(x => x.GetInt32()).ToArray());
+                        if (stat >= 3) continue;
+                        var of = strong[2].EnumerateArray().Select(x => x.GetInt32()).ToArray();
+                        Triple(u, stat, stat == 0 ? of : new[] { of[0], stat == 1 ? m.Rate : m.MagicRate, of[2] });     // loaded as the row's own is
                     }
                     var row = kind.First().GetMonster();
                     var held = carries.Count > 0 ? carries[SnesBattle.Dice(0, carries.Count - 1)] : null;

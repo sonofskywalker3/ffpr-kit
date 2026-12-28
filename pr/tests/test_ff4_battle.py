@@ -79,13 +79,16 @@ class Vanilla(unittest.TestCase):
         self.assertEqual(len(names), 1)
         self.assertNotIn(names[0], ("", "None"))
 
-    def test_monsters_evade_as_their_records_say(self):
+    def test_monsters_evade_as_the_game_loads_them(self):
         made = self.rows.spell(0x74)                       # an attack of the monsters': one hit at least, one alone on a boss
         got = FB.evasion(self.port, self.rows.copies)
         for m in self.port.van.monsters():
             row = self.port.monster_row(m.id)
             if row:
-                self.assertEqual(got["monsters"][str(row)], [m.defense[0], m.defense[1], m.magic_defense[0], m.magic_defense[1]])
+                self.assertEqual(got["monsters"][str(row)], [m.defense[0], 0, m.magic_defense[0], 0])
+        self.assertEqual(FB.rates_loaded(self.rom), (False, False))             # the original loses the rates, as the remaster's rows do
+        at = self.rom.find(bytes.fromhex("AD1C299D2820AD1D299D"))
+        self.assertEqual(FB.rates_loaded(self.rom[:at + 10] + b"\x29" + self.rom[at + 11:]), (True, False))
         records = FB.attack_records(self.port.mod.data, self.port.mod.rip)
         self.assertEqual([records[s][5] & 0x7F for s in range(1, 0x40)], [s.props["mpCost"] for s in self.port.mod.spells()[1:0x40]])
         self.assertIn(made, got["sure_spells"])
@@ -142,8 +145,37 @@ class Vanilla(unittest.TestCase):
             hiding += any(m.get("hidden") for m in b["monsters"])
         self.assertGreater(hiding, 40)
         self.assertEqual(got["ghosts"], [0x1A2, 0x1A3])
+        # what the monsters' rows are made from: as the running game has them (7E:29A5, 7E:F2A1), battle 00 and one with eggs
+        self.assertEqual([(x, got["widths"][str(r)]) for x, (_, r, _) in zip(got["left"]["1"], got["seats"]["1"])], [(3, 4), (8, 4), (10, 4)])
+        self.assertTrue(all(len(x) == len(got["seats"][pid]) > 1 for pid, x in got["left"].items()))
+        self.assertTrue(all(str(r) in got["widths"] for pid in got["left"] for _, r, _ in got["seats"][pid]))
+        egg = port.eggs[59]
+        self.assertEqual([m["row"] == egg for m in port.battles[0x12C]["monsters"]], [False, True, True, True])      # one kind, all in their eggs
         calls = port.mm.table("ability").rows[got["call"][0]]
         self.assertEqual((calls["battle_function_group_id"], calls["process_prog"]), (str(rows.function_group((19,))), "None"))
+
+    def test_what_a_monster_is_told_of_the_act_that_struck_it(self):
+        self.rows.command_sets()
+        got = FB.struck(self.port, self.rows, weapons={9999})
+        told = {int(k): tuple(v) for k, v in got["struck"].items()}
+        spell = self.port.spell_row
+        self.assertEqual(told[spell(0x1E)], (0xC2, 0x01))                 # the second fire spell
+        self.assertEqual(told[spell(0x32)][0], 0xC4)                      # a call: Bomb's
+        self.assertEqual((told[166][0], told[215][0]), (0xC6, 0xDE))      # Jump, and its landing
+        self.assertEqual((told[177][0], told[465][0]), (0xCD, 0xDF))      # Focus, and its blow
+        self.assertEqual((told[171][0], told[57][0], told[59][0]), (0xD0, 0xE0, 0xE0))      # Twin, and what the pair casts
+        self.assertEqual(told[9999], (0, 0))
+        self.assertTrue(all(k > 0 for k in told))
+        self.assertIn(1, set(got["struck_items"].values()))               # Red Fang
+
+    def test_the_remasters_scripted_marks_go(self):
+        import ff4_battle_forms as FF
+        monsters = self.port.mm.table("monster").rows
+        before = {i: r["initial_condition"] for i, r in monsters.items()}
+        FF.unmark(self.port)
+        changed = {int(i) for i, r in monsters.items() if r["initial_condition"] != before[i]}
+        self.assertEqual(changed, {182, 197, 200, 201, 203, 206, 207, 217, 226})
+        self.assertTrue(all(str(monsters[i if i in monsters else str(i)]["initial_condition"]) == "0" for i in changed))
 
     def test_battles_that_play_themselves(self):
         from ff4_battle_forms import autos
@@ -189,11 +221,12 @@ class Vanilla(unittest.TestCase):
 
     def test_settings(self):
         proof = {"13/FE89": "00 00 00 00 00 02"}
-        found = FB.settings(self.port, {"proof": proof, "hit_limit": 9999, "swings": [8],
+        found = FB.settings(self.port, {"proof": proof, "hit_limit": 12345, "swings": [8],
                                         "rewards": {"drops": {"rates": {0: 0, 1: 5, 2: 25, 3: 100}, "weights": [1], "twice": {"held": {3: [119], 1: [22]}}}},
                                         "rows": lambda b: {"acts": {"again": {b.ability(1, "New"): [1]}}, "swings": [9]}})
         b = found["ff4_battle"]
-        self.assertEqual((b["hit_limit"], b["swings"]), (9999, [9]))
+        self.assertEqual((b["hit_limit"], b["swings"]), (12345, [9]))
+        self.assertIn("12345", [r["value1"] for r in self.port.mm.table("game_constant_int").rows.values() if r["key_name"] == "MAX_HIT_VALUE"])
         self.assertEqual([len(v) for v in b["rewards"]["drops"]["twice"]["held"].values()], [1, 1])
         self.assertTrue(all(isinstance(k, str) for k in b["acts"]["again"]))
         self.assertEqual(FB.settings(self.port, None), {})
