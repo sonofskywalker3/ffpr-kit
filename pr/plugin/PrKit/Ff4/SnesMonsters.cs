@@ -106,18 +106,20 @@ namespace PrKit.Ff4
             if (result == null || SnesForms.Untouched(calc, result) || result.GetHitType() is not (HitType.Hit or HitType.Critical or HitType.Recovery)) return;
             int value = result.GetValue(true);
             if (SnesActs.Healing(calc) is int own) result.SetValue(value = value < 0 ? -own : own);
+            int landed = Math.Max(1, result.GetHitCount()), left = landed, evaded = 0, less = 0;
             if (Of(calc.target) is Monster m)
             {
-                int landed = Math.Max(1, result.GetHitCount()), left = Left(calc, m, landed, out int evaded);
-                if (evaded > 0)
-                {
-                    int before = value;
-                    value = left == 0 ? 0 : Math.Sign(value) * SnesFightRules.Fewer(Math.Abs(value), landed, left, Shares(calc));
-                    SnesBattle.Tell(() => $"{Harness.Who(SnesBattle.UnitOf(calc.target))} evades {evaded} of {landed} (ability {calc.ability?.Id ?? 0}): {before} -> {(left == 0 ? "a miss" : value)}");
-                    if (left == 0) { Miss(result); return; }
-                    result.SetStatus(value, result.GetHitType(), left, result.GetConditions(), false);
-                    result.SetValue(value);
-                }
+                left = Left(calc, m, landed, out evaded);
+                if (calc.userCharaData == null && SnesSpells.Plain) less = calc.target.ConfirmedAbilityDefense();    // from a monster too
+            }
+            if (evaded > 0 || (result.GetHitCount() > 0 && (less > 0 || (long)Math.Abs(value) * Shares(calc) > SnesFightRules.MostTogether)))
+            {
+                int before = value;
+                value = left == 0 ? 0 : Math.Sign(value) * SnesFightRules.Fewer(Math.Abs(value), landed, left, Shares(calc), less);
+                SnesBattle.Tell(() => $"{Harness.Who(SnesBattle.UnitOf(calc.target))} evades {evaded} of {landed} (ability {calc.ability?.Id ?? 0}){(less > 0 ? $", defence {less}" : "")}: {before} -> {(left == 0 ? "a miss" : value)}");
+                if (left == 0) { Miss(result); return; }
+                result.SetStatus(value, result.GetHitType(), left, result.GetConditions(), false);
+                result.SetValue(value);
             }
             if (value != 0 && Places(calc) is int places && places > 0)
             {

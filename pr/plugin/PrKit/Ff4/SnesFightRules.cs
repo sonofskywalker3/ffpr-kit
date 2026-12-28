@@ -87,20 +87,24 @@ namespace PrKit.Ff4
             hit = Factor(hit, element);
             hit = Factor(hit, type);
             hit = Math.Max(0, hit + bonus - defense);
-            hit = Math.Min(hit * hits, 0xFFFF);
+            hit = Math.Min(hit * hits, MostTogether);
             if (targets > 1) hit /= targets;
             return (int)Math.Max(1, Math.Min(hit, limit));
         }
 
         // What a spell of `landed` hits does with only `left` of them, from what it did (the damage of one hit isn't told):
-        // the total before it was shared is a multiple of the hits
-        public static int Fewer(int damage, int landed, int left, int shares)
+        // the total before it was shared is a multiple of the hits. less: what each hit loses besides
+        public static int Fewer(int damage, int landed, int left, int shares, int less = 0)
         {
-            if (landed <= 0 || left >= landed) return damage;
+            if (landed <= 0 || left >= landed && less <= 0 && (long)damage * shares <= MostTogether) return damage;
             long low = (long)damage * shares, one = (low + landed - 1) / landed * landed;
             if (one > low + shares - 1) one = low;          // the game's own limit cut it: in proportion
-            return (int)Math.Max(1, Math.Min(one * left / landed, 0xFFFF) / shares);
+            long kept = less > 0 ? Math.Max(0, one / landed - less) * left : one * left / landed;
+            return (int)Math.Max(1, Math.Min(kept, MostTogether) / shares);
         }
+
+        // all hits of one attack together, before they are shared: 16 bits
+        public const int MostTogether = 0xFFFF;
 
         static long Factor(long value, int halves) => halves == Plain ? value : value * halves / 2;
 

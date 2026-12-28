@@ -53,6 +53,7 @@ namespace PrKit.Ff4
                 Harness.Register("ff4battle", _ => $"ff4 battle: {rule.State}; {string.Join("; ", parts)}", "ff4battle: the port's SNES battle rules and what each hooked");
                 Part("hit limit", () => SnesHitLimit.Apply(Number("hit_limit")));
                 Part("fight", () => SnesFight.Apply(h, data));
+                Part("spells", () => SnesSpells.Apply(h));
                 Part("monsters", () => SnesMonsters.Apply(h));
                 Part("swings", () => SnesSwings.Apply(h));
                 Part("acts", () => SnesActs.Apply(h));
