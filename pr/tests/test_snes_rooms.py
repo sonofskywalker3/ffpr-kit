@@ -193,7 +193,7 @@ class TilePlan(unittest.TestCase):
                          [("BottomLayer", 7, [0, 3, 0, 0]), ("GroundLayer", 3, [5, 0, 5, 5])])
 
     def test_a_room_without_a_tile_has_no_layers(self):
-        """As the remaster's black rooms: the game never finishes loading layers of nothing but zeros (FF IV Ultima's map 124)."""
+        """As the remaster's black rooms: the game never finishes loading layers of nothing but zeros."""
         import types
 
         def drawn(ground):
