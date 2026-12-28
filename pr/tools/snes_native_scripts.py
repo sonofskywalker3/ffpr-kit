@@ -9,7 +9,8 @@ remaster's scripts; no list of objects is kept by hand:
   shows      (room_changes) the script only shows a change of the room that an SNES event makes to the map's tiles: the
              router starts it when that event is over (the room row's "shows").
   gone       (left_behind) a person of the original game's whom the mod took off the map: the kit hides them in the room (the
-             room row's "gone").
+             room row's "gone"). One who waits off the room's cells for a scene, and stands for nobody of the mod's, is
+             gone and cut.
   owned too  (flag_driven, landed_on) maps the mod left alone that the port must answer for all the same.
 
 A game's event front end (snes_event_common.FrontEnd) is the seam. On top of FrontEnd's, the game's module gives:
@@ -58,7 +59,7 @@ class NativeScripts:
         say everything a player can meet there, so on the SNES nothing happens on that cell: the mod took the event
         out, or has it somewhere else. Left alone: an object on one of the map's exits (the remaster's scripted doors),
         a chest (the port's chest tables decide it) and one parked off the room's cells (scenes start those, no player
-        does)."""
+        does; left_behind sees to the people among them)."""
         names, weights, triggers, is_world = self.names(), self.weights(), rom.map_triggers(), self.g.is_world
 
         def cut(m, _rname, objs, trig, cell):
@@ -92,21 +93,36 @@ class NativeScripts:
     def left_behind(self, rom, vrom, maps, owned):
         """Writes each room row's "gone": the remaster's people (entity ids) who stand where the original game has an NPC
         and the mod's map has none, and who stand for no NPC of the mod's elsewhere. On the SNES nobody is there; in the
-        game they would stand in the way, and on a step trigger's cell nobody could set it off. An object of another
-        kind with a scene of its own is one of them too (FF IV's doors that attack). -> how many."""
-        mine, theirs, count = rom.npcs(), vrom.npcs(), 0
-        names, weights = self.names(), self.weights()
+        game they would stand in the way, and on a step trigger's cell nobody could set it off. The remaster stands some
+        a cell or two from where the original has them: on a map that lost people, those that are cut (cut_objects) are
+        gone too, wherever they stand (the Machine Heads of the Pyramid of Moore).
+        So are the people parked off the room's cells whose own script gives, fights or plays a scene, where they stand
+        for no NPC of the mod's either (the ties are settled by now): a scene the port still plays for what it shows of
+        the room (a wall opens), or the room's own timer, would bring them in, and from then on they act when they touch
+        the party. They are cut as well. (FF V's Pyramid of Moore: its snakes come out of the wall a second after the
+        party is in, and their touch starts the original's battle by number. A mod with no snakes there gave that
+        number to its last battle.) An object of another kind with a scene of its own, on such a cell, is one of them
+        too (FF IV's doors that attack). -> how many."""
+        mine, theirs, count, names, weights = rom.npcs(), vrom.npcs(), 0, self.names(), self.weights()
         for m in owned:
             if self.g.is_world(m):
                 continue
             here = {(x, y) for _slot, _sc, x, y in mine.get(m, [])}
             left = {(x, y) for _slot, _sc, x, y in theirs.get(m, [])} - here - {(0, 0)}      # (0,0: an unused slot)
-            for r in (maps.get(str(m)) or {}).get("rooms", []) if left else ():
+            for r in (maps.get(str(m)) or {}).get("rooms", []):
                 cells = {C.row_cell(r, x, y) for x, y in left}
                 used = {t[6] for t in r["triggers"]} | set(r["entities"].values())
-                gone = sorted({p["entity_id"] for _fn, t, x, y, p in self.fe.room_objects(r["name"])
-                               if (t == C.NPC_TYPE or names.get(p.get("script_id") or 0) in weights)
-                               and (x, y) in cells and p.get("entity_id", 0) > 0} - used)
+                there = [(t, x, y, p) for _fn, t, x, y, p in self.fe.room_objects(r["name"])
+                         if p.get("entity_id", 0) > 0 and p["entity_id"] not in used]
+                people = [(x, y, p) for t, x, y, p in there if t == C.NPC_TYPE]
+                scenes = {p["entity_id"] for t, x, y, p in there
+                          if t != C.NPC_TYPE and (x, y) in cells and names.get(p.get("script_id") or 0) in weights}
+                waiting = {p["entity_id"] for x, y, p in people
+                           if (x < 0 or y < 0) and names.get(p.get("script_id") or 0) in weights}
+                cut = set(r.get("cut", ())) if left else ()
+                gone = sorted({p["entity_id"] for x, y, p in people if (x, y) in cells or p["entity_id"] in cut} | waiting | scenes)
+                if waiting:
+                    r["cut"] = sorted({*r.get("cut", ()), *waiting})
                 if gone:
                     r["gone"] = gone
                     count += len(gone)

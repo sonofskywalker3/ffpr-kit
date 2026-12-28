@@ -247,8 +247,10 @@ EXT_ROWS = {
 INC_PTR = 0xA628
 
 DIRS = ["up", "right", "down", "left"]
-# party actions (00-6F) and object actions (80-9F's operand): 01-04 move one cell; the rest are poses and effects
+# party actions (00-6F) and object actions (80-9F's operand): 01-04 move one cell; 06 makes the object's next step a leap of
+# two cells (05 only lifts the figure on its way: one cell as ever); the rest are poses and effects
 ACTIONS = [[]] + [["move", d, 1] for d in range(4)] + [["pose", k] for k in range(5, 0x70)]
+ACTIONS[0x06] = ["leap"]
 ACTIONS[0x09] = ["show"]
 ACTIONS[0x0A] = ["hide"]
 
@@ -331,6 +333,8 @@ def dialect(ext=None):
         "step_clears": list(STEP_CLEARS), "load_clears": list(LOAD_CLEARS),
         "frame_rate": FRAME_RATE,
         "keep_song_bit": KEEP_SONG_BIT,
+        "cell_after_event": 1,        # the field looks at the cell the party rests on every turn (C0/0147 -> C0/061A)
+        "view_follows_party": 1,      # the party's object is what the view follows, also while it is hidden
         "queue": {"first": -1, "last": -1, "party_first": PARTY, "camera": -1, "npc_first": 0},
         "actions": {"dirs": DIRS},
         "byte_actions": {"first": 0x00, "last": 0x6F, "obj_shift": 8, "action_mask": 0xFF, "obj_add": PARTY,
@@ -527,7 +531,7 @@ def cases(raw):
             else:
                 conds.append((bit, c == 0xF8))
         elif c == 0xF6:
-            pass
+            notes["button"] += 1
         elif c == 0xF7:
             conds.append(["facing", "==", [b[0] & 3]])
             notes["compare"] += 1
@@ -782,6 +786,14 @@ class Rom:
         rows, ids, own = self._npcs(), self.loads_as(), self.npc_overrides()[0]
         return {m: [(k, own.get((ids.get(m, m), k), sc), x, y) for k, sc, x, y in rows.get(ids.get(m, m), [])]
                 for m in rows}
+
+    @lru_cache(maxsize=None)
+    def empty_npcs(self):
+        """{map: {slot}} of the NPC records that are all zeros: how a mod takes one off a map without moving the rest."""
+        rows = {m: {k for k, j in enumerate(range(s, e - 6, 7)) if not any(self.data[j:j + 7])}
+                for m, (s, e) in enumerate(self.records("npcProp"))}
+        ids = self.loads_as()
+        return {m: rows.get(ids.get(m, m), set()) for m in rows}
 
     @lru_cache(maxsize=None)
     def npc_sprites(self):
@@ -1308,12 +1320,14 @@ def _answer_untied(rom, vrom, maps, owned, entries, code, events, add_npc, flags
 def actors_left(rom, maps, owned):
     """{SNES map: {NPC slot: sprite}}: the NPCs of the owned maps that no object stands for in any of the map's rooms, so an
     event that places or moves one shows nothing there. Those with no picture (UNSEEN) lose nothing by it; the rest are
-    pictures the remaster's room has no object for (effects of a scene, mostly) and the port knows no look for."""
-    out, sprites = {}, rom.npc_sprites()
+    pictures the remaster's room has no object for (effects of a scene, mostly) and the port knows no look for. (An empty
+    record is nobody.)"""
+    out, sprites, empty = {}, rom.npc_sprites(), rom.empty_npcs()
     for m in sorted(owned):
         rooms = (maps.get(str(m)) or {}).get("rooms", ())
         tied = {slot for r in rooms for slot in r["entities"]}
-        left = {str(slot): sprites.get(m, {}).get(slot) for slot, *_ in rom.npcs().get(m, ()) if f"{slot:02X}" not in tied}
+        left = {str(slot): sprites.get(m, {}).get(slot) for slot, *_ in rom.npcs().get(m, ())
+                if f"{slot:02X}" not in tied and slot not in empty.get(m, ())}
         if rooms and left:
             out[str(m)] = left
     return out
@@ -1364,6 +1378,9 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
             return [c[0], c[1], ids] if ids else [UNMET, 1]
         return _cond(c)
     entries = FE.entries(conds, scripts, cond)
+    for k, (_cs, note) in enumerate(conds):
+        if note["button"] and str(TRIGGER_BASE + k) in entries:
+            entries[str(TRIGGER_BASE + k)]["button"] = True     # the player answers it, its cell alone doesn't
     for k, rule in rom.trigger_rules().items():
         row = entries[str(TRIGGER_BASE + k)]
         if rule["sets"]:
@@ -1580,6 +1597,24 @@ def battle_groups(data):
     (RARE_ODDS)."""
     word = lambda at: data[at] | data[at + 1] << 8     # noqa: E731  (by index: a ROM-free base keeps the bytes it sees read)
     return {k: (word(at), word(at + 2)) for k in range(128) for at in (hirom(0xD07800) + 4 * k,)}
+
+
+BATTLE_OPS = (0xBD, 0xE2)       # event battle (& 7F), background
+MAP_BACKGROUND = 0xFF           # as the background: the map's own (C0/BD5E: $1124, byte 24 of its properties)
+
+
+def event_battles(rom):
+    """{event battle: {the battle backgrounds it is fought before}}: every fight an event of a map starts."""
+    out, fights = {}, {}
+    for m, events in map_events(rom).items():
+        own = rom.data[hirom(MAP_PROPS) + MAP_PROPS_SIZE * m + 24]
+        for e in {x for e in events for x in calls(rom, e)}:
+            if e not in fights:
+                code = event_bytes(rom, e)
+                fights[e] = {(code[p + 1] & 0x7F, code[p + 2]) for p, op, _n in walk(code, 0, rom.dl) if op in BATTLE_OPS}
+            for battle, look in fights[e]:
+                out.setdefault(battle, set()).add(own if look == MAP_BACKGROUND else look)
+    return out
 
 
 def coverage(data, vanilla=None):

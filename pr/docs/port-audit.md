@@ -40,7 +40,8 @@ why).
 `columns` and `native` report candidates: a porter or a mod may leave something on purpose. `compare` reports facts
 about the SNES game (it found that FF V's `gil_add` gives ten times its operand).
 
-`lint` also reports a script's fight (`Encount`) whose party has no row in `monster_party.csv`.
+`lint` also reports a script's fight (`Encount`) whose party has no row in `monster_party.csv`, a payment (`RemoveGil`,
+`SetGilTag`) whose product group no row of `product.csv` is in, and an item no `content.csv` row has.
 
 And three things of the tables that a player meets as a dead command or an empty room: `gear` (a character starts with
 something its slot doesn't take, so the slot is missing and its lookups throw in the first fight), `learns` (a character
@@ -324,6 +325,72 @@ Before the walker, `native` cuts its own list: a trigger or NPC the mod left exa
 `unfired-vanilla`, info, unless it sets a flag one of the mod's own case lists goes by. The port carries the mod,
 not the original game: there the remaster plays its own version of the place, as in a map the mod didn't change.
 
+## The fight runner
+
+The walker ends every battle itself: it asks what an event leaves, not whether its fight can be won. A form that never
+follows, a part that stays invisible, a battle script that holds the end, a reward that comes twice all pass it.
+`tools/audit/fights.py` plays the same cases from the same triggers and leaves the battle alone.
+
+    python -B tools/cd_fights.py [--only SEED ...] [--fight KEY ...] [--whole N] [--beside SEED ...] [--every]
+                                 [--machine laptop+cd]
+    python -B tools/cd_fights.py --flee [--fight KEY ...]              the party runs, wherever it may
+    python -B tools/cd_fights.py --lose --fight KEY ...                it falls: one launch per fight, then a New Game
+    python -B tools/cd_fights.py --only SEED --read RUN.log ...        judge a run's log again
+    python -B tools/cd_fights.py --data [--only SEED ...]              no game: the monsters' data against the seed's ROM
+
+- **What it plays**: each event a trigger, an item or the New Game starts that fights (events that do the same count
+  once, `--every` plays them all), a battle group's rarer formation as a case of its own, every monster-in-a-box, and
+  the rarer formation of a box (`box:ROOM:eN:second`: put straight into a battle). The first `--whole` seeds in full; a later seed only the
+  line-ups no earlier one had, since its porter and its battle scripts are the same. `--beside SEED` names seeds
+  played before: only what they don't have.
+- **How**: the mod's script gives the party (Career Day: four of level 99, a Ragnarok each). They fight by auto battle
+  under `keepalive fit`, the frame clock at `turbo 4`. The monsters keep their own HP and nothing ends the battle but
+  the game. An event the game doesn't come back from (the last fight, its ending) is the last of its launch, played to
+  the end of the battle. When the party's blows have hurt nobody for 40 s of the game (three images of a monster, where
+  only a hit on all three counts), it makes one attack on everybody; the record's `all` counts them. After three of
+  those (Omega dodges nearly every blow), after three monsters raised by another (Purobolos), and in a battle a monster begins again (`Restart`: Omniscient, at any blow of
+  a weapon), the party fights on with that attack alone. It leaves the monsters room for a turn between two of
+  them: one that is down falls, or takes its next form, in a turn of its own (the Sandworm's holes).
+- **Where a case starts**: from its trigger as the walker does, except that a step trigger whose object is an NPC's too
+  (the floor before one who asks first: Ramuh) is stepped on (`fights.by_cell`), a question with the fight behind "no"
+  is answered so (`says_no`), and a fight a countdown starts is waited for after its event (`on_a_clock`). A fight that
+  only begins under a party standing there once another event is over (Ramuh's, after the scene with his statue) is
+  started by that one: the mod's script names the two and the answers (`after=`), and the walker's word `then` lets the
+  second follow. A fight on board a vehicle comes last in its launch, with `fixture dismount` behind it (`aboard`).
+- **Running away** (`--flee`) holds the two escape keys: the game's own `SetIsAEscape` does nothing. Only fights the
+  port lets a party run from are played, and a chest whose guard was run from has to stay shut. **A loss** (`--lose`)
+  is a launch of its own, since the game goes to its Game Over menu: the runner lets it stand for 15 s,
+  answers "Return to Title" (`fights menu title`; `load` takes the last save), and starts a New Game. Nothing of the event
+  may play on after the loss, and the New Game has to come through its opening.
+- **A fight that hangs** is ended by force when the next case starts, its end written down as "Held", so the launch
+  goes on. A case behind it that still got no battle is played again in a new launch (`fights.held_up`, at most
+  `TURNS` batches). The walker's limit per case is `SECONDS`; its wait in the batch must
+  stay longer, or a walk still under way refuses the next cases.
+- **What it writes down**: the harness's `fights` (`PrKit/HarnessFights.cs`) puts a `[fight] {json}` line in the log
+  per battle: the line-ups in order, how long a living monster went undrawn or stood off the picture, the battle
+  scripts and phases, the end, what the victory window counts up, the game's seconds. `film ... each fight \d+ form`
+  takes one picture per line-up, on one sheet per fight. `fights step` then walks the party a cell
+  and waits until what that sets off (a way out of the room) is over. The walker puts the party on the one it talks to,
+  who can stand in a wall: there the step is tried from the cells within two of it, and the line says so.
+- **Two floors in one room**: each has walls of its own, and the party keeps the floor of the way in it came by. The
+  walker takes it to the floor of the case's trigger (`floor GroundLayer to UpperLayer` in the record), for a trigger
+  without an object to the floor whose walls let somebody step on it (Istory Falls); `snesev floor
+  [upper|ground|bottom]` reads it, with the objects near it, or sets it. `snesev walkable` knows people and objects only,
+  not walls; `snesev steps X Y` tells from which sides the walls let the party onto a cell (the game's own route
+  search), and the walker steps onto a trigger from such a side. `hold=N` keeps the direction pressed for N frames, as
+  a player's thumb does: the party has to stay with the scene.
+- **A fight left to chance** (the Gil Cave's turtle: a step in eight): `draws=` in the mod's script gives the event's
+  random draws in order, and the walker's word `draw=N,N` hands them to the event VM. A boss who must be talked to and
+  also owns the step before him (an NPC trigger of that object itself) is talked to.
+- **What is a fault** (`fights.judge`): another party or other monsters than the port's; a living monster undrawn or
+  off the picture for 5 s (Pantera splits in 4; one just raised has 12 s: its HP is back before the raise is shown); an end other than a win; the event's end against the SNES's record of it
+  (`walker.against_snes`); a reward that came more than once; more EXP than all its monsters are worth together (one
+  its friends raise again pays once); a party that can't walk afterwards, or can't leave the
+  cell it stepped on.
+- **What a picture can't show**: a boss's stats. `--data` runs the column audit (`tools/audit/ff5.py`) over the seeds'
+  monsters: the first port kept the game's attack count on 79 of a seed's bosses, and nobody had noticed.
+- **Results**: `build/audit/fights/results.json`, `fights.md` (the table), `shots/<seed>/<case>.png`.
+
 ## The remaster's own events in a room the mod owns
 
 The event router runs the mod's event for a PR object the package ties to an SNES trigger, and the remaster's own
@@ -349,11 +416,31 @@ mod gives nothing but its ROM:
    `NativeScripts.left_behind`). FF V's Exdeath stands on the cell that starts his fight; Career Day's map doesn't have him,
    and while the remaster's figure stood there nobody could finish the game. `native/unfired` lists a step trigger with
    such a figure on its cell.
+
+   So are the people who wait off the room's cells, where their own script gives, fights or plays a scene and they act
+   for none of the mod's NPCs: they are cut and hidden both. The player never walks up to them, but the room's own timer
+   or a scene brings them in, and then they start their script when they touch the party. In the Pyramid of Moore the
+   remaster's snakes come out of the wall a second after the party is in; their fight is party 478, which Career Day,
+   without snakes, gave its last battle: Exdeath and Neo Exdeath in the middle of the dungeon. `native/live-reward` lists
+   such a person now (`audit/native.py` `acts`).
+
+   A scene the port still plays for what it shows of the room (`shows`) can move such a person, and one who is moved comes
+   back on the field. The kit makes the `gone` invisible when the room loads and takes them off again after the scene
+   (`SnesEventRouter.KeepAway`). On a map that lost people, whoever is cut is gone as well, also where the remaster stands
+   them a cell or two from the original's place (the Pyramid's Machine Heads).
+
+   A mod can also take an NPC off by writing zeros over its record, which keeps the numbers of the others. Such a slot is
+   nobody (`Rom.empty_npcs`) and gets no figure of the room: an event of the map that is still in the data places and moves
+   the slot, and would bring the figure on (one of the Pyramid's snakes, by event 309).
 5. **Maps the mod left alone can still be the port's.** One whose own objects give, fight or play a scene by the
    remaster's story flags (`NativeScripts.flag_driven`: a port sets those only where the mod's bits say so), and one an event of an
    owned map warps the party onto a step trigger of (`NativeScripts.landed_on`: FF V's Fork Tower sets each half of the party up
    there). On the SNES the trigger under an arriving party runs; `SnesEventRouter.EventDone` runs it when the event
-   that warped is over and the party still stands on the cell.
+   that warped is over and the party still stands on the cell. FF V's field looks at the cell the party rests on every
+   turn, not only at a step onto it (C0/0147 -> C0/061A; the dialect's `cell_after_event`), so there the same goes
+   for any event: Ramuh's answer sets the bit the floor under the party waits for, and his fight begins. A trigger
+   that asks for the button (F6, the entry's `button`) or the way the party faces waits for the player, and no event
+   comes twice in one such chain. While the walker plays a case (`HoldActions`) nothing follows its event.
 6. **Walls and switches.** An event that changes the map's tiles can't show it in a PR room, whose walls are objects
    with scripts of their own. Where the tied object's script only shows such a change, its fight apart (`"shows"` in
    the weights file), the room row's `shows` names it (`NativeScripts.room_changes`) for those events and the router starts it once the event is
@@ -381,6 +468,10 @@ original game's with an event that writes a flag the mod's case lists go by), ro
 One PR object can stand for several of these (an NPC and the step cell before it, story variants, neighbouring cells the
 remaster made one object). The router takes the one whose case list runs an event now, and among several the step cell
 the party stands on (`SnesEventRouter.Pick`).
+
+A person the mod left as the original has them is the remaster's to show, with one exception: whose own event switches them
+off (a monster that is gone once beaten), and whose object waits for a scene of the remaster's that no port plays. The port
+stands them on the map itself. (Three of the five monsters on Xezat's Fleet never came on deck.)
 
 An object acts for the cell it stands on. Where the remaster made one object of two step triggers side by side, a step
 on the cell it doesn't stand on started nothing, or its event came a cell late, when the other had none to run (Career
@@ -417,5 +508,5 @@ NPC keeps the show switch of its own script (`npc_switch`). The package lists bo
 - `compare` is FF V only. An FF IV or FF VI event-VM port needs its own recorder (`snes_ff5.py` is the pattern: a
   scratch start that runs one event, the RAM it changed, `state()` and `Facts` for what it leaves). `left.py` and
   `lasting.py` are any game's.
-- Only the walker plays the game, and only FF V event-VM candidates (`native`, `snes`): `columns` lists
+- Only the walker and the fight runner play the game, and only FF V event-VM candidates (`native`, `snes`): `columns` lists
   candidates, and a choice is answered one way.
