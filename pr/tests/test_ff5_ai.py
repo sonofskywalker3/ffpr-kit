@@ -3,6 +3,7 @@ code (tools/romjudge/ai_ff5.py; docs/ff5-monster-ai.md). The ROM's part needs th
 
     python -m unittest tests.test_ff5_ai -v
 """
+import json
 import os
 import shutil
 import sys
@@ -51,6 +52,29 @@ class ThePlainGame(unittest.TestCase):
         self.assertEqual(sorted(self.kept), sorted(A.KEPT))
         self.assertTrue(all(self.kept.values()))
         self.assertEqual(sorted(d["run"]), sorted({int(p) for p, s in d["monsters"].items() if str(s) in d["scripts"]}))
+
+    def test_the_status_bits(self):
+        """A spell that gives one status says which condition stands for its bit: the ROM's record beside the remaster's row."""
+        import csv
+        master = os.path.join(HERE, "..", "games", "ff5", "vanilla", "master", "assets", "gameassets", "serial", "data", "master")
+
+        def table(name):
+            with open(os.path.join(master, name + ".csv"), encoding="utf-8-sig") as f:
+                return {int(r["id"]): r for r in csv.DictReader(f)}
+        ability, group, condition = table("ability"), table("function_group"), table("condition")
+        with open(os.path.join(HERE, "..", "data", "ff5_idmap.json"), encoding="utf-8") as f:
+            rows = json.load(f)["spells"]
+        byte, adds, told = {0x12: 0, 0x13: 1, 0x14: 2, 0x16: 2}, 9, {}       # attack types; the function that adds a condition
+        for s in self.game.spells():
+            bits = s.props["param3"]
+            if s.props["atk_type"] & 0x7F in byte and bits and not bits & bits - 1 and str(s.id) in rows:
+                g = group[int(ability[rows[str(s.id)]]["battle_function_group_id"])]
+                for k in "123":
+                    if g[f"function{k}_id"] == str(adds):
+                        told.setdefault(f"{byte[s.props['atk_type'] & 0x7F]}.{bits.bit_length() - 1}", set()).add(int(condition[int(g[f"function{k}_value1"])]["condition_type"]))
+        self.assertGreater(len(told), 12)
+        for bit, types in told.items():
+            self.assertIn(A.STATUS[bit], types, bit)
 
     def test_every_attack_of_a_script_has_an_ability(self):
         d = self.pkg["dialect"]

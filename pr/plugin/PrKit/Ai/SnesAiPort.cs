@@ -169,7 +169,7 @@ namespace PrKit.Ai
                 dialect.Load(root.GetProperty("dialect"));
                 Dialect = dialect;
                 SnesAiPortHooks.Patch(h);
-                Harness.Register("snesai", Command, "snesai [status|last|verbose on|off|auto]: the installed port's SNES monster AI (SnesAiPort)");
+                Harness.Register("snesai", Command, "snesai [status|last|verbose on|off|clear|auto]: the installed port's SNES monster AI (SnesAiPort)");
                 State = $"hosting {Path.GetFileName(Folder)} in {Kit.ModName}: {game} dialect";
                 Kit.Info("[snesai] " + State);
                 Kit.Info("[combat] " + CombatRules.Status());
@@ -203,9 +203,10 @@ namespace PrKit.Ai
             switch (sub)
             {
                 case "status": return Dialect == null ? $"snesai: {State}"   // a whole host logs its own turns
-                    : $"snesai: {State}; turns {SnesAiPortHooks.Turns}, counters {SnesAiPortHooks.Counters}, falls {SnesAiPortHooks.Falls}, passes {SnesAiPortHooks.Passes}";
+                    : $"snesai: {State}; turns {SnesAiPortHooks.Turns}, counters {SnesAiPortHooks.Counters}, falls {SnesAiPortHooks.Falls}, acts {SnesAiPortHooks.Taken}, passes {SnesAiPortHooks.Passes}";
                 case "last": return $"snesai last turn: {SnesAiPortHooks.LastTurn}; last counter: {SnesAiPortHooks.LastCounter}; last fall: {SnesAiPortHooks.LastFall}";
                 case "verbose": SnesAiPortHooks.Verbose = a.Length < 2 || a[1] != "off"; return "snesai verbose " + SnesAiPortHooks.Verbose;
+                case "clear": SnesAiPortHooks.Turns = SnesAiPortHooks.Counters = SnesAiPortHooks.Falls = SnesAiPortHooks.Taken = SnesAiPortHooks.Passes = 0; return "snesai clear";
                 case "auto": return Auto();
                 default: return $"error: snesai {sub}?";
             }

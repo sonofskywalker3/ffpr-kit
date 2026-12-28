@@ -18,7 +18,7 @@ namespace PrKit.Ai
     public static class SnesAiPortHooks
     {
         public static bool Verbose;
-        public static int Turns, Counters, Falls, Passes;
+        public static int Turns, Counters, Falls, Passes, Taken;
         public static string LastTurn = "none", LastCounter = "none", LastFall = "none";
 
         static MethodInfo getAse, setNormal, setLoop, setCounter, setFinal;     // setLoop: null in a game without one
@@ -314,15 +314,24 @@ namespace PrKit.Ai
             return false;
         }
 
-        // the act's targets from the plan (first prefix: a plugin's own run after)
+        // the act's targets from the plan (first prefix: a plugin's own run after); the game takes a planned act here
         public static void ActData_Prefix(ActSelectEnemy __instance, ref int __0, ref Il2CppReferenceArray<BattleUnitData> __1)
         {
             try
             {
                 if (planned.Count == 0) return;
                 var me = __instance?.BattleUnitData;
-                if (me == null || !planned.TryGetValue(me.Pointer, out var q) || q.Count == 0 || q.Peek().Ability != __0) return;
-                var t = Targets(q.Dequeue());
+                if (me == null || !planned.TryGetValue(me.Pointer, out var q) || q.Count == 0) return;
+                string who = Verbose ? battle?.Units.FirstOrDefault(u => u.Pr != null && u.Pr.Pointer == me.Pointer)?.ToString() : null;
+                if (q.Peek().Ability != __0)
+                {
+                    if (Verbose) Log($"act {who}: {__0}, not planned");
+                    return;
+                }
+                var act = q.Dequeue();
+                Taken++;
+                if (Verbose) Log($"act {who}: {act}");
+                var t = Targets(act);
                 if (t != null) __1 = t;
             }
             catch (Exception e) { Hooks.WarnOnce("snesai-targets", e); }
