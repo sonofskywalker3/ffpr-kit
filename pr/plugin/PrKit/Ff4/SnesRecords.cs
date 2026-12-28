@@ -145,7 +145,7 @@ namespace PrKit.Ff4
         static bool Mine(CalcControllerProvider calc, ICalcResult result, out SnesSpell r)
         {
             r = result == null || calc?.attack == null || calc.target == null ? null : RuleOf(calc);
-            return r != null && !SnesForms.Untouched(calc, result) && !SnesFight.Statuses(calc.target).Contains(Dead);
+            return r != null && !SnesForms.Untouched(calc, result) && (r.Does == SnesSpellKind.Life || !SnesFight.Statuses(calc.target).Contains(Dead));
         }
 
         static bool IsUndead(CalcControllerProvider calc) => SnesFight.Set(calc.target.ConfirmedRaceList()).Contains(Undead);
