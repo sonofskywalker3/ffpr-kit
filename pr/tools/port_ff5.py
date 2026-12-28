@@ -45,6 +45,9 @@ BITS = "KIT:snesev_bits"  # the kit's SysCall that sets event VM bits (PrKit/Eve
 GET = "KIT:get"           # the kit's SysCall that gives a chain's first content the party lacks (PrKit/GiveFirst.cs)
 PICKED = "PRKIT_LEARN_PICKED"   # the message key KIT:learn and KIT:get write the given content's name to
 
+with open(os.path.join(PR_ROOT, "data", "ff5_names.json"), encoding="utf-8") as _f:
+    NAMES = json.load(_f)     # RPGe words in the PR's terms (legible weapon names)
+
 # A monster's bytes of flags, a bit at a time, as the PR's groups have them (vanilla's 364 monsters agree; a bit that
 # is empty here has no member of its own there).
 # elements (attribute_group: attribute, type 1 weak, 3 no effect, 4 absorbed, the word the PR shows): the SNES's order
@@ -66,14 +69,14 @@ START_BITS = {b: {(str(c), "1", "0")} for b, c in ((0, 22), (3, 23), (5, 24), (6
 WALL_INTRO, WALL_IN, BOSS_IN = 0x15, "9", "6"      # battle_prop's first byte; monster.in_type_id
 WALL_STATUS = {(str(c), "1", "0") for c in (115, 116, 117, 118)}
 KIND_BITS = {b: {(str(k),)} if k else set() for b, k in enumerate((6, 0, 2, 3, 5, 0, 4, 1))}   # creature_type (0x20: heavy)
+NEW_KINDS = {b: NAMES["creatures"][str(b)][2] for b in (0x02, 0x20)}      # toads and the heavy: a species the PR lacks (port_new_kinds)
+# a weapon's command in place of its blow, where the PR's isn't the ability of that number: X-Fight, Wind Slash, Earthquake
+COMMAND_ABILITIES = {23: 1089, 83: 284, 86: 283}
 # what a monster is, in the PR's columns: a row alike in all of them is the PR's copy of it, for a later stage of its
 # fight (not evasion: Necrophobe's later forms never dodge)
 MONSTER_SAME = ("lv", "hp", "mp", "exp", "gill", "attack_count", "attack", "defense", "ability_defense", "agility", "magic",
                 "resistance_attribute", "resistance_condition", "species",
                 "drop_content_id1", "drop_content_id2", "steal_content_id1", "steal_content_id2")
-
-with open(os.path.join(PR_ROOT, "data", "ff5_names.json"), encoding="utf-8") as _f:
-    NAMES = json.load(_f)     # RPGe words in the PR's terms (legible weapon names)
 
 
 def _key(text):
@@ -96,6 +99,11 @@ def abbreviates(short, full):
 
 
 KILLERS = (0x72, 0x73)   # creature bows and spears: param1 = creature-type bits
+MAGIC_SWORDS = 1         # weapon_group.group_id of the weapons that take a Magic Sword
+# what of a weapon's record (F5.weapon_fields) the PR goes by the item for, whatever its row says (kit PrKit/Ff5/WeaponRules):
+# the blocks of the Guardian, the Hardened Dagger and the Defender, Double Lance, the Masamune, the Wonder Rod
+BY_ITEM = {0x07: "blocks", 0x0C: "blocks", 0x14: "blocks", 0x1E: "command", 0x2F: "first turn", 0x60: "cycles"}
+SURE_HIT = 100           # weapon.accuracy_rate of a weapon whose attack type has no hit rate
 
 
 def creatures(bits):
@@ -134,6 +142,8 @@ class Port(SnesPort):
     combat_rules = "pr"
     # and FF V's SNES ATB on it, on by default (user, 2026-12-11: a seed option, on; kit PrKit/Ff5/OriginalAtb)
     snes_atb = "snes"
+    # {weapon: how many escapes it counts} (F5.escapes_counted) of a mod whose image comes without its code; None: read there
+    escapes = None
 
     def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, combat=None, atb=None,
                  declared=(), others=None):
@@ -418,6 +428,7 @@ class Port(SnesPort):
              "resistance_condition", "condition_group", IMMUNE_BITS),
             ("starts with", lambda m: m.props["status3"], "initial_condition", "condition_group", START_BITS),
             ("kind", lambda m: m.props["creature_type"], "species", "species_group", KIND_BITS)])
+        self.port_new_kinds(mod, pid)
         self.port_pictures(van, mod, pid)
         self.free_from_walls()
         t = self.mm.table("monster")
@@ -443,6 +454,25 @@ class Port(SnesPort):
         copies = self.carry_to_copies("monster", {pid(v) for v in van}, MONSTER_SAME, but=("script_id",))
         self.report["tables"]["monster copies"] = {str(c): o for c, o in copies.items()}
         self.log(f"monster: {len(t.changed)} rows")
+
+    def port_new_kinds(self, mod, pid):
+        """A creature type the PR has no species for (NEW_KINDS), where a weapon of the mod's is made against it: the PR's
+        monsters of that type get a species of its own, which the weapon's row then names."""
+        aimed = 0
+        for it in self.mod.items():
+            if it.kind == "weapon":
+                aimed |= F5.weapon_fields(it.props).get("kind", 0)
+        t, n = self.mm.table("monster"), 0
+        groups = SM.GroupTable(self.mm.table("species_group")).groups
+        new = {bit: species for bit, species in NEW_KINDS.items() if aimed & bit}
+        for m in mod:
+            kinds, p = {s for bit, s in new.items() if m.props["creature_type"] & bit}, pid(m)
+            if kinds and p in t.rows:
+                had = {int(k) for (k,) in groups.get(int(t[p]["species"]), ())}
+                t.set(p, "species", self.species_group(had | kinds))
+                n += 1
+        if new:
+            self.report["monsters of a kind the PR lacks"] = n
 
     def port_pictures(self, van, mod, pid):
         """A monster the mod draws with another one's picture (a boss put in an old one's slot) takes that one's PR
@@ -767,8 +797,9 @@ class Port(SnesPort):
         noun = NAMES["nouns"].get(words[-1], words[-1])
         prefix = " ".join(words[:-1])
         p = m.props
-        at, pct, sid = p.get("atk_type"), p.get("param2", 0), p.get("param3", 0)
-        if at in NAMES["proc_types"] and pct and sid:
+        at, f = p.get("atk_type"), F5.weapon_fields(p)
+        pct, sid = f.get("chance"), f.get("spell")
+        if pct and sid:
             marks = spell_name_marks(self.van.data)      # asked for either way, so a build with a ROM records it
             pr, own = self.spell_names(sid)
             if not pr or self.ability_of_spell(sid) is None:     # no PR spell to cast: no proc is ported
@@ -794,54 +825,125 @@ class Port(SnesPort):
 
     # --- weapon effects (battle_extra_data) ------------------------------------------------------
     def port_weapon_effects(self):
-        """A weapon whose attack the mod changed (its SNES attack type or parameters): the PR row loses the PR
-        weapon's own proc, swapped act and added status, takes the attack routine of the mod's attack type,
-        casts the mod's proc spell (a proc copy of the PR spell, at the record's %) and is effective against the
-        mod's creature types. Weapons the mod left alone keep the PR's effects."""
-        keys = ("atk_type", "param1", "param2", "param3")
+        """A weapon the mod changed (its SNES record: F5.weapon_fields): its numbers (port_weapon_numbers), and when its attack
+        is another one, the PR row loses the PR weapon's own proc, swapped act and added status, takes the attack routine of the
+        mod's attack type, casts the mod's proc spell (a proc copy of the PR spell, at the record's %), gives way to the mod's
+        command and is effective against the mod's creature types. Weapons the mod left alone keep the PR's effects."""
         ex = self.battle_extra()
-        known = {}   # PR spell -> vanilla's proc copy of it (vanilla weapons whose proc the PR lists)
+        known, used = {}, {}   # PR spell -> vanilla's copy of it (vanilla weapons whose proc, or item magic, the PR lists)
         listed = {e["weapon_id"]: e["ability_id"] for e in ex["add_ability_weapon"]}
-        weapons = self.mm.table("weapon")
-        for v, m in zip(self.van.items(), self.mod.items()):
-            if v.kind != "weapon":
-                continue
+        weapons, own = self.mm.table("weapon"), self.gd.table("weapon")
+        for v in self.van.items():
             mi = self.idm.item(v.id)
-            wid = mi[1] if mi and mi[0] == "weapon" else None
-            p = v.props
-            if wid in listed and p["atk_type"] in NAMES["proc_types"] and self.ability_of_spell(p["param3"]) is not None:
-                known.setdefault(self.ability_of_spell(p["param3"]), listed[wid])
+            if v.kind != "weapon" or not mi or mi[0] != "weapon" or mi[1] not in own.rows:
+                continue
+            f, use = F5.weapon_fields(v.props), int(own[mi[1]]["trigger_ability_id"])
+            if mi[1] in listed and f.get("chance") and self.ability_of_spell(f.get("spell")) is not None:
+                known.setdefault(self.ability_of_spell(f["spell"]), listed[mi[1]])
+            if use and f["use"] != F5.NO_USE and self.ability_of_spell(f["use"] & ~F5.BREAKS) is not None:
+                used.setdefault(self.ability_of_spell(f["use"] & ~F5.BREAKS), use)
         self.sync_proc_copies(known, NAMES["proc_copy"])
+        self.sync_proc_copies(used, NAMES["use_copy"])
         for v, m in zip(self.van.items(), self.mod.items()):
-            if m.kind != "weapon" or all(m.props.get(k) == v.props.get(k) for k in keys):
+            if m.kind != "weapon" or v.kind != "weapon":
                 continue
-            mi = self.idm.item(v.id)
+            was, now = F5.weapon_fields(v.props), F5.weapon_fields(m.props)
+            attack = [{k: x for k, x in f.items() if k not in ("power", "use", "stats", "raises", *F5.WEAPON_SPECIALS)} for f in (was, now)]
+            if was == now:
+                continue
+            mi, name = self.idm.item(v.id), f"weapon {v.id} {clean(m.name)}"
             if not mi or mi[0] != "weapon" or mi[1] not in weapons.rows:
-                self.skip(f"weapon {v.id} {clean(m.name)}: effects: no PR weapon row")
+                self.skip(f"{name}: effects: no PR weapon row")
                 continue
             wid, cid = mi[1], self.idm.content(tuple(mi))
-            p = m.props
-            at = p["atk_type"]
-            self.clear_weapon_specials(wid, cid)
-            prog = NAMES["progs"].get(str(at))
-            if prog and not self.set_weapon_prog(wid, prog):
-                self.skip(f"weapon {v.id} {clean(m.name)}: no attack routine {prog} to copy")
-            elif not prog and at != v.props["atk_type"]:
-                self.skip(f"weapon {v.id} {clean(m.name)}: attack type {at:#x} has no PR routine; kept the PR's")
-            species = 0
-            if at in KILLERS:
-                ids = [k[2] for k in creatures(p["param1"]) if k[2]]
-                species = self.species_group(ids) if ids else 0
-                if not ids:
-                    self.skip(f"weapon {v.id} {clean(m.name)}: creature types {p['param1']:#x}: none the PR has")
-            if str(species) != weapons.rows[wid]["effective_species"]:
-                weapons.set(wid, "effective_species", species)
-            if at in NAMES["proc_types"] and p["param2"] and p["param3"]:
-                spell = self.ability_of_spell(p["param3"])
-                if spell is None:
-                    self.skip(f"weapon {v.id} {clean(m.name)}: proc spell {p['param3']:#x} has no PR ability")
-                    continue
-                self.set_weapon_proc(wid, self.proc_copy(spell, NAMES["proc_copy"], known), p["param2"])
+            if attack[0] != attack[1]:
+                self.port_weapon_attack(name, wid, cid, was, now, known)
+            self.port_weapon_numbers(name, wid, cid, was, now, used)
+            if was["magic sword"] != now["magic sword"]:
+                self.set_group_member("weapon_group", MAGIC_SWORDS, "weapon_id", wid, now["magic sword"])
+        self.port_weapon_rules()
+
+    def port_weapon_rules(self):
+        """What the PR does for a weapon by its item (BY_ITEM), and how many escapes two weapons count, where the mod has it
+        otherwise: combat.json's "weapon_rules", for the kit's plugin."""
+        plain = []
+        for v, m in zip(self.van.items(), self.mod.items()):
+            if v.kind != "weapon" or m.kind != "weapon":
+                continue
+            was, now = F5.weapon_fields(v.props), F5.weapon_fields(m.props)
+            own = BY_ITEM.get(v.id)
+            if own and was[own] != now[own]:
+                plain.append(self.idm.item_content(v.id))
+            for k in ("blocks", "first turn", "cycles"):
+                if now[k] and not was[k]:
+                    self.skip(f"weapon {v.id} {clean(m.name)}: {k}: the PR has that for other items only")
+        escapes = dict(F5.escapes_counted(self.mod.data) if self.escapes is None else self.escapes)
+        for weapon in [w for w, n in escapes.items() if n == "?"]:
+            self.skip(f"{weapon}: the mod counts escapes in a way of its own")
+            del escapes[weapon]
+        rules = {**({"plain": plain} if plain else {}), **({"escapes": escapes} if escapes else {})}
+        if rules:
+            self.combat_settings = {**(self.combat_settings or {}), "weapon_rules": rules}
+
+    def port_weapon_attack(self, name, wid, cid, was, now, known):
+        """What a weapon's blow does (port_weapon_effects), in the PR's battle data and its row."""
+        weapons, at = self.mm.table("weapon"), now["type"]
+        self.clear_weapon_specials(wid, cid)
+        prog = NAMES["progs"].get(str(at))
+        if prog and not self.set_weapon_prog(wid, prog):
+            self.skip(f"{name}: no attack routine {prog} to copy")
+        elif not prog and at != was["type"]:
+            self.skip(f"{name}: attack type {at:#x} has no PR routine; kept the PR's")
+        elif prog:
+            self.set_weapon_data(wid, data_a=now.get("hit", 0), **{k: now[f] for k, f in (("data_b", "strength"), ("data_c", "cost")) if f in now})
+        kinds = [k[2] for k in creatures(now.get("kind", 0))]
+        species = self.species_group(kinds) if kinds else 0
+        self.set_weapon(wid, effective_species=species, accuracy_rate=now.get("hit", SURE_HIT), critical_rate=now.get("crit", 0))
+        if was.get("element", 0) != now.get("element", 0):
+            self.set_weapon(wid, **self.weapon_element(now.get("element", 0)))
+        if now.get("status"):
+            self.skip(f"{name}: a status on its hits ({now['status chance']:#x}, {now['status']:#x}) isn't ported")
+        if now["command"]:
+            percent, command = now["command"]
+            ability = COMMAND_ABILITIES.get(command, command)
+            if ability not in self.gd.table("ability").rows:
+                self.skip(f"{name}: command {command} has no PR ability")
+            else:
+                self.set_weapon_command(cid, ability, percent)
+        elif now.get("chance") and now.get("spell"):
+            spell = self.ability_of_spell(now["spell"])
+            if spell is None:
+                self.skip(f"{name}: proc spell {now['spell']:#x} has no PR ability")
+            else:
+                self.set_weapon_proc(wid, self.proc_copy(spell, NAMES["proc_copy"], known), now["chance"])
+
+    def port_weapon_numbers(self, name, wid, cid, was, now, used):
+        """What a weapon gives whoever holds it: its stat bonuses or the elements it makes stronger (one byte is either), and
+        the spell it casts when used in battle, breaking or not. used: {PR spell: the copy of it a use casts}"""
+        if (was["stats"], was["raises"]) != (now["stats"], now["raises"]):
+            self.set_weapon(wid, **F5.gear_stats(now["stats"]))
+            self.set_raised_elements(cid, [int(ELEMENTS[b][0]) for b in sorted(ELEMENTS) if now["raises"] >> b & 1])
+        if was["use"] == now["use"]:
+            return
+        spell = None if now["use"] == F5.NO_USE else self.ability_of_spell(now["use"] & ~F5.BREAKS)
+        if spell is None and now["use"] != F5.NO_USE:
+            self.skip(f"{name}: item magic {now['use']:#x} has no PR ability")
+            return
+        self.set_weapon(wid, trigger_ability_id=0 if spell is None else self.proc_copy(spell, NAMES["use_copy"], used))
+        self.set_weapon_breaks(cid, spell is not None and bool(now["use"] & F5.BREAKS))
+
+    def set_weapon(self, wid, **columns):
+        """Those columns of a weapon's row that aren't so already."""
+        t = self.mm.table("weapon")
+        for col, value in columns.items():
+            if t[wid][col] != str(value):
+                t.set(wid, col, value)
+
+    def weapon_element(self, bits):
+        """The columns of a weapon's SNES elements: the first of them, and the group of them all."""
+        ids = [ELEMENTS[b][0] for b in sorted(ELEMENTS) if bits >> b & 1]
+        group = SM.GroupTable(self.mm.table("attribute_group"))._group({(a, "0", "None") for a in ids})
+        return {"attribute_id": ids[0] if ids else 0, "attribute_group_id": group}
 
     # --- chests -------------------------------------------------------------------------------------
     def chest_key(self, c):
