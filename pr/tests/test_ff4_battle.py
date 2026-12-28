@@ -97,6 +97,10 @@ class Vanilla(unittest.TestCase):
         self.assertEqual(made in got["boss_once"], bool(records[0x74][2] & 0x80))
         self.assertIn(self.port.spell_row(0x14), got["one_try"])                # Life-2: one hit
 
+    def test_helping_spells_can_fail(self):
+        FB.fallible(self.port)
+        self.assertEqual([int(self.port.mm.table("ability").rows[self.port.spell_row(s)]["accuracy_rate"]) for s in FB.HELPS], [50, 66, 66, 50, 50, 75])
+
     def test_a_battle_put_together_anew(self):
         monsters = self.port.van.monsters()
         got = FB.mixed(self.port, {0x1B9: {"monsters": [4, 6], "carries": 3, "strong": (3, 9, 0x10)}})[str(0x1B9 + 1)]

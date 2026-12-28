@@ -152,6 +152,19 @@ def evasion(port, copies, sure=SURE):
             "boss_once": sorted(row for row, slot in rows.items() if any(slot in r for r in sure) and records[slot][2] & 0x80)}
 
 
+HELPS = (0x04, 0x05, 0x06, 0x08, 0x09, 0x0A)            # Blink, Armor, Shell, Fast, Berserk, Wall: a hit rate of 100 in the remaster
+
+
+def fallible(port):
+    """The spells the remaster made certain get the hit rate of the ROM back (Armor and Shell have one try at theirs: 66 and
+    half the caster's mind). Not the copies that weapons and commands cast."""
+    records, table = attack_records(port.mod.data, port.mod.rip), port.mm.table("ability")
+    own = [(port.spell_row(slot), slot) for slot in HELPS] + [(row, slot) for (_, slot), row in getattr(port, "learned_ids", {}).items()]
+    for row, slot in own:
+        if row and slot in HELPS and int(table.rows[row]["accuracy_rate"]) == 100:
+            table.set(row, "accuracy_rate", records[slot][2] & 0x7F)
+
+
 FIGHT, DRAINS = 1, (13, 5, 100, 1)                    # the PR's plain blow; the function of a weapon that drains
 
 
@@ -335,6 +348,7 @@ def settings(port, rules):
         from ff4_battle_forms import autos
         result["ff4_battle"]["auto"] = autos(port, rows, rules["auto"])
     if rules.get("evasion"):
+        fallible(port)
         result["ff4_battle"].update(evasion(port, rows.copies, rules.get("sure_attacks", SURE)))
     if rules.get("blows"):
         result["ff4_battle"]["blows"], own = blows(port, rows)
