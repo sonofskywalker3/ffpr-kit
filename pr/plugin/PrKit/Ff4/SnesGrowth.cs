@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using HarmonyLib;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
 using Last.Battle.Function;
 using Last.Data;
 using Last.Management;
@@ -21,7 +22,7 @@ namespace PrKit.Ff4
             foreach (var (content, r) in SnesBattle.Rows("growth"))
                 items[content] = (SnesBattle.Texts(r, "stats"), SnesBattle.Number(r, "add", 1), SnesBattle.Number(r, "most", 255));
             if (items.Count == 0) return "none";
-            return $"{new HookGroup(h, typeof(SnesGrowth), "FF IV items that raise numbers").Add(typeof(PersistanceParameterFixedFunction), "UpdateParameter", postfix: nameof(Used_Postfix)).Add(typeof(OwnedItemClient), "UseFunction", postfix: nameof(Menu_Postfix)).Apply()}; {items.Count} items";
+            return $"{new HookGroup(h, typeof(SnesGrowth), "FF IV items that raise numbers").Add(typeof(PersistanceParameterFixedFunction), "UpdateParameter", postfix: nameof(Used_Postfix)).Add(typeof(OwnedItemClient), "UseFunction", postfix: nameof(Menu_Postfix), args: new[] { typeof(int), typeof(Il2CppStructArray<int>) }).Apply()}; {items.Count} items";
         }
 
         public static void Used_Postfix(PersistanceParameterFixedFunction __instance)
@@ -30,7 +31,7 @@ namespace PrKit.Ff4
             catch (Exception e) { Hooks.WarnOnce("ff4 item growth", e); }
         }
 
-        public static void Menu_Postfix(int contentId, Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<int> targetIds)
+        public static void Menu_Postfix(int contentId, Il2CppStructArray<int> targetIds)
         {
             try
             {
