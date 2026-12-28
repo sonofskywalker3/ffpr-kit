@@ -210,9 +210,8 @@ namespace PrKit.Ff4
 
         static void Cure(int id)
         {
-            var on = PartyRecords.Of(id)?.Parameter?.CurrentConditionList;
-            if (on == null) return;
-            foreach (int c in on.ToArray().Where(c => c != null).Select(c => c.ConditionType).ToList()) Character.RemoveCondition(id, c);
+            // the list itself: the command that removes one also looks for the person on the field, and fails without them
+            PartyRecords.Of(id)?.Parameter?.CurrentConditionList?.Clear();
         }
 
         // the names of the game's two records of one person are one message

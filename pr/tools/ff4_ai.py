@@ -215,6 +215,8 @@ def more(game, rows, species):
 def package(mod, van, idm, line_key, chars=None, port=None, species=None):
     """(snes_ai.json dict, PR monster ids whose SNES AI the mod changed). port: the porter, whose rows for the mod's own monsters
     and attacks count before the id map's; species: {creature bit: PR species}."""
+    import ff4_battle as FB
+    import ff4_helpers as HE
     t, vt = tables(mod, van), tables(van, van)
     game = F4.Game(mod)
     mm, vm = game.monsters(), F4.Game(van).monsters()
@@ -235,8 +237,7 @@ def package(mod, van, idm, line_key, chars=None, port=None, species=None):
                     cs = tt["cond_scripts"][rows[k]]
                     parts.append(cs)
                     parts += [tt["conds"][x] for x in cs[:-1] if x < len(tt["conds"])]
-                if rows[k + 1] < len(tt["actions"]):
-                    parts.append(tt["actions"][rows[k + 1]])
+                parts += [tt[name][rows[k + 1]] for name in ("actions", "actions_moon") if rows[k + 1] < len(tt[name])]
             return b"|".join(parts)
         if body(t, s) != body(vt, v.props["script"]) or body(t, c) != body(vt, v.props["counter"]) or t["cond_hp"] != vt["cond_hp"]:
             changed.append(pid)
@@ -247,11 +248,13 @@ def package(mod, van, idm, line_key, chars=None, port=None, species=None):
     ab = abilities(van, idm)
     if port:
         ab.update({slot: port.spell_row(slot) for slot in range(0xC0) if port.spell_row(slot)})
+    ab.update(HE.abilities(FB.attack_records(game.data, game.rip), ab, port))
     dialect = {
         "scripts": [r.hex() for r in t["scripts"]], "cond_scripts": [r.hex() for r in t["cond_scripts"]],
         "conds": [r.hex() for r in t["conds"]], "cond_hp": [int.from_bytes(r, "little") for r in t["cond_hp"]],
         "actions": [r.hex() for r in t["actions"]], "actions_moon": [r.hex() for r in t["actions_moon"]],
         "monsters": monsters, "abilities": {str(k): v for k, v in sorted(ab.items())},
+        "scenes": sorted(HE.SHOWS), "scene_over": HE.GONE,
         "nothing": NOTHING, "fight": FIGHT, "status": dict(STATUS),
         "lines": {str(n): line_key(n) for n in range(256)},
         "characters": {str(k): v for k, v in (chars or {}).items()},
@@ -285,7 +288,7 @@ def port(mod, van, idm, mm, name, log=print, porter=None):
 
 
 def moon_maps():
-    """PR map ids where FF IV's battles read the moon action table (Cave Bahamut, the Lunar Subterrane and Core:
+    """The remaster's own rooms (a mod's have other numbers: port_ff4.write_ai) where FF IV's battles read the moon action table (Cave Bahamut, the Lunar Subterrane and Core:
     SNES maps 256 + 0x5A-0x5C, 0x67-0x7E)."""
     al = E.alignment()
     snes = list(range(256 + 0x5A, 256 + 0x5D)) + list(range(256 + 0x67, 256 + 0x7F))

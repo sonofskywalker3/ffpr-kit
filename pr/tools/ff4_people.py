@@ -209,7 +209,7 @@ class Looks:
 
 class People:
     """The NPCs of a mod's maps. world: its ff4_ways.World; vanilla: the game's own ROM; rule: {"first": the first sprite
-    number that stands for somebody who is away, "away": [(event flag, sprite)]}, a mod's own (the k-th sprite of the rule is
+    number that stands for one of the party, "members": [(event flag, sprite)]}, a mod's own (the k-th sprite of the rule is
     the k-th of these whose flag is set, nobody when there are fewer); own: {sprite: file offset} of sprites it keeps elsewhere;
     looks: {sprite: {palette, or "*" in any: PR look}} for what the mod drew over a sprite."""
 
@@ -261,10 +261,10 @@ class People:
         return self._index[row]
 
     def bodies(self, person):
-        """[(sprite, palette, the number of the one away it is, or None)]: the pictures an NPC can have (-1: nobody is away)."""
+        """[(sprite, palette, the number of the member it is, or None)]: the pictures an NPC can have (-1: the party has fewer)."""
         if self.rule and self.rule["first"] <= person.sprite < self.rule["first"] + 0x10:
             return [(s, ("p", FS.PARTY_PALETTES[s]) if s < FS.PARTY else person.palette, k)
-                    for k, s in [*enumerate(s for _flag, s in self.rule["away"]), (-1, NOBODY)]]
+                    for k, s in [*enumerate(s for _flag, s in self.rule["members"]), (-1, NOBODY)]]
         return [(person.sprite, person.palette, None)]
 
     def place(self, maps, added, size):
@@ -290,7 +290,7 @@ class People:
         at = C.row_cell(r, p.x, p.y, anyway=True)
         dx, dy = at[0] - p.x, at[1] - p.y
         ground = self.ground(m, p.x, p.y) if p.wanders else None
-        for sprite, palette, away in self.bodies(p):
+        for sprite, palette, member in self.bodies(p):
             look = self.looks.of(sprite, palette)
             more, place, bit = {"facing": p.facing, "talks": self.talks(p.npc)}, (r["id"], r["name"], dx, dy), E.NPC_BIT + p.npc
             effect = look is not None and look[0] in self.looks.effects
@@ -307,8 +307,8 @@ class People:
                 more["off"] = True
             if ground is not None and len(ground) > 1 and "body" not in more:
                 more.update(speed=p.speed, ground=self.ground_row(ground, dx, dy))
-            if away is not None:
-                more.update(rank=p.sprite - self.rule["first"], away=away)
+            if member is not None:
+                more.update(rank=p.sprite - self.rule["first"], member=member)
             eid = added.add(m, p.slot, p.npc, p.x, p.y, place, r["entities"], r["triggers"],
                             0 if "body" in more else self.painted(sprite, palette, look, p.steps), bit, **more)
             if effect:          # what one sees of a fire; what one bumps into and speaks to is the spot
@@ -351,5 +351,5 @@ class People:
         """What the package tells the plugin beside its "added" rows."""
         out = {"grounds": self.grounds}
         if self.rule:
-            out["away"] = [flag for flag, _s in self.rule["away"]]
+            out["members"] = [flag for flag, _s in self.rule["members"]]
         return out
