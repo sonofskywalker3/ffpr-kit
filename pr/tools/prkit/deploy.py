@@ -248,6 +248,11 @@ def deploy(mod_id, pc=True, deck=True, full=False, build=True, dry_run=False, ou
             return 0
         return subprocess.run(cmd, cwd=PR).returncode
     d = Deployer(m, dry_run, out)
+    if deck and d.g.store:
+        out(f"[deploy] {d.g.install} is the Microsoft Store copy: not pushed to the Deck's Steam copy (their text groups differ)")
+        if not pc:
+            return 1
+        deck = False
     try:
         if pc:
             if build:
