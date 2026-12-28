@@ -17,6 +17,7 @@ namespace PrKit.Ff4
     //   blows             {monster: {"elements", "conditions"}}: what a monster's plain blow carries; "weak", "very_weak": elements a
     //                     blow finds it weak to though its row resists them (SnesFight)
     //   opposites         the elements that armor against one lays its wearer open to (SnesWards)
+    //   arms              what the held weapons, fists and a bow with its arrows add up to (SnesArms)
     //   sweeps            {ability: {...}}: the attacks on every monster at once
     //   monsters, mixed   how the monsters evade blows and spells; battles whose monsters are put together anew (SnesMonsters)
     //   swings            how many swings a hand shows (SnesSwings)
@@ -56,6 +57,7 @@ namespace PrKit.Ff4
                 Part("fight", () => SnesFight.Apply(h, data));
                 Part("spells", () => SnesSpells.Apply(h));
                 Part("wards", () => SnesWards.Apply(h));
+                Part("arms", () => SnesArms.Apply(h));
                 Part("monsters", () => SnesMonsters.Apply(h));
                 Part("swings", () => SnesSwings.Apply(h));
                 Part("acts", () => SnesActs.Apply(h));

@@ -104,6 +104,12 @@ class Vanilla(unittest.TestCase):
         with self.assertRaises(ValueError):
             FB.opposites(self.port)
 
+    def test_fists_add_what_the_rom_adds(self):
+        self.assertEqual(FB.arms(self.port), {"fists": [11], "fist_bonus": 2})
+        self.port.mod.data = self.rom[:0x19C9F] + bytes(9) + self.rom[0x19CA8:]
+        with self.assertRaises(ValueError):
+            FB.arms(self.port)
+
     def test_helping_spells_can_fail(self):
         FB.fallible(self.port)
         self.assertEqual([int(self.port.mm.table("ability").rows[self.port.spell_row(s)]["accuracy_rate"]) for s in FB.HELPS], [50, 66, 66, 50, 50, 75, 75, 80])
