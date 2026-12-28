@@ -64,9 +64,12 @@ namespace PrKit.Ff4
         static readonly Dictionary<IntPtr, int> struck = new Dictionary<IntPtr, int>();  // what the blow and its casts did so far
         static int together;
         static IntPtr repeated;      // the act that is itself the second one
+        static readonly Dictionary<IntPtr, HashSet<IntPtr>> aimed = new Dictionary<IntPtr, HashSet<IntPtr>>();    // whom everyone's last act was for
 
         public static string Apply(Harmony h)
         {
+            BattleActionEvents.Observe(h, act => { if (act.AttackUnitData != null) aimed[act.AttackUnitData.Pointer] = Targets(act).Select(u => u.Pointer).ToHashSet(); }, null);
+            BattleLifecycle.Entered += _ => aimed.Clear();
             if (SnesBattle.Part("acts") is not JsonElement acts) return "none";
             if (acts.TryGetProperty("casts", out var c))
             {
@@ -114,6 +117,9 @@ namespace PrKit.Ff4
             return $"{report}; {casts.Count} weapons cast after {castAfter.Count} acts, {ownHp.Count} spells of own HP, {prices.Count} prices, " +
                    $"{again.Count} twice, {(swaps ? instead.Count : 0)} swapped, {riders.Count} riders";
         }
+
+        // whom a fighter's last act was for; null when it has not acted
+        internal static HashSet<IntPtr> TargetsOf(BattleUnitData who) => who != null && aimed.TryGetValue(who.Pointer, out var at) ? at : null;
 
         static int AbilityOf(BattleActData act)
         {

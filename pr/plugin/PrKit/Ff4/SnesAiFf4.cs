@@ -564,18 +564,26 @@ namespace PrKit.Ff4
             return theirs ? (0xC2, known.Element) : known;
         }
 
+        // Only the first of the monsters an act struck is told its element: the SNES clears it once it is written (AddRetal)
+        bool First(SnesAiBattle b, SnesAiUnit self, SnesAiHit hit)
+        {
+            var struck = SnesActs.TargetsOf(hit.Attacker?.Pr);
+            return struck == null || !b.Monsters.Any(m => Seat(m) < Seat(self) && m.Pr != null && struck.Contains(m.Pr.Pointer));
+        }
+
         public SnesAiPlan Counter(SnesAiBattle b, SnesAiUnit self, SnesAiHit hit)
         {
             if (!monsters.TryGetValue(self.PrId, out var mon) || !runs.Contains(self.PrId)) return null;
             var me = M(b, self);
             // the hit goes on the record first (counters see "this attack")
             var (command, element) = Struck(hit);
+            if (!First(b, self, hit)) element = 0;
             if (command == 0)
             {
                 int last = me.Retal.Count - 1;
                 if (last >= 0 && me.Retal[last].Attacker is SnesAiUnit by && by.Party == hit.Attacker?.Party && by.Slot == hit.Attacker?.Slot)
                 {
-                    me.Retal[last] = (hit.Attacker, me.Retal[last].Command, me.Retal[last].Element | element);
+                    me.Retal[last] = (hit.Attacker, me.Retal[last].Command, element);
                     me.Damaged |= hit.Damaged;
                     return null;                    // the blow has had its answer
                 }
