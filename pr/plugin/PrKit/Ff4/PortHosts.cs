@@ -20,4 +20,16 @@ namespace PrKit
         partial void UpdateGameHosts() => Safe("ff4 battle", Ff4.SnesBattle.Update);
     }
 }
+
+namespace PrKit.Events
+{
+    public static partial class SnesEventRunner
+    {
+        static partial void EnableForGame(HarmonyLib.Harmony h, System.Func<bool> loaded)
+        {
+            Ff4.PartyMembers.Enable(h, loaded);
+            Ff4.StoryAgain.Enable(h, loaded);
+        }
+    }
+}
 #endif

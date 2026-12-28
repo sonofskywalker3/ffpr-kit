@@ -38,8 +38,12 @@ import ff4snes as F4  # noqa: E402
 
 SIZE = 32
 WALL = 0                # tile properties' first byte: no level lets the party on it
+DECK = 0                # the tileset of the airships' decks
+# vanilla's airship at a dock and over the underground: `alignment` has their rooms with a map of the deck alone
+DECKS = {195: (("Map_30171_11", -2, -3), ("Map_20011_22", 0, -3), ("Map_20300", -2, -3)), 198: (("Map_20310", -7, -3),)}
 SAVE, DAMAGE = 0x08, 0x01       # its bit for a save point; the second byte's for a floor that hurts
 FITS = .85              # a loosely aligned room teaches if this much of it is walkable where the map is
+REPEATS = .7            # and one nobody walks in if more of what the SNES repeats is the same (one cell off: under .7)
 HOT = 1.5               # water this much redder than blue is lava
 NEW, WET = 0x80, 0x100  # Rooms' tile numbers: a tile vanilla's tileset doesn't have; water of the second layer that shows
 PALETTES, PALETTES_LEN = 0x0A5E00, 33 * 128     # the maps' palettes (0x14DE00 in the SNES's addresses, 128 bytes each)
@@ -94,6 +98,15 @@ class Look:
             blocks = self.cell(a, b).reshape(4, 4, 4, 4, 3).astype(int).sum((1, 3)) // 16
             self._signatures[a, b] = tuple(int(v) for v in blocks.ravel())
         return self._signatures[a, b]
+
+
+def redrawn(mine, vans, dark=48):
+    """Whether a mod's tile is vanilla's, or vanilla's with something else in its darkness: a pattern in the rock around a
+    room. (Both: rows of RGBA.)"""
+    import numpy as np
+    other = np.abs(mine[..., :3].astype(int) - vans[..., :3]).max(-1) > 8
+    other |= (mine[..., 3] > 0) != (vans[..., 3] > 0)
+    return not other.any() or bool(vans[..., 3].any() and (vans[..., :3].max(-1)[other] <= dark).all())
 
 
 def raised(stack):
@@ -210,7 +223,7 @@ def drifts(props):
 
 class Rooms:
     """The maps of a ROM as cells: the tiles' numbers and looks. Vanilla's own (learned None), or a mod's as vanilla's
-    tiles: its tile n is the vanilla tile that looks the same and has the same properties (its own number first), else
+    tiles: its tile n is the vanilla tile that looks the same and has the same properties (its own number first; `redrawn`), else
     n + NEW; both looks in vanilla's colors (`look`), as the mod may give a place another palette (`seen`: its true
     colors). A cell of the second layer that shows water has + WET."""
 
@@ -255,23 +268,27 @@ class Rooms:
         """{the mod's tile: what it is called here}."""
         if not self.learned:
             return {n: n for n in range(128)}
-        look = ts, self.learned.palette(ts, None)
-        picture = lambda source, n: b"".join(part.tobytes() for part in source.tile(look, 0, n))  # noqa: E731
+        k = ts, self.learned.palette(ts, None)
+        own, van = (Look(lambda n, source=source: source.tile(k, 0, n)) for source in (self.plain, self.van.source))
+        kind = lambda look, props, n: (b"".join(part.tobytes() for part in look.tile(n)), props[n])  # noqa: E731
         mine, vans = self.maps.tile_props(ts), self.van.maps.tile_props(ts)
-        have = {}
+        have, saves = {}, [n for n in range(128) if vans[n][0] & SAVE]
         for n in range(128):
-            have.setdefault((picture(self.van.source, n), vans[n]), n)
+            have.setdefault(kind(van, vans, n), n)
         out = {}
         for n in range(128):
-            k = picture(self.plain, n), mine[n]
-            out[n] = n if k == (picture(self.van.source, n), vans[n]) else have.get(k, n + NEW)
+            if mine[n] == vans[n] and (mine[n][0] & SAVE or redrawn(own.pixels(n, None), van.pixels(n, None))):
+                out[n] = n
+            else:
+                out[n] = have.get(kind(own, mine, n), saves[0] if saves and mine[n][0] & SAVE else n + NEW)
         return out
 
     def scenery(self, m):
-        """The PR room that has the scenery behind map m as a picture, or None."""
+        """The PR room that has the scenery behind map m as a picture, or None. Behind an airship it is one even where the
+        SNES lets it lie still."""
         p = self.maps.props(m)
         far = self.learned.far if self.learned else self.far
-        return far.get((p[2] & 0x0F, p[8])) if p[8] and scrolls_apart(p) else None
+        return far.get((p[2] & 0x0F, p[8])) if p[8] and (scrolls_apart(p) or p[2] & 0x0F == DECK) else None
 
     far = {}
 
@@ -346,7 +363,12 @@ class RoomModel:
         if self.look.clear(a, b):
             return none, 0
         if b is None or not b & WET:
-            return super()._found(a, b, around, shape)
+            s, how = super()._found(a, b, around, shape)
+            if s and how == 40 and self.bare(a, b, s):
+                return none, 34
+            if s and not self.drawn(a, b) and not (all(map(self.flat, filter(None, s))) and (how < 30 or any(self.dark()))):
+                return self.dark(), 34
+            return self.lifted(s) if s and self.hides(a) else s, how
         if self.look.clear(a, None):
             return self.water or none, 0
         s, how = self._stack(a, b, around, shape, self.shows(a, b))
@@ -354,10 +376,60 @@ class RoomModel:
             return s, how
         return self.before_water(a) or super()._found(a, b, around, shape)
 
+    def bare(self, a, b, stack):
+        """Whether a tile that is mostly clear, before nothing (a spike's end), was taken for one that is there."""
+        clear = self.look.opened(a)
+        return (b is None or not self.drawn(b, None)) and len(clear) > 10 and len(clear - self._open(stack)) > 5
+
+    def _pictures(self):
+        """What a cell nothing is known of may look like: no water in a room without any."""
+        at, seen = self.LAYERS.index("BottomWater"), super()._pictures()
+        return seen if self.wet else [(sig, stack) for sig, stack in seen if not stack[at]]
+
+    def dark(self):
+        """What the remaster mostly has where the SNES is black in this tileset: nothing, or the plain tile of its rock. Any
+        other picture there is that one room's."""
+        if self.darkness is None:
+            none = (0,) * len(self.LAYERS)
+            black, plain = self.blacks(), collections.Counter()
+            for stack, n in black.items() if black[none] * 2 < sum(black.values()) else ():
+                stack = tuple(self.twin(ref) for ref in stack)
+                if any(stack) and self.twins_ok(stack) and all(map(self.flat, filter(None, stack))):
+                    plain[stack] += n
+            self.darkness = plain.most_common(1)[0][0] if plain else none
+        return self.darkness
+
+    def flat(self, ref):
+        """Whether a tile is of one color, near enough."""
+        if ref not in self.flats:
+            tile = self.tile_of(self.group, ref)
+            self.flats[ref] = tile is not None and float((tile[..., :3] * (tile[..., 3:] > 0)).std((0, 1)).max()) < 6
+        return self.flats[ref]
+
+    def hides(self, a):
+        """Whether who walks on the tile is behind all of it (a way through a wall): the SNES draws it over the sprites."""
+        if a not in self.hiding:
+            over = self.look.tile(a)[1] if self.walks.get(a, WALL) & 7 != WALL and not self.walks[a] & 4 else None
+            self.hiding[a] = over is not None and float((over[..., 3] > 0).mean()) > .9
+        return self.hiding[a]
+
+    def lifted(self, stack):
+        """The same picture with a whole tile of it over the walker's head."""
+        whole = [ref and not self._open((ref,), .9) for ref in stack]
+        b, _w, g, u, c = stack
+        wall, over = (g, [u, c]) if whole[2] else (b, [g, u, c])
+        over = [ref for ref in over if ref]
+        if whole[3] or whole[4] or not (whole[0] or whole[2]) or len(over) > 1:     # (two more pieces: they hide enough of them)
+            return stack
+        return wall, 0, 0, wall, over[0] if over else 0
+
     def shows(self, a, b, ok=None):
         """A tile of the first layer alone is water (falls) or not, whatever is around it: a ladder that crosses a river
         in the remaster's rooms is a dry ladder elsewhere."""
         ok = super().shows(a, b, ok)
+        if self.hides(a):
+            seen = ok
+            ok = lambda stack: not self._open(stack, .9) and seen(stack)       # noqa: E731
         if b is not None and b & WET:
             return ok
         at = self.LAYERS.index("BottomWater")
@@ -411,9 +483,11 @@ class Learned:
         self.SM, self.R = FM.use_ff4()
         self.van = Rooms(data)
         self.pairs, self.far = collections.defaultdict(list), {}
-        for m, rooms in sorted(E.alignment(twins=False).items()):
-            for _pid, r, dx, dy, aligned in rooms if m < FM.MAPS else ():
-                if r in self.SM.pr_tilemaps() and (aligned or self._fits(m, r, dx, dy)):
+        decks = {r for rooms in DECKS.values() for r, _dx, _dy in rooms}
+        aligned = {m: [row[1:] for row in rooms if row[1] not in decks] for m, rooms in E.alignment(twins=False).items() if m < FM.MAPS}
+        for m, rooms in sorted({**aligned, **{m: [(*row, True) for row in rooms] for m, rooms in DECKS.items()}}.items()):
+            for r, dx, dy, sure in rooms:
+                if r in self.SM.pr_tilemaps() and (sure or self._fits(m, r, dx, dy)):
                     self.pairs[m].append((r, dx, dy))
                     p = self.van.maps.props(m)
                     if p[8] and scrolls_apart(p) and any(lay["name"].startswith("Far") for lay in pictures_behind(self.R._cells(r)[1])):
@@ -423,12 +497,26 @@ class Learned:
         self.wet = self._water_tiles()
 
     def _fits(self, m, room, dx, dy):
+        """Whether a loosely aligned room is walkable where the map is; one of a scene nobody walks in (an airship's deck):
+        whether the cells the SNES repeats are the same there too."""
         ts, bg1, _bg2, _p = self.van.maps.map(m)
         tp, cells = self.van.maps.tile_props(ts), self.R._cells(room)[0]
         spots = self.R.active(cells, 1)
+        if not spots:
+            rows, back, _tp = self.van.cells(m)
+            drawn = collections.defaultdict(collections.Counter)
+            for x, y in self.shown(cells):
+                if 0 <= x - dx < SIZE and 0 <= y - dy < SIZE:
+                    drawn[rows[y - dy][x - dx], back and back[y - dy][x - dx]][cells[y][x][0]] += 1
+            again = [c for c in drawn.values() if sum(c.values()) > 1]
+            return sum(max(c.values()) for c in again) > REPEATS * sum(sum(c.values()) for c in again)
         same = sum(0 <= x - dx < SIZE and 0 <= y - dy < SIZE and (cells[y][x][1] == 0) == (tp[bg1[y - dy][x - dx] & 0x7F][0] & 7 != WALL)
                    for x, y in spots)
-        return len(spots) > 0 and same >= FITS * len(spots)
+        return same >= FITS * len(spots)
+
+    def shown(self, cells, border=1):
+        """The cells of a room that teach: snes_rooms.active, or where nobody walks all that show something."""
+        return self.R.active(cells, border) or {(x, y) for y, row in enumerate(cells) for x, (refs, _c) in enumerate(row) if any(refs)}
 
     def _water_tiles(self):
         """{tileset: its tile of the second layer that is water}: under most of the water the remaster drew."""
@@ -459,7 +547,7 @@ class Learned:
             for room, dx, dy in self.pairs.get(m, ()):
                 cells, _ = R._cells(room)
                 group, low = R.group_of(room), low_cells(room)
-                for x, y in R.active(cells):
+                for x, y in self.shown(cells, 2):
                     refs, coll = cells[y][x]
                     sx, sy = x - dx, y - dy
                     if not (0 <= sx < SIZE and 0 <= sy < SIZE) or not any(refs):
@@ -487,14 +575,36 @@ class Learned:
         """snes_rooms.Model with RoomModel's ways; its `water`: the stack a cell of nothing but water has in this group."""
         kind = type("Model", (RoomModel, self.R.Model), {"LAYERS": self.R.LAYERS})
         mdl, at = kind(tiers, self.tiles(None), group, exclude, None, look), self.R.LAYERS.index(self.R.WATER[0])
-        mdl.watery, mdl.known = {}, {}
+        mdl.watery, mdl.known, mdl.hiding, mdl.walks, mdl.flats, mdl.tile_of = {}, {}, {}, {}, {}, self._tile
+        mdl.darkness, mdl.blacks, mdl.wet = None, collections.Counter, True
         mdl.water = next((st for st in self._waters_whole() if mdl.ok(st)), None) if group else None
         return mdl
 
     @functools.lru_cache(maxsize=None)
+    def _blacks(self, m):
+        """The remaster's stacks where vanilla's map m is black, and how many cells have them."""
+        out, (bg1, bg2, _tp) = collections.Counter(), self.van.cells(m)
+        drawn = self.R.Model([], self.tiles(None), None, None, None, self.van.look(m)).drawn
+        for room, dx, dy in self.pairs[m]:
+            cells, low = self.R._cells(room)[0], low_cells(room)
+            for x, y in self.shown(cells):
+                if 0 <= x - dx < SIZE and 0 <= y - dy < SIZE:
+                    a, b = bg1[y - dy][x - dx], bg2[y - dy][x - dx] if bg2 else None
+                    if not drawn(a, b):
+                        refs = raised(cells[y][x][0]) if (x, y) in low else cells[y][x][0]
+                        out[tuple(self.R._learned(ref, self.R.group_of(room)) for ref in refs)] += 1
+        return out
+
+    def _tile(self, group, ref):
+        """A tile's pixels, rows of RGBA, or None where a group has no picture of its atlas."""
+        import numpy as np
+        w, h, px = self.R.group_atlas(group, ref[0]) or (0, 0, b"")
+        n, cols = ref[1] & ~self.R.FLIPS, w // 16
+        return np.frombuffer(px, np.uint8).reshape(h, w, 4)[::-1][n // cols * 16:, n % cols * 16:][:16, :16] if w else None
+
+    @functools.lru_cache(maxsize=None)
     def _waters_whole(self):
         """The remaster's stacks of nothing but water, the bed under it and the whole mask, the most used first."""
-        import numpy as np
         at, count = self.R.LAYERS.index(self.R.WATER[0]), collections.Counter()
         for room in sorted({r for rows in self.pairs.values() for r, _dx, _dy in rows}):
             group = self.R.group_of(room)
@@ -502,13 +612,9 @@ class Learned:
                 count.update((group, refs) for refs, _c in row if refs[at] and refs[0] and not any(refs[at + 1:]))
 
         def whole(group, ref):
-            w, h, px = self.R.group_atlas(group, ref[0]) or (0, 0, b"")
-            if not w:
-                return False
-            n = ref[1] & ~self.R.FLIPS
-            rows = np.frombuffer(px, np.uint8).reshape(h, w, 4)[::-1]
-            tile = rows[n // (w // 16) * 16:, n % (w // 16) * 16:][:16, :16].reshape(-1, 4)
-            return tile[:, 3].min() > 250 and tile[:, 2].min() > 60 and tile[:, :2].max() < 60     # (red: a shore, green: falls)
+            tile = self._tile(group, ref)
+            return tile is not None and tile[..., 3].min() > 250 and tile[..., 2].min() > 60 and \
+                tile[..., :2].max() < 60     # (red: a shore, green: falls)
         out = collections.Counter()
         for (group, refs), n in count.items():
             if whole(group, refs[at]):
@@ -535,12 +641,17 @@ class Learned:
         if held_out is not None:
             own = self.own(held_out)
             exclude = {None: own, **{k: own for k, _ in tiers}}
-        bg1, bg2, _tp = rooms.cells(m)
+        bg1, bg2, tp = rooms.cells(m)
         look = rooms.look(m)
         if group is None:
             found = [g for _k, t in tiers for g in R.groups_by_cells(t.groups)] or list(self.tiles(None).groups)
             group = max(dict.fromkeys(found), key=lambda g: self.fit(tiers, look, bg1, bg2, g, exclude))
-        return self._model(tiers, group, exclude, look)
+        mdl = self._model(tiers, group, exclude, look)
+        mdl.walks = {n: tp[n][0] for row in bg1 for n in row}
+        mdl.wet = any(v & WET for row in bg2 or () for v in row)
+        mdl.blacks = lambda: sum((self._blacks(v) for v in self.pairs if v != held_out and self.van.key(v)[0] == ts),
+                                 collections.Counter())
+        return mdl
 
     def fit(self, tiers, look, bg1, bg2, group, exclude):
         """How many of a room's cells `group`'s atlases can draw from a cell known to look the same."""
@@ -714,7 +825,7 @@ def evaluate(learned, maps=None):
         mdl = learned.model(van, m, group=R.group_of(room), held_out=m)
         bg1, bg2, tp = van.cells(m)
         cells, _ = R._cells(room)
-        inside = [(x, y, x - dx, y - dy) for x, y in sorted(R.active(cells, 1)) if 0 <= x - dx < SIZE and 0 <= y - dy < SIZE]
+        inside = [(x, y, x - dx, y - dy) for x, y in sorted(learned.shown(cells)) if 0 <= x - dx < SIZE and 0 <= y - dy < SIZE]
         used = collections.defaultdict(set)
         for x, y, sx, sy in inside:
             used[bg1[sy][sx], bg2[sy][sx] if bg2 else None].add(raised(cells[y][x][0]) if (x, y) in low else cells[y][x][0])

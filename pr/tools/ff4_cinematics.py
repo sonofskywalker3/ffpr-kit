@@ -96,6 +96,7 @@ PICTURES = {
     0x35: [P("sc_e_0074_7", after=True, name="sn_e_0074_7b")],
     0x37: [P("sc_e_0074_7", upto=True)],
     0x38: [P("sc_e_0074_19", upto=True, drop=(5, 2, 1))],
+    0x39: [P("sc_e_0074_21")],
     0x3B: [P("sc_e_0053_1")],
     0x40: [P("sc_e_0072_2")],
 }
@@ -111,8 +112,9 @@ FADES_OUT = {0x2C}                      # ends black, though the remaster's scen
 # a scene's commands that are the remaster's story, not the picture
 STORY = {"StopBGM", "PlayBGM", "PauseBGM", "ReplayBgm", "SyncBGM", "SetFlag", "ResetFlag", "AutoSave", "ChangeScript", "RemoveCondition",
          "RecoveryHP", "RecoveryMP", "RemoveTelepoCache", "Msg", "MsgFunfare", "Select", "GetItem", "RemoveItem", "SetVehicle", "LoseVehicle",
-         "OnTheVehicle", "HideMob", "RestoreMob", "PlayEnvSe", "StopEnvSe", "ChangeMap"}
-SHOWN_CALLS = ("リヴァイアサンの渦", "魔導船の渦", "エピローグメッセージ", "プロローグメッセージ", "ミシディアの伝承メッセージ", "キー入力待ち")
+         "OnTheVehicle", "HideMob", "RestoreMob", "PlayEnvSe", "StopEnvSe", "ChangeMap", "SetEventSkipMode", "OpenSaveWindow", "GoToTitle"}
+SHOWN_CALLS = ("リヴァイアサンの渦", "魔導船の渦", "エピローグメッセージ", "プロローグメッセージ", "ミシディアの伝承メッセージ", "キー入力待ち",
+               "スタッフロール", "エンディング：謝辞")
 
 # --- effects of the remaster's in the event's own room -----------------------------------------------------------------
 FIRST_EFFECT = 6100                     # their entity ids there
@@ -690,6 +692,11 @@ class Scenes:
             have = ops.get(pos, {})
             ops[pos] = {**have, **row, "ops": have.get("ops", []) + row.get("ops", [])}
         return len(mine)
+
+    @staticmethod
+    def own():
+        """What a new game begins without: (the port's own story bits, the remaster's vehicles)."""
+        return (ON_MOON, SHIP, WRECK), sorted({*RIDES.values(), WHALE_MOON})
 
     def scene_row(self, cuts, ops=(), **more):
         return {"ops": list(ops), "scenes": cuts, **({"lit": True} if self.lit.get(cuts[-1]["script"]) else {}), **more}
