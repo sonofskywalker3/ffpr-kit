@@ -106,7 +106,7 @@ namespace PrKit.Ff4
         // the caster's mind for this spell, and how surely it hits
         internal static int Mind(CalcControllerProvider calc) =>
             calc.userCharaData == null ? calc.attack.ConfirmedMagic()
-            : calc.ability.TypeId == (int)AbilityType.White ? calc.attack.ConfirmedSpirit() : calc.attack.ConfirmedIntelligence();
+            : calc.ability.TypeId == (int)AbilityType.White && !SnesMonsters.ByWisdom(calc.ability.Id) ? calc.attack.ConfirmedSpirit() : calc.attack.ConfirmedIntelligence();
 
         static int Rate(CalcControllerProvider calc)
         {

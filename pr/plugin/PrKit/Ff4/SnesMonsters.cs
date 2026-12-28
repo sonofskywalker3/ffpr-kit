@@ -19,6 +19,7 @@ namespace PrKit.Ff4
     //   "one_try": [ability..]        spells with one hit: a monster tries once to evade them, however often it could
     //   "sure_spells": [ability..]    one hit of these always lands (the monsters' own attacks are such)
     //   "boss_once": [ability..]      and no more than that one on a boss
+    //   "by_wisdom": [ability..]      white magic by its row, but the caster's wisdom says how it hits (SnesSpells)
     //   "mixed": {"<monster party>": {"scripts": [n..], "counters": [n..], "carries": [[content x4]..], "strong": [3, 9, [times, rate, base]]}}
     //        a battle whose monsters are put together anew each time: a script and a counter script (the port's AI knows
     //        them by number), what can be stolen (nothing is left behind), and 3 times in 9 one of attack, defence and magic
@@ -40,7 +41,7 @@ namespace PrKit.Ff4
         static readonly Dictionary<int, int[]> rows = new Dictionary<int, int[]>();
         static readonly Dictionary<IntPtr, Monster> now = new Dictionary<IntPtr, Monster>();
         static readonly List<Action> after = new List<Action>();
-        static HashSet<int> oneTry = new HashSet<int>(), sure = new HashSet<int>(), bossOnce = new HashSet<int>();
+        static HashSet<int> oneTry = new HashSet<int>(), sure = new HashSet<int>(), bossOnce = new HashSet<int>(), byWisdom = new HashSet<int>();
         static Dictionary<int, JsonElement> mixed = new Dictionary<int, JsonElement>();
 
         public static string Apply(Harmony h)
@@ -50,6 +51,7 @@ namespace PrKit.Ff4
             oneTry = SnesBattle.NumberList("one_try").ToHashSet();
             sure = SnesBattle.NumberList("sure_spells").ToHashSet();
             bossOnce = SnesBattle.NumberList("boss_once").ToHashSet();
+            byWisdom = SnesBattle.NumberList("by_wisdom").ToHashSet();
             mixed = SnesBattle.Rows("mixed");
             if (rows.Count == 0) return "the game's own (no evasion)";
             var report = new HookGroup(h, typeof(SnesMonsters), "FF IV SNES monsters")
@@ -177,6 +179,7 @@ namespace PrKit.Ff4
         internal static bool IsHero(CharacterParameterBase p) => SnesBattle.UnitOf(p) is BattleUnitData u && u.TryCast<BattleEnemyData>() == null;
 
         internal static bool OneTry(int ability) => oneTry.Contains(ability);
+        internal static bool ByWisdom(int ability) => byWisdom.Contains(ability);
 
         // by how many the game divided the damage: not where the spell always strikes all (range 2 and 4)
         internal static int Shares(CalcControllerProvider calc) => calc.ability?.BattleRengeId is 2 or 4 ? 1 : Math.Max(1, calc.numTarget);
