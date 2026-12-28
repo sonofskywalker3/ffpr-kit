@@ -841,7 +841,8 @@ namespace PrKit.Events
         static readonly HashSet<(int Visit, int X, int Y)> opened = new HashSet<(int, int, int)>();
         internal static readonly List<string> ShutDoors = new List<string>();     // doors whose script left them shut (a walker case says so)
 
-        // the first room cell of a door (two cells high, `door` its upper one on the SNES map) that something still stands on
+        // the first room cell of a door (two cells high, `door` its upper one on the SNES map) that something still stands on;
+        // the party's own cell isn't: scenes open the door it comes out of
         static (int X, int Y)? Barred((int X, int Y) door)
         {
             var fc = FieldMaps.Controller;
@@ -849,6 +850,7 @@ namespace PrKit.Events
             for (int k = 0; k < 2; k++)
             {
                 var at = room.Cell(door.X, door.Y);
+                if (SnesEventRunner.PlayerCell() is { } party && party.X == at.X && party.Y == at.Y + k) continue;
                 if (!SnesEventRunner.Walkable(fc, fc.player, at.X, at.Y + k)) return (at.X, at.Y + k);
             }
             return null;
