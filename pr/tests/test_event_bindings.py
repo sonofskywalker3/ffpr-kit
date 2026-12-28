@@ -47,13 +47,13 @@ def source_rom(directory, gil=None, npc_x=None):
         for m in range(25, tables.maps + 2):
             image[tables.npc_ptrs + 2 * m] = 9
         image[tables.npc_data:tables.npc_data + 9] = bytes([0x70, 0, 0, 0, npc_x, 42, 6, 0, 0])
-        image[0xA0070:0xA0074] = bytes([0x85, 8, 0, 0xFE])
+        image[0xA0070:0xA0074] = bytes([0x85, 100, 0, 0xFE])
     if gil is not None:
-        image[0xA0040:0xA0044] = bytes([0x85, 5, 0, 0xFE])
+        image[0xA0040:0xA0044] = bytes([0x85, 80, 0, 0xFE])
         # Warp into a different PR room and back. The gil command runs in the second continuation.
         image[0xA0050:0xA0060] = bytes([0x6B, 26, 0, 44, 13, 0, 0x6B, 24, 0, 46, 47, 0,
                                        0x85, gil, 0, 0xFE])
-        image[0xA0060:0xA0064] = bytes([0x85, 9, 0, 0xFE])
+        image[0xA0060:0xA0064] = bytes([0x85, 150, 0, 0xFE])
     path = directory / f"source-{gil}-{npc_x}.sfc"
     path.write_bytes(image)
     return E.Rom(path, E.US_DIALECT, tables=tables)
@@ -130,7 +130,7 @@ class Bindings(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
-        self.base, self.rom = source_rom(self.root), source_rom(self.root, 23)
+        self.base, self.rom = source_rom(self.root), source_rom(self.root, 200)
         self.program = B.E.Program(self.rom).walk_all()
         self.inventory = json.loads(json.dumps(B.EP.inventory(self.base, self.rom)))
         self.game = vanilla_fixture(self.root / "vanilla")
@@ -190,7 +190,8 @@ class Bindings(unittest.TestCase):
                 warp = next(op["operands"] for op in script["Mnemonics"] if op["mnemonic"] == "ChangeMap")
                 self.assertEqual(warp["iValues"][:2], [map_rows[room][0], 1])
                 self.assertEqual(warp["sValues"][0], continuation)
-            self.assertTrue(any(op["mnemonic"] == "RemoveGil" and op["operands"]["iValues"][0] == 23
+            paid = B.T.P.gil_group(dict(B.T.P.Table("product").rows), dict(B.T.P.Table("product_group").rows), 200)[0]
+            self.assertTrue(any(op["mnemonic"] == "RemoveGil" and op["operands"]["iValues"][0] == paid
                                 for op in last["Mnemonics"]))
             linked = B.read_json(mod.out.joinpath(*index.path(SOURCE, native)))
             self.assertEqual(linked["SystemFlag"], native_script["SystemFlag"])

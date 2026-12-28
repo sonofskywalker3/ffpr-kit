@@ -64,6 +64,7 @@ static class Program
         Test("event scenes and vehicles by the story", SceneChecks.ByTheStory);
         Test("where Teleport returns to on a world map, and its place in the save", WorldReturnSpot);
         Test("event VM: the bits the game clears itself at a step and a map load", EventVmOwnClears);
+        Test("event VM: a leap makes the object's next step two cells long", EventVmLeap);
         Test("event VM: an offer, a table by who is fit, amounts, words, a trigger's own writes", EventVmCommands);
         Test("event VM: where 'no' goes on, a lost battle, a black screen, operands by the map", EventVmFf4);
         Test("event VM: tells which events begin", EventVmBegan);
@@ -103,6 +104,8 @@ static class Program
         Test("multiworld: a port's places (taken, closed, given by the plugin) and a save's record", MultiworldChecks.Room_Places);
         Test("multiworld: a session (offline checks, busy game, older save, goal)", MultiworldChecks.Session);
         Test("multiworld: the web host's room page", MultiworldChecks.WebRoom);
+        Test("PR scripts: the view goes with the party", PrScriptChecks.View);
+        Test("PR scripts: a block before all that gathered", PrScriptChecks.First);
         Test("battle ledger: the ring keeps the newest rows", LedgerChecks.Ring);
         Test("battle ledger: CSV cells, columns and notes", LedgerChecks.Csv);
         Test("bug report: zip names, the file plan, a log's tail", LedgerChecks.BundlePlan);
@@ -621,6 +624,46 @@ static class Program
            string.Join(" ", Run(@"""step_clears"":[508,509],""load_clears"":[497,509],")), "FF V's clears");
         // a game with none (FF IV, FF VI): every bit stays as the event left it
         Eq("+1FC +1FD +1F1 +188 188,1F1,1FC,1FD", string.Join(" ", Run("")), "no clears");
+    }
+
+    // a host that keeps the steps it was given: object, direction, cells
+    sealed class StepHost : PrKit.Events.ISnesEventHost
+    {
+        public readonly List<string> Steps = new List<string>();
+        public PrKit.Events.SnesEventWait Run(PrKit.Events.SnesEventVm vm, PrKit.Events.SnesEventInstr ins)
+        {
+            foreach (var a in ins.Actions ?? Array.Empty<PrKit.Events.SnesEventAction>())
+                if (a.Name == "move") Steps.Add($"{ins.Object:X2}:{a.Args[0]}x{a.Args[1]}");
+            return null;
+        }
+        public int CaseWord(PrKit.Events.SnesEventVm vm, PrKit.Events.SnesEventInstr ins) => 0;
+    }
+
+    // a leap makes the same object's next step, and only that one, two cells long
+    static void EventVmLeap()
+    {
+        using var dd = System.Text.Json.JsonDocument.Parse(@"{""game"":""t"",""bit_count"":256,
+            ""queue"":{""first"":-1,""last"":-1,""party_first"":32,""camera"":-1,""npc_first"":0},
+            ""byte_actions"":{""first"":0,""last"":111,""obj_shift"":8,""action_mask"":255,""obj_add"":32,
+                ""tables"":{""default"":[[],[""move"",0,1],[""move"",1,1],[""move"",2,1],[""move"",3,1],[""pose"",5],[""leap""]]}},
+            ""operand_actions"":{""first"":128,""last"":159,""obj_add"":0},
+            ""ops"":{""FF"":{""name"":""end"",""flow"":""end"",""cls"":"""",""prim"":""return"",""size"":1,""args"":[]}}}");
+        // the party: leap, up, up; object 1: leap; the party: right; object 1: down, down; the party ends on a leap
+        string code = Convert.ToBase64String(Convert.FromHexString("06010181060281038103" + "06FF"));
+        using var pd = System.Text.Json.JsonDocument.Parse("{\"code\":\"" + code + "\",\"entries\":{},\"maps\":{}}");
+        var dialect = PrKit.Events.SnesEventDialect.Parse(dd.RootElement);
+        var host = new StepHost();
+        var vm = new PrKit.Events.SnesEventVm(dialect, PrKit.Events.SnesEventPackage.Parse(pd.RootElement),
+                                              new PrKit.Events.SnesEventState(dialect.BitCount, dialect.WordCount), host);
+        for (int run = 0; run < 2; run++)
+        {
+            host.Steps.Clear();
+            vm.Start(0);
+            for (int i = 0; i < 100 && vm.Running; i++) vm.Tick();
+            if (vm.Running || vm.Error != null) throw new Exception("the event did not end: " + vm.Error);
+            // the second run too: a leap an event ended on is not kept for the next
+            Eq("20:0x2 20:0x1 20:1x1 01:2x2 01:2x1", string.Join(" ", host.Steps), "run " + run);
+        }
     }
 
     // a host that answers quantities from a table and records what it was asked to do

@@ -84,6 +84,10 @@ namespace PrKit.Events
         // the same entity, or a place in the party that may be that character
         static bool MayBe(int a, int b) => a == b || a < 0 && b < 0 && (a <= PartyPlace) != (b <= PartyPlace);
 
+        // the scripts' entity for what the screen shows: it starts where the party stands and moves like a figure. The
+        // remaster's own scenes give it the party's steps; without them the party walks off the screen.
+        public const int View = 0;
+
         // who still walks arrives
         void Arrive()
         {
@@ -96,29 +100,54 @@ namespace PrKit.Events
         // and goes on at once when not `wait` (an SNES queue without its wait bit): ExecPuppet's first operand (Call's
         // second one does nothing). Everybody has a track of their own, as SetPuppet fails on one in use, and whoever
         // may still walk arrives before their next order. A waited block waits for everybody.
-        public void Puppet(int entity, List<Op> body, bool wait, string comment = "")
+        // `view`: what the view (entity 0) does meanwhile, on a track of its own
+        public void Puppet(int entity, List<Op> body, bool wait, string comment = "", List<Op> view = null)
         {
-            if (body == null || body.Count == 0) return;
+            var parts = new List<(int Entity, List<Op> Body)>();
+            if (body?.Count > 0) parts.Add((entity, body));
+            if (view?.Count > 0) parts.Add((View, view));
+            if (parts.Count == 0) return;
+            foreach (var part in parts) Track(part.Entity);
+            string name = $"Puppet_{++puppets:0000}";
+            var block = new List<Op> { Make("Nop", kind: 2, label: name) };
+            for (int k = 0; k < parts.Count; k++)
+                block.Add(Make("SetPuppet", new object[] { tracks[parts[k].Entity], parts[k].Entity, $"@{name}_{k}" }, kind: 2));
+            block.Add(Make("ExecPuppet", new object[] { wait ? 0 : 1 }, kind: 2));
+            block.Add(Make("Return", kind: 2));
+            for (int k = 0; k < parts.Count; k++)
+            {
+                block.Add(Make("Nop", kind: 2, label: $"{name}_{k}"));
+                foreach (var o in parts[k].Body) { o.Kind = 2; block.Add(o); }
+                block.Add(Make("Exit", kind: 2));
+            }
+            blocks.Add((name, block));
+            main.Add(Make("Call", new object[] { "@" + name }, comment: comment));
+            if (wait) walking.Clear();
+            else foreach (var part in parts) walking.Add(part.Entity);
+        }
+
+        // the entity's track for its next order: who may still play on it, or be that entity, arrives first
+        void Track(int entity)
+        {
             foreach (int e in walking)
                 if (MayBe(e, entity)) { Arrive(); break; }
             if (!tracks.TryGetValue(entity, out int track)) tracks[entity] = track = tracks.Count % Tracks;
             foreach (int e in walking)
                 if (tracks[e] == track) { Arrive(); break; }
-            string name = $"Puppet_{++puppets:0000}";
-            var block = new List<Op>
-            {
-                Make("Nop", kind: 2, label: name),
-                Make("SetPuppet", new object[] { track, entity, $"@{name}_0" }, kind: 2),
-                Make("ExecPuppet", new object[] { wait ? 0 : 1 }, kind: 2),
-                Make("Return", kind: 2),
-                Make("Nop", kind: 2, label: name + "_0"),
-            };
-            foreach (var o in body) { o.Kind = 2; block.Add(o); }
-            block.Add(Make("Exit", kind: 2));
-            blocks.Add((name, block));
-            main.Add(Make("Call", new object[] { "@" + name }, comment: comment));
-            if (wait) walking.Clear();
-            else walking.Add(entity);
+        }
+
+        // a puppet block before all that gathered: nobody walks yet there, and who walks at the end still does
+        public void First(int entity, List<Op> body)
+        {
+            var still = new List<int>(walking);
+            int n = main.Count;
+            walking.Clear();
+            Puppet(entity, body, true);
+            walking.UnionWith(still);
+            if (main.Count == n) return;
+            var call = main[n];
+            main.RemoveAt(n);
+            main.Insert(0, call);
         }
 
         // ops made elsewhere (a package's per-command PR ops): copied in, their own blocks' labels made unique here
