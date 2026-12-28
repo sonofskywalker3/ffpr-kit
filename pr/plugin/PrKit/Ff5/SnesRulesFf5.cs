@@ -41,12 +41,13 @@ namespace PrKit.Ff5
         const int BareHand = 59;                      // what the game has in an empty hand
         const int Shirahadori = 339, Barehanded = 333, TwoHanded = 334, Pharmacology = 336;
 
-        // the remaster's conditions, the ROM's bits. A row of conditions for each bit the ROM may set
+        // the remaster's conditions, the ROM's bits, and the row of conditions for a bit a blow may set (none for Dead: that is HP
+        // here). Images aren't among them: the remaster lets a blow through one when it uses the answer, and takes the image away
         static readonly (ConditionType Type, int At, int Bit, int Row)[] states =
         {
             (ConditionType.Blind, B.Status1, B.Blind, 9), (ConditionType.Zombie, B.Status1, B.Zombie, 38), (ConditionType.Poison, B.Status1, B.Poison, 10),
             (ConditionType.Leviteto, B.Status1, B.Float, 19), (ConditionType.Child, B.Status1, B.Mini, 13), (ConditionType.Frog, B.Status1, B.Toad, 14),
-            (ConditionType.Mineralization, B.Status1, B.Stone, 11), (ConditionType.UnableFight, B.Status1, B.Dead, 5),
+            (ConditionType.Mineralization, B.Status1, B.Stone, 11), (ConditionType.UnableFight, B.Status1, B.Dead, 0),
             (ConditionType.Silence, B.Status2, B.Mute, 6), (ConditionType.Bersak, B.Status2, B.Berserk, 20), (ConditionType.Confusion, B.Status2, B.Charm, 12),
             (ConditionType.Paralysis, B.Status2, B.Paralyze, 8), (ConditionType.Sleep, B.Status2, B.Sleep, 7), (ConditionType.Aging, B.Status2, B.Old, 37),
             (ConditionType.Regeneration, B.Status3, B.Regen, 22), (ConditionType.Slow, B.Status3, B.Slow, 27), (ConditionType.Heist, B.Status3, B.Haste, 23),
@@ -233,15 +234,9 @@ namespace PrKit.Ff5
                 if (x.Value == 1 && proofs.TryGetValue(x.Key, out var proof)) f[proof.At] |= (byte)proof.Bit;
             foreach (int kind in p.ConfirmedRaceList())
                 if (kind > 0 && Array.IndexOf(species, kind) is var bit and >= 0) f[B.Kind] |= (byte)(1 << bit);
-            int images = 0;
             foreach (var c in p.CurrentConditionList)
-            {
-                if (c == null) continue;
-                var type = (ConditionType)c.ConditionType;
-                if (type == ConditionType.Blink) images++;
-                foreach (var s in states) if (s.Type == type) f[s.At] |= (byte)s.Bit;
-            }
-            f[B.Status2] |= (byte)Math.Min(images, B.Images);
+                foreach (var s in states)
+                    if (c != null && s.Type == (ConditionType)c.ConditionType) f[s.At] |= (byte)s.Bit;
             if (own == null) Monster(f, p, unit, out place);
             else Member(f, own, unit, out place);
             return f;
@@ -368,7 +363,7 @@ namespace PrKit.Ff5
         {
             var all = new Il2CppSystem.Collections.Generic.List<Condition>();
             foreach (var s in states)
-                if (s.Row > 0 && s.Bit != B.Dead && (after[s.At] & ~before[s.At] & s.Bit) != 0 && MasterManager.Instance.GetData<Condition>(s.Row) is { } c) all.Add(c);
+                if (s.Row > 0 && (after[s.At] & ~before[s.At] & s.Bit) != 0 && MasterManager.Instance.GetData<Condition>(s.Row) is { } c) all.Add(c);
             return all;
         }
 
