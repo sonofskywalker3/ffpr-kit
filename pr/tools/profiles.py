@@ -59,6 +59,9 @@ class Profile:
     # way, and snes_spell_effects.plugin_rules has what the PR has no function for (the plugin's PrKit.Ff6.SpellEffects).
     # None: the vanilla meaning of the bytes, taken piece by piece from the templates (port_spells.effect_fields)
     effect_routines = None
+    # True: the mod's plugin data has port_spells.plugin_rules() under "spell_effects" and its plugin applies them
+    # (PrKit.Ff6.SpellEffects): what a spell does that no row can hold. Without it such a spell is a miss of the port's
+    spell_effect_rules = False
     # the spell slots whose fractions of HP take the target's current HP, when the mod's code has a list and the rest
     # take its max HP; None: all current, as vanilla (read with effect_routines)
     current_hp_fractions = None
