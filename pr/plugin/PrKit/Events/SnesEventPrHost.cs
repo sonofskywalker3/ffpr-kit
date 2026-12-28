@@ -1013,6 +1013,10 @@ namespace PrKit.Events
         // which of a battle group's two formations, and the VM's random jumps: one generator for the whole game
         public readonly System.Random Rng = new System.Random();
 
+        // what a battle's own commands before it (Pack.Before: a party of its own) changed for the fight is put back here, as the
+        // battle is left and before the field is shown
+        public static Action FightOver;
+
         // --- battle: the scene so far plays, then EncountBoss with the pack's PR monster party; back on the field
         // the wait's Value says lost (1) or won (0) for the VM's battle-lost bit
         SnesEventWait Battle(SnesEventVm vm, SnesEventInstr ins)
@@ -1023,6 +1027,7 @@ namespace PrKit.Events
                 Note($"battle pack {pack} (no PR party)");
                 return null;
             }
+            if (pp.Before is { } before) Raw(vm, before, $"SNES battle {pack}");
             int party = pp.Choose(Rng);
             int stage = 0, frame = 0;
             bool lost = false;
@@ -1061,6 +1066,7 @@ namespace PrKit.Events
                             return false;
                         }
                         stage = 3; frame = 0;
+                        FightOver?.Invoke();
                         return false;
                     default:
                         // back on the field (its room is loaded again and shown), its own fade-in over and its scripts settled

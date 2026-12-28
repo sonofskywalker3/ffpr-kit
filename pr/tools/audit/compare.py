@@ -401,6 +401,11 @@ def shape(lines, vm, pr_ops=None):
                 out["learn"].update(map(tuple, row.get("learn") or ()))
             elif p[2].rstrip(":") in STORY_GAPS:
                 out["gaps"].append(p[2].rstrip(":"))
+        elif p[0] == "pr" and line.endswith(": a scene"):       # (the run writes its flags itself; what it teaches is told by the row)
+            row = (pr_ops or {}).get(str(int(p[-3].rstrip(":"), 16)))
+            while row:
+                out["learn"].update(map(tuple, row.get("learn") or ()))
+                row = row.get("else")
         elif p[0] in ("stuck", "no"):
             out["stuck"] = True
     return out

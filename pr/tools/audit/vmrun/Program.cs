@@ -92,7 +92,7 @@ namespace VmRun
                 case "flash": case "actor_event": case "party_pos": case "object_pos": case "status":
                 case "party_restore": case "party_status": case "mosaic": case "open_door": return null;
                 case "tint_toggle":     // a colour over the picture, or whatever lies there off
-                    tinted = !tinted;
+                    tinted = !tinted && ins.Arg("level") > 0 && (ins.Arg("red") | ins.Arg("green") | ins.Arg("blue")) != 0;     // (as FieldTint)
                     Act("tint", ins, tinted ? 1 : 0);
                     return null;
                 case "item_ask": return new SnesEventWait(() => true) { Value = Answer(ins) == 0 ? ins.Arg("item") : -1 };
