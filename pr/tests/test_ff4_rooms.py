@@ -432,6 +432,11 @@ class VanillaTest(unittest.TestCase):
         kept = {m for m, rows in MP.E.alignment().items() if any(MP.E.room_size(r[1])[0] for r in rows)}
         self.assertEqual(collections.Counter(how for m, (how, _r, _c) in plan.items() if m in kept), {"same": len(set(plan) & kept)})
         self.assertEqual({how for m, (how, _r, _c) in plan.items() if m not in kept}, {"build"})
+        # map 258's third chest, at the end of a hidden passage the remaster has no cells for: another thing in it calls for the room
+        rows, chests = plan[258][1], mp.chests
+        self.assertFalse(mp._outside(258, rows, set()))
+        mp.chests = lambda m, vanilla=False: [c if vanilla or c[:2] != (25, 5) else (*c[:2], 1, None, *c[4:]) for c in chests(m, vanilla)]
+        self.assertTrue(mp._outside(258, rows, set()))
 
 
 if __name__ == "__main__":

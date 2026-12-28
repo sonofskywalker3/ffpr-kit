@@ -42,7 +42,7 @@ namespace PrKit
             Harness.Register("setstat", SetStat, "setstat <unit> <name> <value>: write a fighter's number for this battle (names as stats prints them)");
             Harness.Register("unithp", UnitHp, "unithp <unit> <hp> [mp]: set a fighter's HP (and MP); units p0.. / e0..");
             Harness.Register("cond", Cond, "cond <unit> +<ConditionType>|-<ConditionType>: add or remove a condition (name or number)");
-            Harness.Register("act", Act, "act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm|normal|chosen]: queue an act");
+            Harness.Register("act", Act, "act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm|normal|chosen] [left]: queue an act (left: a Fight's strike with the left hand)");
             Harness.Register("partyheal", _ => PartyHeal(), "partyheal: every party member back to full HP, KO and Petrify removed (a long idle test fight the monsters would otherwise end)");
             Harness.Register("equip", Equip, "equip <party 0-4|cN> <content id> [equip slot 1-6, default 5 (relic 1)]: give the item if needed and equip it (memory only)");
         }
@@ -234,6 +234,9 @@ namespace PrKit
             if (item == null) { new OwnedItemClient().AddOwnedItem(content, 1); item = udm.SearchOwnedItem(content); }
             if (item == null) return $"error: content {content} not in the inventory after giving it";
             var key = (EquipSlotType)es;
+            var hand = es == 1 ? EquipSlotType.Slot2 : EquipSlotType.Slot1;
+            bool Holds() => m.EquipmentData != null && m.EquipmentData.ContainsKey(hand) && m.EquipmentData[hand]?.Weapon is { TypeId: not 2 };   // (2: bare)
+            bool two = es <= 2 && Holds();
 #if FF6_BUILD
             new OwnedCharacterClient().SetEquip(m.Id, key, item, false, false);
 #else
@@ -241,13 +244,19 @@ namespace PrKit
 #endif
             m.UpdateEquipParameter();
             var eq = m.EquipmentData;
+            // (SetEquip takes the first weapon off when a second goes in, unless the character may hold two)
+#if FF6_BUILD
+            string emptied = two && !Holds() ? "; the OTHER hand is empty now: two weapons need a Genji Glove (equip <who> 308 5) first" : "";
+#else
+            string emptied = two && !Holds() ? "; the OTHER hand is empty now" : "";
+#endif
             bool worn = eq != null && eq.ContainsKey(key) && eq[key] != null && eq[key].ContentId == content;
-            return $"equip: {m.Name} (status {m.characterStatusId}) {(worn ? "wears" : "did NOT get")} content {content} in equip slot {es}";
+            return $"equip: {m.Name} (status {m.characterStatusId}) {(worn ? "wears" : "did NOT get")} content {content} in equip slot {es}{emptied}";
         }
 
         static string Act(string[] a)
         {
-            const string usage = "error: act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm|normal|chosen]";
+            const string usage = "error: act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm|normal|chosen] [left]";
             if (a.Length < 4 || !int.TryParse(a[1], out int command)) return usage;
             bool useItem = a[2].StartsWith("item:", StringComparison.OrdinalIgnoreCase);
             if (!int.TryParse(a[2].AsSpan(useItem ? 5 : 0), out int selection)) return usage;
@@ -306,13 +315,15 @@ namespace PrKit
                 if (ab == null) return $"error: no ability {selection}";
                 var abilities = new Il2CppSystem.Collections.Generic.List<Ability>();
                 abilities.Add(ab);
+                bool left = a.Skip(4).Contains("left");
+                var arm = left ? BattleActData.ArmType.Left : BattleActData.ArmType.Right;
 #if FF6_BUILD
                 act = new BattleActData(who, arr, cmd, abilities, actType, tt,
-                    BattleActData.ArmType.Right, (BattleActData.ActAbilityType)0, 1, false);
+                    arm, (BattleActData.ActAbilityType)0, 1, false);
 #else
-                act = new BattleActData(who, arr, cmd, abilities, actType, tt, BattleActData.ArmType.Right);
+                act = new BattleActData(who, arr, cmd, abilities, actType, tt, arm);
 #endif
-                action = $"ability {ab.Id}";
+                action = $"ability {ab.Id}{(left ? " (left hand)" : "")}";
             }
             // "turn": not marked as a counter, so the target's counter conditions see it as a hit of a turn (a hit by
             // a counterattack matches none on the SNES: the AI host's CounterRules; a mod's Soul Train "if hit by Suplex")

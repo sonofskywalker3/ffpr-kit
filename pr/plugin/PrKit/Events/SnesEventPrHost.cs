@@ -856,7 +856,8 @@ namespace PrKit.Events
         // what went wrong without stopping the event: doors whose script left them shut, scripts that couldn't be built (a walker case says so)
         internal static readonly List<string> Faults = new List<string>();
 
-        // the first room cell of a door (two cells high, `door` its upper one on the SNES map) that something still stands on
+        // the first room cell of a door (two cells high, `door` its upper one on the SNES map) that something still stands on;
+        // the party's own cell isn't: scenes open the door it comes out of
         static (int X, int Y)? Barred((int X, int Y) door)
         {
             var fc = FieldMaps.Controller;
@@ -864,6 +865,7 @@ namespace PrKit.Events
             for (int k = 0; k < 2; k++)
             {
                 var at = room.Cell(door.X, door.Y);
+                if (SnesEventRunner.PlayerCell() is { } party && party.X == at.X && party.Y == at.Y + k) continue;
                 if (!SnesEventRunner.Walkable(fc, fc.player, at.X, at.Y + k)) return (at.X, at.Y + k);
             }
             return null;
