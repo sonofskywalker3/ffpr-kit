@@ -181,7 +181,9 @@ class ArtWriter(ArtFolder):
         import snes_charsprites as C
         fn = group + ".png"
         self.png(fn, C.pack({"Default_00": rgba}, size=C.FACE, cols=1)[0])
-        self.sprite(ADDR_FACE.format(G=group.upper()), fn, [0, 0, C.FACE, C.FACE], pivot=(0.5, 0.5))
+        # The party menu reads the face directly from the game's loaded assets,
+        # bypassing the lazy CheckCompleteAsset hook.
+        self.sprite(ADDR_FACE.format(G=group.upper()), fn, [0, 0, C.FACE, C.FACE], pivot=(0.5, 0.5), preload=True)
 
 
 # --- monster tables ----------------------------------------------------------------------------------------
