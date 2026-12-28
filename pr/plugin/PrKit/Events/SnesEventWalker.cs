@@ -347,6 +347,7 @@ namespace PrKit.Events
                         bitsHex = null; limit = 60f; near = stand = null; purse = 0; walkHold = 8; SnesEventRunner.Draws.Clear(); ownFights = false; SnesEventRouter.HoldNext = true;
                         party = null; down = new List<int>(); leader = 0; keep = false;
                         setBits.Clear();
+                        SnesEventPrHost.ShutDoors.Clear();
                         SnesEventPrHost.WalkFacing = -1;
             heldFights = Harness.InBattle && !Harness.StaleBattle() ? heldFights + 1 : 0;
                         foreach (var x in a.Skip(7))
@@ -505,6 +506,7 @@ namespace PrKit.Events
             if (before != null) Differ(before, after, lines);
             for (int i = 0; i < fights; i++) lines.Add("battle");
             foreach (var s in scripts) lines.Add("script " + s);
+            foreach (var s in SnesEventPrHost.ShutDoors) lines.Add("stuck " + s);
             if (near != null) lines.Add(Objects(near.Value));
             // which SNES map the room it ended in stands for (the router's choice: its triggers are that map's)
             var here = SnesEventRouter.Current();
