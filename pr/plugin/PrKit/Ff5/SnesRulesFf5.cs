@@ -343,7 +343,7 @@ namespace PrKit.Ff5
             else if (was == HitType.Recovery && (b.Damage >= 0 || b.Heal >= 0)) Say(Math.Max(b.Damage, b.Heal), HitType.Recovery);
             else if (b.Heal >= 0) Say(-b.Heal, HitType.Hit);
             else if (b.Damage > 0) Say(b.Damage, hit);
-            else if (b.Damage == 0) Say(0, blow ? HitType.Hit : HitType.Zero);
+            else if (b.Damage == 0) Say(0, blow && given.Count > 0 ? HitType.Hit : HitType.Zero);
             else if (now > hp || was == HitType.Recovery && now == most) Say(most, HitType.Recovery);
             else if (now < hp) Say(hp - now, HitType.Hit, miss: CalcResult.MissType.NonView);
             else if (was == HitType.Miss) Stands(b, before, Say, ref given);

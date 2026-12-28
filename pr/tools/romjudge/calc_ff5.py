@@ -268,7 +268,8 @@ def differences(units, q, a, never, always):
     p = hit_chance(never)
     miss = all(s.missed or not s.words for r in never.runs for s in r.strikes) and not any(k[1] not in ("mp",) for r in never.runs for k in r.changes)
     want = 0 if miss else 1 if p is None else p
-    if abs(hits / times - want) > 0.05 + 2.6 * math.sqrt(max(want * (1 - want), 0.01) / times):
+    none = sum(n for k, n in q["got"].items() if k.startswith(f"{ZERO}:"))             # (a 0: a hit on the ROM, or nobody it could hurt)
+    if all(abs(h / times - want) > 0.05 + 2.6 * math.sqrt(max(want * (1 - want), 0.01) / times) for h in (hits, hits + none)):
         out.append(("hits", f"{hits / times:.2f} of the time, the ROM {want:.2f}"))
     spans = collections.defaultdict(list)
     for _h, words, _c, _n in got:
