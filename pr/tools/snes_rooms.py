@@ -134,7 +134,7 @@ def variants():
     if _variants is None:
         import pr_images
         import vcache
-        game = os.path.isdir(P.VANILLA) and os.path.isdir(os.path.join(GAME, pr_images.BUNDLES))
+        game = os.path.isdir(P.VANILLA) and pr_images.bundle_folder(GAME)
         import keep
         doc = {} if not game else keep.apart("atlas_variants", vcache.stamp(), "snes_rooms", "_find_variants") \
             if keep.on() else vcache.cached("atlas_variants_v2", _find_variants)

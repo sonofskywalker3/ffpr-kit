@@ -155,6 +155,64 @@ class RoomFileTest(unittest.TestCase):
         self.assertEqual(MP.MapPort.like_near(room, now, was, {(2, 0)}, (2, 0), 0, 0), {"Bottom": True, "Ground": False})
 
 
+class SecretDoorTest(unittest.TestCase):
+    """The shut doors events open, in a room without the remaster's story: every one has a script that takes away what
+    shuts it, and the script the event finds is that one."""
+
+    def test_doors(self):
+        from unittest import mock
+        E = MP.E
+        folder = tempfile.mkdtemp()
+        self.addCleanup(lambda: [os.remove(os.path.join(folder, f)) for f in os.listdir(folder)] and os.rmdir(folder))
+        lay = [{"type": "tilelayer", "name": "BottomCollision", "width": 12, "height": 6, "data": [MP.SHUT] * 72}]
+        tiles = [0] * 72
+        tiles[12 + 1], tiles[12 + 2], tiles[24 + 1] = 57, 58, 60
+        sheet = {"name": "walls", "image": "walls.png", "firstgid": 1, "tilecount": 256, "tiles": [{"id": 57, "animation": ["its own"]}]}
+        drawn = {"tilesets": [sheet], "layers": [{"type": "tilelayer", "name": "BottomLayer", "width": 12, "height": 6, "data": tiles}]}
+        for part, doc in (("collision", {"layers": lay}), ("entity_default", {"id": 1, "layers": []}), ("tilemap", drawn)):
+            with open(os.path.join(folder, part + ".json"), "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+        room = MP.RoomFile("Map_1_2", 7, "map_1", folder)
+        stand = {"collision": True, "action_id": 0, "script_id": 0}
+        for x in (1, 5, 9):
+            room.add(MP.REGION, (x, 1), {"object_type": MP.REGION}, layer="BottomObject", px=(16 * x, 16, 32, 32))
+        for at in ((1, 2), (2, 2), (0, 2)):     # a gate two cells wide (what is left of its two objects), and a pillar beside it
+            room.add(MP.SPOT, at, {**stand, "entity_id": 0}, layer="BottomObject", name="Stand")
+        bg1 = [[0] * MP.SIZE for _ in range(MP.SIZE)]
+        bg1[2][4] = bg1[2][8] = E.SECRET_DOOR   # (the third is no door)
+        scripts, port = {}, types.SimpleNamespace(rooms=types.SimpleNamespace(cells=lambda m: (bg1, None, None)), stats=collections.Counter(), R=None,
+                                                  script=lambda room, name, doc, row: scripts.update({name: doc}))
+        # a tile of the door another room of the game swings and this one's file says nothing about; its last one never moves
+        elsewhere = {("walls", n): {"id": n, "animation": ["swings"]} for n in (56, 57, 99)}
+        with mock.patch.object(MP, "swings", lambda _r, _g: elsewhere):
+            MP.MapPort.secret_doors(port, 9, room, -3, -1)
+        self.assertEqual({t["id"]: t["animation"] for t in room.docs["tilemap"]["tilesets"][0]["tiles"]}, {56: ["swings"], 57: ["its own"]})
+        self.assertIn("tilemap", room.touched)
+        self.assertEqual(port.stats["secret doors"], 2)
+        by_cell = {at: p for _l, _o, p, at in room.objects(MP.SPOT)}
+        self.assertEqual(by_cell[0, 2]["entity_id"], 0)
+        gate, added = [by_cell[c]["entity_id"] for c in ((1, 2), (2, 2))], by_cell[5, 2]["entity_id"]
+        self.assertEqual(len({*gate, added}), 3)
+        grid = room.grids()["Bottom"]["data"]
+        self.assertEqual({(i % 12, i // 12) for i, v in enumerate(grid) if v == MP.OPEN}, {(1, 1), (1, 2), (2, 1), (2, 2), (5, 1), (5, 2)})
+        regions = {at: p["entity_id"] for _l, _o, p, at in room.objects(MP.REGION)}
+
+        def moved(doc):
+            code = doc["Mnemonics"]
+            return [(c["operands"]["iValues"][1], code[c["operands"]["iValues"][2] + 1]["mnemonic"]) for c in code if c["mnemonic"] == "SetPuppet"]
+        self.assertEqual(sorted(moved(d) for d in scripts.values()),
+                         sorted([[(gate[0], "Hide"), (gate[1], "Hide"), (regions[1, 1], "PlayAnim")], [(added, "Hide"), (regions[5, 1], "PlayAnim")]]))
+
+        theirs = json.loads(json.dumps(scripts[f"sc_s_1_2_door{gate[0]}"]))      # the remaster's own, which hides a switch that is gone
+        next(c for c in theirs["Mnemonics"] if c["mnemonic"] == "SetPuppet")["operands"]["iValues"][1] = 77
+        for name, doc in {**scripts, "sc_s_1_2": theirs}.items():
+            with open(os.path.join(folder, name + ".json"), "w", encoding="utf-8") as f:
+                json.dump(doc, f)
+        objects = [("", "", *at, p) for _l, _o, p, at in room.objects()]
+        with mock.patch.object(E, "room_dir", lambda _r: folder), mock.patch.object(E, "room_objects", lambda _r: objects):
+            self.assertEqual(sorted(E.door_scripts("Map_1_2")), [(1, 1, f"sc_s_1_2_door{gate[0]}", None, 0), (5, 1, f"sc_s_1_2_door{added}", None, 0)])
+
+
 class CheckTest(unittest.TestCase):
     def test_nobody_walks_through_a_chest_or_past_the_edge(self):
         chest = {"id": 1, "x": 16, "y": 0, "width": 16, "height": 16, "properties": [

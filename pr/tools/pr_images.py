@@ -21,9 +21,14 @@ BUNDLES = os.path.join("FINAL FANTASY *_Data", "StreamingAssets", "aa", "Standal
 RGBA32, RGB24 = 4, 3
 
 
+def bundle_folder(game_dir):
+    """The folder of a game's bundles (BUNDLES is a pattern: each game names its data folder), or None."""
+    return next(iter(glob.glob(os.path.join(glob.escape(game_dir), BUNDLES))), None) if game_dir else None
+
+
 @functools.lru_cache(maxsize=None)
 def bundle_for(game_dir, group):
-    hits = glob.glob(os.path.join(game_dir, BUNDLES, f"{group}_assets_all_*.bundle"))
+    hits = glob.glob(os.path.join(glob.escape(game_dir), BUNDLES, f"{group}_assets_all_*.bundle"))
     if not hits:
         raise FileNotFoundError(f"no bundle for {group} in {game_dir}")
     return hits[0]

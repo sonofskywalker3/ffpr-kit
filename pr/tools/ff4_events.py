@@ -823,7 +823,8 @@ DOOR_SE = 11                   # the sound the remaster's own scripts for those 
 def door_scripts(room):
     """[(x, y, script, flag category, flag)]: a PR room's scripts that open one of its shut doors and do nothing else (the
     sound, the shut door's objects hidden, the door that swings open), the cell of that door, and the story flag that
-    keeps it open (None, 0 without one). A script of several doors opens them in turn, each with its flag."""
+    keeps it open (None, 0 without one). A script of several doors opens them in turn, each with its flag. A script that
+    moves something the room no longer has is none (the engine leaves the door shut then)."""
     path, out = room_dir(room), {}
     at = {p["entity_id"]: (x, y) for _fn, _t, x, y, p in room_objects(room) if p.get("entity_id")}
     for fn in sorted(os.listdir(path)) if os.path.isdir(path) else ():
@@ -836,6 +837,8 @@ def door_scripts(room):
                 kinds & {"Msg", "Move", "ChangeMap", "Encount"}:
             continue
         flags = [(c["operands"]["sValues"][0], c["operands"]["iValues"][0]) for c in code if c["mnemonic"] == "SetFlag"]
+        if any(c["mnemonic"] == "SetPuppet" and c["operands"]["iValues"][1] not in at for c in code):
+            continue
         opens = [c["operands"]["iValues"][1] for c in code if c["mnemonic"] == "SetPuppet" and
                  code[c["operands"]["iValues"][2] + 1]["mnemonic"] == "PlayAnim"]
         for k, who in enumerate(opens):

@@ -28,6 +28,7 @@ import ff4_rooms as FR
 import ff4_ways as FW
 import ff4_worlds as WD
 import one_sheet
+import prdata as P
 from ff4_map_menu import MapMenu
 from prkit import room_walk as RW
 
@@ -83,6 +84,33 @@ def walk(layers):
     for lay in layers or ():
         yield lay
         yield from walk(lay.get("layers"))
+
+
+@functools.lru_cache(maxsize=None)
+def swings(R, group):
+    """{(atlas, tile): how it moves} for a map group's tiles: a room's own file says so only for those that move there."""
+    out = {}
+    for name, path in sorted(R.SM.pr_tilemaps().items()):
+        if R.group_of(name) == group:
+            with open(path, encoding="utf-8-sig") as f:
+                for ts in json.load(f)["tilesets"]:
+                    for t in ts.get("tiles") or ():
+                        if t.get("animation"):
+                            out.setdefault((P.atlas_of(ts), t["id"]), t)
+    return out
+
+
+def moves(tm, cells, how, room=None):
+    """A tilemap's tiles on `cells` move as the game's other rooms (`how`: swings()) have them move."""
+    for lay in walk(tm["layers"]):
+        for x, y in cells if lay.get("type") == "tilelayer" else ():
+            gid = lay["data"][y * lay["width"] + x] & 0x1FFFFFFF
+            ts = max((t for t in tm["tilesets"] if t["firstgid"] <= gid), key=lambda t: t["firstgid"], default=None) if gid else None
+            tile = gid - ts["firstgid"] if ts else None
+            if ts and all(t["id"] != tile for t in ts.get("tiles") or ()) and (move := how.get((P.atlas_of(ts), tile))):
+                ts["tiles"] = sorted([*(ts.get("tiles") or ()), json.loads(json.dumps(move))], key=lambda t: t["id"])
+                if room:
+                    room.touched.add("tilemap")
 
 
 def cell_of(o):
@@ -838,32 +866,42 @@ class MapPort:
         self.script(room, name + "_after", doc(name + "_after", command("FadeIn", ints=[255], floats=[.7]), command("TreasureBox", ints=[entity, 1])))
         return self.script(room, name, first, row=True)
 
-    def secret_doors(self, m):
-        """The shut doors an event opens, in a room drawn anew, as the remaster's: the cells of the door are walked on, an object
-        shuts them, and a script takes it away and swings the door's picture open (E.door_scripts finds that for the event)."""
+    def secret_doors(self, m, room, dx, dy):
+        """The shut doors an event opens in a room of map m, as the remaster's: the cells of the door are walked on, an object
+        shuts them (the remaster's own stays where it has one), and a script takes it away and swings the door's picture open
+        (E.door_scripts finds that for the event). A door's script is always ours: the remaster's also hides switches that went
+        with its story, and keeps the door open by a flag that nothing opens it by any more."""
         bg1 = self.rooms.cells(m)[0]
-        for _pid, name, dx, dy in self.place[m]:
-            room = self.room(name)
-            for lay, _o, p, (x, y) in room.objects(REGION) if room.new else ():
-                if not (0 <= x - dx < SIZE and 0 <= y - dy < SIZE) or bg1[y - dy][x - dx] & 0x7F != E.SECRET_DOOR:
-                    continue
-                grid = room.grids()[lay.removesuffix("Object")]
-                room.touched.add("collision")
-                for at in ((x, y), (x, y + 1)):
+        for lay, o, p, (x, y) in room.objects(REGION):
+            if not (0 <= x - dx < SIZE and 0 <= y - dy < SIZE) or bg1[y - dy][x - dx] & 0x7F != E.SECRET_DOOR:
+                continue
+            shut = [(s, at) for _l, s, q, at in room.objects(SPOT) if q.get("collision") and at[0] - x in (0, 1) and at[1] - y in (0, 1)]
+            for s, _at in shut:
+                room.set(s, entity_id=room.next_id(key="entity_id"))
+            if not shut:
+                at = x, y + 1
+                room.add(SPOT, at, dict(SHUT_DOOR), layer=lay, name="Shut", px=(x * CELL, (y + 2) * CELL, CELL, CELL, 2025))
+                shut = [next((s, at) for _l, s, _q, c in room.objects(SPOT) if s["name"] == "Shut" and c == at)]
+            grid = room.grids()[lay.removesuffix("Object")]
+            for at in {(c[0], y + k) for _s, c in shut for k in (0, 1)}:
+                if grid["data"][at[1] * grid["width"] + at[0]] == SHUT:
                     grid["data"][at[1] * grid["width"] + at[0]] = OPEN
-                shut = room.add(SPOT, (x, y + 1), dict(SHUT_DOOR), layer=lay, name="Shut", px=(x * CELL, (y + 2) * CELL, CELL, CELL, 2025))
-                script = f"sc_s_{room.name[4:]}_{shut['entity_id']}"
-                parts = [[command("Hide")], [command("PlayAnim")]]
-                body = [command("Nop", label="open"), *(command("SetPuppet", [k, who, 0]) for k, who in enumerate((shut["entity_id"], p["entity_id"]))),
-                        command("ExecPuppet"), command("Return")]
-                main = [command("Nop", label="Main"), command("PlaySE", [E.DOOR_SE, 1, 2]), command("Call", [4]), command("Exit")]
-                for k, part in enumerate(parts):
-                    body[1 + k]["operands"]["iValues"][2] = len(main) + len(body)
-                    body += [command("Nop", label=f"open_{k}"), *part, command("Exit")]
-                doc = script_doc(script, main, body)
-                doc["SystemFlag"].update(KeepPlayerPuppet=1, KeepBadStatusVisual=1)
-                self.script(room, script, doc, row=True)
-                self.stats["secret doors"] += 1
+                    room.touched.add("collision")
+            who = [props(s)["entity_id"] for s, _at in shut]
+            script = f"sc_s_{room.name[4:]}_door{who[0]}"
+            parts = [[command("Hide")] for _ in who] + [[command("PlayAnim")]]
+            body = [command("Nop", label="open"), *(command("SetPuppet", [k, i, 0]) for k, i in enumerate([*who, p["entity_id"]])),
+                    command("ExecPuppet"), command("Return")]
+            main = [command("Nop", label="Main"), command("PlaySE", [E.DOOR_SE, 1, 2]), command("Call", [4]), command("Exit")]
+            for k, part in enumerate(parts):
+                body[1 + k]["operands"]["iValues"][2] = len(main) + len(body)
+                body += [command("Nop", label=f"open_{k}"), *part, command("Exit")]
+            doc = script_doc(script, main, body)
+            doc["SystemFlag"].update(KeepPlayerPuppet=1, KeepBadStatusVisual=1)
+            self.script(room, script, doc, row=True)
+            moves(room.doc("tilemap", False), {(x + i, y + k) for i in range(int(o["width"]) // CELL) for k in range(int(o["height"]) // CELL)},
+                  swings(self.R, room.group), room)
+            self.stats["secret doors"] += 1
 
     def saves(self, m):
         """A save point on every tile that is one."""
@@ -991,7 +1029,6 @@ class MapPort:
             if not first:
                 continue
             self.decorate(m, None if how == "build" else cells)
-            self.secret_doors(m)
             self.put_chests(m)
             self.saves(m)
             self.passages(m, how == "build")
