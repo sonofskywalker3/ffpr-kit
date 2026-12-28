@@ -53,6 +53,13 @@ class RomFacts(unittest.TestCase):
         self.assertEqual(E.rule_for(E.rom_facts(side, routines), 400), {"ability_id": 400, "hits": {"base": 3}})
         self.assertEqual(E.rom_facts(spell(effect=0x2C, power=4, targets=0x6E)).hits, (8, "random"))   # Launcher's own way
 
+    def test_no_doubling_past_defense(self):
+        """The battle code jumps past its doublings with the target's defense."""
+        for effect, times in ((0x04, ("humans", 2)), (0x22, ("equal", 8))):
+            self.assertEqual(E.rom_facts(spell(effect=effect, power=9)).times, {times})
+            self.assertEqual(E.rom_facts(spell(effect=effect, power=9, flags1=0x20)).times, frozenset())
+        self.assertEqual(E.rom_facts(spell(effect=0x41, power=9, flags1=0x20)).times, {("part", 2)})
+
     def test_a_mods_routine_takes_the_place_of_vanillas(self):
         s = spell(effect=0x2A, targets=0x6A, power=42)
         self.assertEqual(E.rom_facts(s).by, ("level", 42, True))
@@ -80,7 +87,7 @@ class RomFacts(unittest.TestCase):
         with open(RULES_CS, encoding="utf-8") as f:
             known = set(re.findall(r'case "([a-z_.]+)"', f.read()))
         for want in ("single", "keep", "only", "steal", "status", "hits.base", "hits.random", "hits.extra", "status.draws",
-                     "status.chance", "amount.steps", "amount.level", "amount.mp", "amount.of", "amount.fixed", "times.humans", "times.part", "times.own_hp"):
+                     "status.chance", "amount.steps", "amount.level", "amount.mp", "amount.of", "amount.fixed", "times.humans", "times.part", "times.defended", "times.own_hp"):
             self.assertIn(want, known)
 
 

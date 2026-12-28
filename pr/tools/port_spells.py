@@ -33,7 +33,12 @@ STATUS_FUNCS = {9, 10, 12}
 # effect: a mod's Reflect+Image spell built on Reflect??? kept 63 and missed every target without Reflect.
 EFFECT_FUNCS = {11, 16, 17, 32, 41, 50, 56, 63, 64, 66, 78}
 MAGIC_DAMAGE_FUNC, PHYSICAL_DAMAGE_FUNC = (3, 1, 0, 0), (2, 0, 0, 0)
+GROUND_DAMAGE = 78   # the damage function of vanilla's ground attacks
+FIXED_ROW = 9999     # a standard_value that means "all of it" (vanilla's full heals)
 NO_EFFECT = 0xFF  # spell special effect byte: none
+HUMANS_EFFECT, STEPS_EFFECT, RANDOM_HITS_EFFECT = 0x04, 0x1E, 0x2C   # double damage to humans; the party's steps / power; Launcher's
+RANDOM_HITS = 8        # rockets, each at one random target of the side
+IGNORES_DEFENSE_FLAG = 0x20   # flags1 bit
 LIFT_FLAG = 0x04  # flags3 bit: spell removes its statuses instead of adding them
 FRACTION_FLAG = 0x80  # flags3 bit: damage is a fraction of the target's HP (Demi); the PR's function 33 with value1 2
 # ability.type_id: Mog's dances; Lores (the game teaches the Lore holder any enemy act of this type:
@@ -60,10 +65,12 @@ MP_FLAG = 0x80          # flags2 bit: the spell hits / heals / drains MP instead
 LEVEL_FLAG = 0x40       # flags3 bit: the hit rate is a level divisor (L.5 Doom...: process LEVEL5/4/3, LEVEL_RANDOM_HOLY)
 UNIQUE_FUNC = 23        # the PR's function that runs the ability's process_prog
 XZONE_EFFECT, XZONE_DEATH, DEATH = 0x23, 68, 5   # effect $23 banishes (X-Zone): the Death status as condition 68
+STEPS_PROG, STEPS_UNIT = "WALK_COUNT", 32   # vanilla Step Mine: the PR divides the steps by 32 whatever the row's power
 FIXED_DAMAGE_PROG, FIXED_DAMAGE_UNIT = "FixedDamage", 1000   # vanilla Blow Fish: standard_value 1 = 1000 damage
 # targeting bits ($04 all, $08 a whole side, $20 spreadable) that let a spell hit more than one unit. The PR's FixedDamage
 # runs on one target only: vanilla's one user, Blow Fish, hits one, and a mod's ability 160 (SNES spell 159) on the party threw
-# KeyNotFoundException in BattleFunction23's SetUpFunctions (a release gate, party 8410, 2026-12-19)
+# KeyNotFoundException in BattleFunction23's SetUpFunctions (a release gate, party 8410, 2026-12-19). Such a spell keeps a
+# plain magic function, and the plugin sets its amount (effect_rules)
 MULTI_TARGET_BITS = 0x04 | 0x08 | 0x20
 HEAL_FLAG = 0x01  # flags3 bit: the spell heals (Cure, Cura...)
 HEAL_FUNC = (1, 2, 2, 0)  # the PR's recovery by Magic (every vanilla Cure-type ability's function 1)
@@ -72,6 +79,18 @@ GROUND_EFFECT = 0x25  # spell special effect: Quake's (C2/432B), floating target
 # the last port's abilities that miss a floating target (a mod's plugin data, PrKit.Ff6.FloatMiss): "on" the mod's
 # abilities with effect $25, "off" vanilla's that lost it (the PR keeps a fixed list of vanilla's ability ids)
 float_miss = {"on": [], "off": []}
+# what the last port's abilities do that no row can hold ({ability: the plugin's rule, PrKit.Ff6.SpellEffectRule}): a set
+# amount on more than one target or not in whole thousands, steps by another divisor than the PR's, double against humans.
+# A mod's plugin data takes them (plugin_rules). A mod that names its effect routines gets the same from
+# snes_spell_effects.plugin_rules and has none here
+effect_rules = {}
+
+
+def plugin_rules(copies=None):
+    """effect_rules as the plugin's list, the PR's own `copies` of each ability included."""
+    copies = copies_by_spell() if copies is None else copies
+    return [dict({"ability_id": a}, **r) for a, r in sorted((a, r) for k, r in effect_rules.items() for a in [k] + copies.get(k, []))]
+
 
 # A mod name -> vanilla SNES name of the spell whose PR look to borrow.
 ALIASES = {
@@ -487,6 +506,14 @@ class SpellPorter:
             standard_value = str(fixed_heal)
         elif standard_value == str(tmpl_spell.power):
             standard_value = str(b.power)
+        # the remaster gave the template another power than the SNES game's (the dog's two attacks: 35 and 46 for 55 and 66,
+        # function 78 with a factor of its own) and the mod another again: the mod's, by the plain function
+        retuned = (b.power not in (0, tmpl_spell.power) and 0 < int(standard_value or 0) < FIXED_ROW
+                   and standard_value != str(b.power) and int(standard_value) != tmpl_spell.power and fixed_heal is None
+                   and not (b.flags3 | tmpl_spell.flags3) & (FRACTION_FLAG | HEAL_FLAG)
+                   and tmpl_row.get("process_prog", "None") == "None" and any(f[0] in (2, 3, GROUND_DAMAGE) for f in sig))
+        if retuned:
+            standard_value = str(b.power)
         # an HP heal the mod added (flags3 bit 0, as Cure's): the template has no recovery function (a mod's
         # Harvesters: vanilla's dance only cures statuses, a mod's heals HP; the enemy one, statuses gone,
         # kept the dance's status cure alone and showed "Miss" on every target, the user 2026-11-22)
@@ -501,13 +528,18 @@ class SpellPorter:
         fraction_gone = (tmpl_spell.flags3 & FRACTION_FLAG and not b.flags3 & (FRACTION_FLAG | HEAL_FLAG)
                          and any(f[0] == 33 and f[1] == 2 for f in sig))
         status_only = sig and all(f[0] in STATUS_FUNCS for f in sig)
-        status_to_damage = (status_only and b.power and b.effect == NO_EFFECT
-                            and not b.flags3 & (FRACTION_FLAG | HEAL_FLAG))
+        gained = status_only and b.power and not b.flags3 & (FRACTION_FLAG | HEAL_FLAG)
+        # (with a special effect too, when the mod's spell isn't vanilla's: a mod's Overcast and Evil Toot deal damage beside
+        # their statuses, and dealt none here until the ROM's own battle code was asked, 2026-12-27)
+        status_to_damage = gained and (b.effect == NO_EFFECT or b.power != tmpl_spell.power and self.leaves_damage(b.effect))
         if (tb == bb and tl == bl and not swap and not heal and fixed_heal is None
-                and not effect_gone and not fraction_gone and not status_to_damage):
+                and not effect_gone and not fraction_gone and not status_to_damage
+                and not (retuned and any(f[0] == GROUND_DAMAGE for f in sig))):
             return gid, standard_value
         funcs = [f for f in sig if f[0] not in STATUS_FUNCS and not (effect_gone and f[0] in EFFECT_FUNCS)
                  and not (fraction_gone and f[0] == 33 and f[1] == 2)]
+        if retuned:
+            funcs = [list(MAGIC_DAMAGE_FUNC) if f[0] == GROUND_DAMAGE else f for f in funcs]
         # a damage spell (power, no heal) left without a damage function: the PR's Physical or Magic one, as
         # the physical bit says (a mod's power-60 Blind spell built on Pearl Wind kept only its heal-by-HP)
         if ((effect_gone or fraction_gone or status_to_damage)
@@ -567,21 +599,20 @@ class SpellPorter:
                     f[2] = 3 if bm else 2
         # the special effect's program
         prog = new["process_prog"]
-        fixed = None
+        by_plugin = False
         # the effect drives a spell that has one: the level flag counts only without (a mod sets it on Golem and Mantra)
         if b.effect != t.effect or b.effect == NO_EFFECT and b.flags3 & LEVEL_FLAG != t.flags3 & LEVEL_FLAG:
             impl = self.effect_impl.get(b.effect) if b.effect != NO_EFFECT and not b.flags3 & LEVEL_FLAG else None
-            if impl and impl["prog"] == FIXED_DAMAGE_PROG and getattr(b, "targets", 0) & MULTI_TARGET_BITS:
-                # the template's own damage stays (the data before the audit): FixedDamage would stop the battle
-                self.fixes["fixed damage on more than one target: the template's damage kept"].append(label)
-                impl = None
+            if impl and impl["prog"] == FIXED_DAMAGE_PROG and getattr(b, "targets", 0) & MULTI_TARGET_BITS and not heal:
+                funcs = self.fixed_by_plugin(b, new, funcs, label)
+                prog, impl, by_plugin = "None", None, True
             if impl and not heal:
                 prog = impl["prog"]
                 for c, v in zip(("data_a", "data_b", "data_c"), impl["data"]):
                     new[c] = power_value(v, b.power)
                 new["invalid_boss"] = impl["boss"]
                 funcs = [[UNIQUE_FUNC, 0, 0, 0]] + [f for f in funcs if f[0] in STATUS_FUNCS]
-            elif trow["process_prog"] in self.effect_progs:
+            elif trow["process_prog"] in self.effect_progs and not by_plugin:
                 boss_prog = trow["invalid_boss"] != "0" and any(
                     v["prog"] == trow["process_prog"] and v["boss"] != "0" for v in self.effect_impl.values())
                 prog = "None"
@@ -603,11 +634,23 @@ class SpellPorter:
             scale = self.profile.fixed_spell_heals.get(b.effect)
             if scale is not None:
                 amount = b.power * scale
-                fixed = amount // FIXED_DAMAGE_UNIT if amount % FIXED_DAMAGE_UNIT == 0 else None
-                if fixed is None:
-                    self.fixes["fixed damage not whole thousands"].append(f"{label} {amount}")
+                if amount % FIXED_DAMAGE_UNIT:
+                    funcs = self.fixed_by_plugin(b, new, funcs, label)
+                    prog = "None"
                 else:
-                    new["standard_value"] = str(fixed)
+                    new["standard_value"] = str(amount // FIXED_DAMAGE_UNIT)
+        if prog == STEPS_PROG and b.effect == STEPS_EFFECT and b.power and b.power != STEPS_UNIT:
+            self.rule(b, amount={"steps": b.power})
+            self.fixes["steps by the plugin"].append(f"{label} / {b.power}")
+        if b.effect == HUMANS_EFFECT and t.effect != HUMANS_EFFECT and not heal:
+            self.rule(b, times={"humans": 2})
+            self.fixes["double against humans by the plugin"].append(label)
+        if b.effect == RANDOM_HITS_EFFECT and not heal:
+            self.rule(b, hits={"base": RANDOM_HITS, "random": True})
+            self.fixes["attacks on random targets by the plugin"].append(label)
+        if heal and b.power and not b.flags1 & IGNORES_DEFENSE_FLAG and not b.flags3 & (FRACTION_FLAG | LIFT_FLAG):
+            self.rule(b, times={"defended": True})
+            self.fixes["healing cut by defense by the plugin"].append(label)
         # fractions
         if b.flags3 & FRACTION_FLAG:
             fid = 34 if heal else 33
@@ -631,6 +674,43 @@ class SpellPorter:
                           ("fraction", b.flags3 & FRACTION_FLAG and funcs != before)):
             if did:
                 self.fixes[kind].append(label)
+
+    def powerless(self, t, b, new):
+        """A miss when the mod gave the spell a power and the finished row makes nothing of it: only statuses, no program
+        and no rule of the plugin's. Asked once the row is done, since effect_fields may still give it a program (a mod's
+        Bedevil) or the plugin its amount (a mod's Mindblow)."""
+        if not b.power or b.power == t.power or b.flags3 & (FRACTION_FLAG | HEAL_FLAG) or new.get("process_prog", "None") != "None" \
+                or M.spell(b.id) in effect_rules:
+            return
+        sig = fsig(self.fg, int(new["battle_function_group_id"]))
+        if sig and all(f[0] in STATUS_FUNCS for f in sig):
+            port_misses.REC.add_unknown("spells", {f"{S.spell_label(self.mod, b.id, b.name) or b.id}: power {b.power} with effect "
+                                                   f"${b.effect:02X}, on a row that deals no damage": 1})
+
+    @staticmethod
+    def rule(b, **what):
+        effect_rules.setdefault(M.spell(b.id), {}).update(what)
+
+    @staticmethod
+    def leaves_damage(effect):
+        """Whether a spell with this special effect still deals the damage its power says: vanilla's routines that only pick
+        targets, statuses or a factor (snes_spell_effects.ROUTINES)."""
+        import snes_spell_effects as E
+        return effect == NO_EFFECT or effect in E.ROUTINES and "by" not in E.ROUTINES[effect]
+
+    def fixed_by_plugin(self, b, new, funcs, label):
+        """A set amount the PR's FixedDamage can't deal: the row's functions become plain magic damage with its statuses,
+        and the amount goes to the plugin (effect_rules). A mod whose amount isn't known (no profile.fixed_spell_heals
+        entry for the effect) is a miss: its row deals damage by the spell's power, which is wrong."""
+        scale = self.profile.fixed_spell_heals.get(b.effect)
+        if scale and b.power:
+            self.rule(b, amount={"fixed": b.power * scale})
+            self.fixes["fixed damage by the plugin"].append(f"{label} {b.power * scale}")
+        else:
+            port_misses.REC.add_unknown("spells", {f"{label}: a set amount on more than one target": 1})
+        new["data_a"] = new["data_b"] = new["data_c"] = "0"
+        new["standard_value"] = str(b.power)
+        return [list(MAGIC_DAMAGE_FUNC)] + [f for f in funcs if f[0] in STATUS_FUNCS]
 
     # Functions a whole-field range (9) works with: vanilla's Quake and W Wind have it with 3 and 33; the status
     # functions share 3's class.
@@ -810,6 +890,7 @@ class SpellPorter:
             new["battle_function_group_id"] = str(group)
             if "spell_effects" in self.rom_bits:
                 self.effect_fields(tmpl_spell, tmpl_row, b, new, label)
+            self.powerless(tmpl_spell, b, new)
         if "spell_flags" in self.rom_bits:
             # flags2's own bits, which the template's row carried: Reflect can't bounce it (a mod's HasteX, RegenX,
             # SleepX bounced off a Reflecting ally; its Demi, Drain, Osmose went through the party's Reflect), and
@@ -860,6 +941,7 @@ class SpellPorter:
     def port(self):
         self.tool_attacks()
         unmatched = []
+        effect_rules.clear()
         lore_slots = getattr(self.profile, "lore_slots", None) or VANILLA_LORE_SLOTS
         lore_group = self.vab[M.spell(139)]["ability_group_id"]
         for b in self.bsp:
@@ -931,6 +1013,14 @@ class SpellPorter:
         self.log(f"ability: {len(self.changed['ability'])} changed; new function groups "
                  f"{len(self.changed['function_group'])}, new status groups rows {len(self.changed['condition_group'])}")
         self.log(f"  spells using their own slot's look (no name match): {', '.join(unmatched)}")
+        if effect_rules and not self.effects and not getattr(self.profile, "spell_effect_rules", False):
+            # (a spell the mod left alone does what the remaster made of it, in every mod without the rules)
+            same = lambda b, v: all(getattr(b, f) == getattr(v, f) for f in ("effect", "power", "flags1", "flags2", "flags3"))  # noqa: E731
+            left = {M.spell(b.id) for b in self.bsp if same(b, self.vsp[b.id])}
+            missed = {f"ability {k} needs the plugin's rule {r}, which this mod's plugin data doesn't take": 1
+                      for k, r in effect_rules.items() if k not in left}
+            if missed:
+                port_misses.REC.add_unknown("spells", missed)
         self.float_miss()
         self.hit_messages()
         return self.changed
