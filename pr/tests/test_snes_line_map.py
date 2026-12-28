@@ -52,6 +52,36 @@ class LineMap(unittest.TestCase):
         self.assertEqual(SL.moved({1: "Welcome!", 2: van[2], 3: van[2]}, van), {3: 2})
         self.assertEqual(SL.moved({1: van[3]}, van), {})          # too short to be a sign
 
+    def test_pointed(self):
+        van = {1: 10, 2: 20, 3: 30, 4: None, 5: 50}
+        self.assertEqual(SL.pointed(van, van), {})
+        # 2 and 5 start where 1 does; 3 has words of its own elsewhere; 4 has no text in either
+        self.assertEqual(SL.pointed({1: 10, 2: 10, 3: 90, 4: None, 5: 10}, van), {2: 1, 5: 1})
+        self.assertEqual(SL.pointed({1: 90, 2: 10}, {1: 10, 2: 20}), {})     # line 1 isn't there any more
+
+    def test_a_line_pointed_at_another_is_told_as_it_with_and_without_vanillas_text(self):
+        """A mod points several people's lines at one text, and a seed may write a hint there. With no hint that text is
+        vanilla's, which a ROM-free port's images carry empty: the line read as unchanged and kept its old words."""
+        van = {1: "My knees are bad, take the stairs.", 2: "The bridge fell down last night.", 3: "Buy some bread first.", 4: "Hm!"}
+        keys, starts, blank = {i: [f"K{i}"] for i in van}, {1: 2, 4: 3}, dict.fromkeys(van, "")
+
+        def rows(mod, vanilla, given=None):
+            texts, says = SL.follow(mod, vanilla, starts, given)
+            return SL.rows(texts, vanilla, keys, moved=says)
+        want = {1: {"key": "K2"}, 2: {"key": "K2"}, 3: {"key": "K3"}, 4: {"key": "K3"}}
+        self.assertEqual(rows({1: van[2], 2: van[2], 3: van[3], 4: van[3]}, van), want)          # from the ROMs
+        self.assertEqual(rows(blank, blank), want)                                              # with none
+        hint = {"text": "They say the key is here."}
+        want = {1: hint, 2: hint, 3: {"key": "K3"}, 4: {"key": "K3"}}
+        self.assertEqual(rows({1: hint["text"], 2: hint["text"], 3: van[3], 4: van[3]}, van), want)
+        self.assertEqual(rows({**blank, 1: hint["text"], 2: hint["text"]}, blank), want)
+        # the line it is pointed at is told in our words, or says a third one; and a line settled by hand itself
+        self.assertEqual(rows(blank, blank, {2: "Ours.", 3: 2, 4: "Mine."}),
+                         {1: {"text": "Ours."}, 2: {"text": "Ours."}, 3: {"key": "K2"}, 4: {"text": "Mine."}})
+        self.assertEqual(rows(blank, blank, {2: 3})[1], {"key": "K3"})
+        gone = {i: t for i, t in blank.items() if i not in (1, 2)}       # the seed blanked it (Port.cleared_lines)
+        self.assertEqual([rows(blank, gone)[i] for i in (1, 2)], [{"text": ""}] * 2)
+
     def test_the_map_files_two_versions(self):
         doc = {"version": 3, "lines": {"1": [["K1", 0.9], ["K2", 0.9]]}, "also": {"1": [["L"]]}, "own": {"2": "ours"}}
         with tempfile.TemporaryDirectory() as d:
