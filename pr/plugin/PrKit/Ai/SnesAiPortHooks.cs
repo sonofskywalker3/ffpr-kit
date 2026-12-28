@@ -54,18 +54,18 @@ namespace PrKit.Ai
             if (create != null) h.Patch(create, prefix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(Create_Prefix)),
                                         postfix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(Create_Postfix)));
             // the act's targets: whichever of the act-select's act builders this game has
-            // (overloads: the one taking the ability id and the target array)
-            var builder = typeof(ActSelectEnemy).GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+            // (those that take the ability id and the target array: CreateActData, or every SetActData, as a counter has its own)
+            var builders = typeof(ActSelectEnemy).GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
                 .Where(m => m.Name == "CreateActData" || m.Name == "SetActData")
                 .Where(m =>
                 {
                     var ps = m.GetParameters();
                     return ps.Length >= 2 && ps[0].ParameterType == typeof(int) && ps[1].ParameterType == typeof(Il2CppReferenceArray<BattleUnitData>);
                 })
-                .OrderBy(m => m.Name == "CreateActData" ? 0 : 1).ThenBy(m => m.GetParameters().Length).FirstOrDefault();
-            if (builder != null)
+                .OrderBy(m => m.Name == "CreateActData" ? 0 : 1).ThenBy(m => m.GetParameters().Length).ToList();
+            foreach (var builder in builders.Take(builders.FirstOrDefault()?.Name == "SetActData" ? builders.Count : 1))
                 h.Patch(builder, prefix: new HarmonyMethod(typeof(SnesAiPortHooks), nameof(ActData_Prefix)) { priority = Priority.First });
-            else Log("no act-data builder to hook: the PR picks the targets");
+            if (builders.Count == 0) Log("no act-data builder to hook: the PR picks the targets");
         }
 
         public static void SyncAI_Prefix() => Passes++;
