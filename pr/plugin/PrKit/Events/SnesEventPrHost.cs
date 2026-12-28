@@ -324,6 +324,7 @@ namespace PrKit.Events
                         }
                         else if (Room == null) { Note("object_pos (no PR room)"); return null; }
                         else (x, y) = Room.Cell(x, y);
+                        if (Unseen(vm, obj, e)) { parked = (x, y); vm.Trace.Add("parked", $"e{e}@{x},{y}"); return null; }
                         vm.Trace.Add("pos", $"e{e}@{x},{y}");
                         var body = new List<PrScriptBuilder.Op> { PrScriptBuilder.Make("SetPos", new object[] { x, y }) };
                         if (ins.Args.TryGetValue("dir", out var dir)) body.Add(PrScriptBuilder.Make("LookAt", new object[] { dir }));
@@ -616,6 +617,14 @@ namespace PrKit.Events
         bool partyHid, walkerOut;       // the party's object is hidden; the walker's own one shows
         (int X, int Y) apart, shown;    // the hidden party's cell from the figure's: now, and where the last script left the view
         int apartDir;                   // the way the hidden party faces
+        (int X, int Y)? parked;         // where the scene put the walker's own object while nobody sees it
+
+        // The walker's own object, off the field on the SNES (its switch is off and no scene has shown it): the figure is the
+        // party's alone, and goes to the object's cell only when the scene brings that on. (FF V's way out of the Wind
+        // Shrine's crystal room parks it in a corner of the entrance: the party stood in the wall there, shut in.)
+        bool Unseen(SnesEventVm vm, int obj, int e) =>
+            Walker != null && e < 0 && !walkerOut && e == -Walker() && vm.Package.Maps.TryGetValue(vm.SnesMap, out var m) &&
+            m.Npcs.Find(n => vm.Dialect.NpcFirst + n.Index == obj) is { } npc && !SnesEventRouter.SwitchOn(npc);
 
         void Apart(bool party, int e, List<PrScriptBuilder.Op> body, string seen, int dx, int dy)
         {
@@ -623,7 +632,12 @@ namespace PrKit.Events
             void Drop(string mnemonic) => body.RemoveAll(o => o.Mnemonic == mnemonic);
             if (!party)
             {
-                if (seen == "show") walkerOut = true;
+                if (seen == "show")
+                {
+                    walkerOut = true;
+                    if (parked is { } at) body.Insert(0, PrScriptBuilder.Make("SetPos", new object[] { at.X, at.Y }));
+                    parked = null;
+                }
                 if (partyHid && walkerOut) apart = (apart.X - dx, apart.Y - dy);
                 if (seen == "hide" && walkerOut)
                 {
@@ -659,7 +673,7 @@ namespace PrKit.Events
             shown = apart;
         }
 
-        void Together() { partyHid = walkerOut = false; apart = shown = (0, 0); }
+        void Together() { partyHid = walkerOut = false; apart = shown = (0, 0); parked = null; }
 
         // how far an object's actions move it
         static (int Dx, int Dy) Steps(SnesEventVm vm, SnesEventAction[] actions)

@@ -77,6 +77,11 @@ namespace PrKit.Events
             return new SnesEventVm(SnesEventRunner.Dialect, SnesEventRunner.Package, SnesEventRunner.State, SnesEventRunner.Host) { SnesMap = snesMap }.EventOf(addr);
         }
 
+        // whether an entry with no event due has nothing left to wait for (SnesEventVm.Done)
+        static bool Done(int addr, int snesMap) =>
+            SnesEventRunner.Dialect != null && SnesEventRunner.State != null &&
+            new SnesEventVm(SnesEventRunner.Dialect, SnesEventRunner.Package, SnesEventRunner.State, SnesEventRunner.Host) { SnesMap = snesMap }.Done(addr);
+
         // The events run so far since the player last had the party, each the trigger under the last one's landing
         static readonly HashSet<int> landed = new HashSet<int>();
 
@@ -397,7 +402,7 @@ namespace PrKit.Events
         // The party is in a room and its own load script is done: the remaster's NPCs whose SNES NPCs all have their
         // switch off are taken off, as the SNES leaves them out when it loads a map (a boss beaten, a guard who left), and
         // so are those whose SNES NPC the mod took off the map (the room's Gone), and the objects that stand in an NPC's
-        // place (the room's Stands: a boss's figure and the walls beside it).
+        // place (the room's Stands: a boss's figure and the walls beside it, the lock of a door).
         // From here on the events show and hide them (SnesEventPrHost.Mirror). Only where the package says which
         // switches a new game starts with (init_bits): without, the VM's state doesn't know an NPC that is there.
         public static void Settle()
@@ -411,7 +416,9 @@ namespace PrKit.Events
                 settled = visit;
                 ShowAdded(MapScripts.MapId, true);
                 if (p.InitFirst < 0) return;
-                if (Here() is not { } here) return;
+                if (Current() is not { } here) return;
+                bool ours = p.Owned.Contains(here.SnesMap);     // a map the mod left alone: only the locks of its doors
+                if (!ours && here.Pr.Stands.Count == 0) return;
                 var fc = FieldMaps.Controller;
                 if (fc?.entityList == null) return;
                 var gone = new List<int>();
@@ -426,7 +433,7 @@ namespace PrKit.Events
                         gone.Add(prop.EntityId);
                         continue;
                     }
-                    if ((int)prop.ObjectType != NpcObject || p.IsAdded(MapScripts.MapId, prop.EntityId)) continue;
+                    if (!ours || (int)prop.ObjectType != NpcObject || p.IsAdded(MapScripts.MapId, prop.EntityId)) continue;
                     var mine = here.Pr.Triggers.FindAll(t => t.EntityId == prop.EntityId);
                     if (!here.Pr.Gone.Contains(prop.EntityId) &&
                         (mine.Count == 0 || mine.Exists(t => t.Kind != "npc" || t.Role != SnesEventPackage.TriggerRole.Plain || Shown(here.Room, t)))) continue;
@@ -549,6 +556,13 @@ namespace PrKit.Events
                 {
                     return PrOwn(here.Value.Pr, eid, $"object {oid} entity {eid} on the step trigger at ({pick.X},{pick.Y}): entry {ev:X6} runs no event");
                 }
+                // a gate the SNES has nothing (more) to say about is the PR's to open: shut, it would hold the party on its
+                // cell for good. One whose event waits for something (a tablet) stays shut, as on the SNES
+                bool gate = here.Value.Pr.Gates.TryGetValue(eid, out var opening);
+                if (gate && EventOf(ev, here.Value.SnesMap) == 0 && Done(ev, here.Value.SnesMap))
+                {
+                    return PrOwn(here.Value.Pr, eid, $"object {oid} entity {eid}, a gate at ({pick.X},{pick.Y}): entry {ev:X6} runs no event");
+                }
                 // an event earlier in this room visit gave the NPC another talk event
                 var npc = pick.Kind == "npc" ? here.Value.Room.Npcs.FirstOrDefault(n => n.X == pick.X && n.Y == pick.Y && n.Event == pick.Event) : null;
                 if (npc != null && SnesEventRunner.Dialect != null &&
@@ -559,6 +573,14 @@ namespace PrKit.Events
                 Kit.Info("[snesev] route " + LastRoute);
                 // the event changes the map's tiles: the room shows it with the PR's own script, once the event is over
                 WaitToShow(here.Value.Pr, eid, EventOf(ev, here.Value.SnesMap));
+                // an event that does nothing but open the gate: the PR opens it its own way, now, and the event has its flags
+                // when that is over
+                if (gate && opening.Contains(EventOf(ev, here.Value.SnesMap)))
+                {
+                    gateEvent = (lastRevision, ev, here.Value.SnesMap, here.Value.Pr);
+                    gateRoute = Routed;
+                    return true;
+                }
                 SnesEventRunner.Run(ev, here.Value.SnesMap, here.Value.Pr);
                 return false;
             }
@@ -603,7 +625,18 @@ namespace PrKit.Events
         // the room change the running event waits to show (the room visit it belongs to, the PR's script)
         static (int Revision, string Script)? roomChange;
         // that script has the change's shaking and sounds: the event's own are left out (SnesEventPrHost)
-        public static bool ShowsRoomChange => roomChange is { } c && c.Revision == lastRevision;
+        public static bool ShowsRoomChange => roomChange is { } c && c.Revision == lastRevision || gateRoute == Routed;
+
+        // the event of a gate the PR is opening itself (the room visit it belongs to), and the route that began it
+        static (int Revision, int Event, int SnesMap, SnesEventPackage.PrRoom Pr)? gateEvent;
+        static int gateRoute = -1;
+
+        static void GateEvent(int revision)
+        {
+            if (gateEvent is not { } g || SnesEventRunner.Busy || MapScripts.Busy) return;
+            gateEvent = null;
+            if (g.Revision == revision) SnesEventRunner.Run(g.Event, g.SnesMap, g.Pr);
+        }
 
         static void WaitToShow(SnesEventPackage.PrRoom room, int entity, int ev) =>
             roomChange = room.Shows.TryGetValue(entity, out var show) && show.Events.Contains(ev) ? (lastRevision, show.Script) : null;
@@ -654,7 +687,7 @@ namespace PrKit.Events
             return npc == null || SwitchOn(npc);
         }
 
-        static bool SwitchOn(SnesEventPackage.Npc npc)
+        internal static bool SwitchOn(SnesEventPackage.Npc npc)
         {
             var s = SnesEventRunner.State;
             // a show bit below the game's first NPC switch is no switch: always shown. FF VI's start at 0x300; a package
@@ -692,6 +725,7 @@ namespace PrKit.Events
                 changedFrame = UnityEngine.Time.frameCount;
             }
             ShowAdded(f.Value.MapId);
+            GateEvent(f.Value.Revision);
             ShowRoomChange(f.Value.Revision);
             KeepAway(f.Value.Revision);
             Walked();

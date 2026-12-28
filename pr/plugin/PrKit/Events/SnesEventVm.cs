@@ -352,6 +352,18 @@ namespace PrKit.Events
             return k < 0 ? 0 : Math.Max(0, en.Cases[k].Event);
         }
 
+        // Whether an entry with no event due has had its say (its events clear the way for good: the bit they set is what
+        // keeps them from running again) or only answers someone who faces the other way. False: one of its events still
+        // waits for a bit nobody has set (the Pyramid's gate without the tablet).
+        public bool Done(int addr)
+        {
+            if (!Package.Entries.TryGetValue(addr, out var en)) return false;
+            for (int k = 0; k < en.Cases.Count; k++)
+                if (en.Cases[k].Event > 0 && !Array.Exists(en.Cases[k].Conds, w => w.Set && !State.Bit(w.Bit)) &&
+                    (k >= en.Compares.Count || Holds(Array.FindAll(en.Compares[k], c => c.Quantity != "facing")))) return true;
+            return false;
+        }
+
         // an entry's first case whose bits and compares hold, or -1
         int Case(SnesEventPackage.Entry en)
         {

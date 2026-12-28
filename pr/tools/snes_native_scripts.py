@@ -12,7 +12,8 @@ remaster's scripts; no list of objects is kept by hand:
              room row's "gone"). One who waits off the room's cells for a scene, and stands for nobody of the mod's, is
              gone and cut.
   stands     (stands) an object of the remaster's, not one of its people, in an NPC's place: a boss's figure, the walls
-             beside it, a fire, a sealed weapon. It is there as long as the NPC is (the room row's "stands").
+             beside it, a fire, a sealed weapon, the lock of a door. It is there as long as the NPC is (the room row's
+             "stands"). One that shuts a door the SNES never shuts stands for nobody, and is never there.
   owned too  (flag_driven, landed_on) maps the mod left alone that the port must answer for all the same.
 
 A game's event front end (snes_event_common.FrontEnd) is the seam. On top of FrontEnd's, the game's module gives:
@@ -31,6 +32,10 @@ from functools import lru_cache
 import snes_event_common as C
 
 TILE_PRIMS = ("tiles",)     # the dialect primitives that change a map's tiles
+GATE = 8                    # the PR map object type of a gate (OpenTrigger)
+DOOR = 3                    # ... of a door to another map (GotoMap)
+# the dialect primitives of an event that does nothing but open a gate (and walk the party through it)
+OPENING = {"tiles", "event_bit", "actor", "sound", "sound_driver", "shake", "wait", "nop", "return", "unsupported"}
 FIGURES = {5, 10, 11}       # PR map object types that can stand in a person's place: a wall, a figure, a picture
 
 
@@ -127,7 +132,7 @@ class NativeScripts:
                     count += len(gone)
         return count
 
-    def stands(self, maps, owned, first, seen):
+    def stands(self, maps, owned, first, seen, lock=lambda m, slot: False, open_doors=()):
         """Writes each room row's "stands", {entity id: [NPC slots]}: the objects of the remaster's that are none of its
         people (FIGURES) and stand on an SNES NPC's cell, or answer for one. The remaster takes them off with story flags
         of its own, which a port never sets, so without this they stay for good: the boss beaten, his figure and two
@@ -136,12 +141,20 @@ class NativeScripts:
         SnesEventPrHost.Mirror).
         first(bit) -> whether an NPC's switch is on when a game starts; seen(m, slot) -> whether the NPC has a picture.
         One that starts away counts only with a picture, and only for an object that is in the way: any other is a spot
-        for a scene to use, and what the remaster draws on its cell is the room's (the Wind Crystal). -> how many
-        objects."""
+        for a scene to use, and what the remaster draws on its cell is the room's (the Wind Crystal).
+        On a map the mod left alone only the locks of its doors count (lock(m, slot): an NPC who is an obstacle and no
+        more), each there while his switch is on. A mod that turns the switch off from the first event on has the door open (FF V's
+        Castle Exdeath: no way out of it, 2026-12-27). The remaster's own lock can stand a row off his cell, in the
+        door itself.
+        open_doors: {(SNES map, x, y)}, the exits the remaster shuts until a scene of the original has been played, and
+        the SNES never does. -> how many objects."""
         count = 0
-        for m in owned:
-            d = maps.get(str(m)) or {}
+        for m in sorted(int(k) for k in maps):
+            d = maps[str(m)]
             if self.g.is_world(m):
+                continue
+            if m not in owned:
+                count += self.locks(d, first, lambda slot: lock(m, slot))
                 continue
             people = [n for n in d.get("npcs", []) if (n[1], n[2]) != (0, 0) and (first(n[4]) or seen(m, n[0]))]
             for r in d.get("rooms", []) if people else ():
@@ -163,6 +176,37 @@ class NativeScripts:
                 if rows := {str(e): sorted(slots) for e, slots in sorted(rows.items()) if e in there | solid}:
                     r["stands"] = rows
                     count += len(rows)
+        for m, x, y in sorted(open_doors):
+            for r in (maps.get(str(m)) or {}).get("rooms", []) if m in owned else ():
+                doors, solid = self.doorways(r)
+                for e in sorted(solid.get(C.row_cell(r, x, y), ())):
+                    if C.row_cell(r, x, y) in doors and str(e) not in r.get("stands", {}):
+                        r.setdefault("stands", {})[str(e)] = []
+                        count += 1
+        return count
+
+    def doorways(self, r):
+        """-> ({the cells of room row r's doors}, {cell: {the objects (FIGURES) that shut it}})."""
+        doors, solid = set(), {}
+        for _fn, t, x, y, p in self.fe.room_objects(r["name"]):
+            if t == DOOR:
+                doors.add((x, y))
+            elif t in FIGURES and p.get("collision") and p.get("entity_id", 0) > 0:
+                solid.setdefault((x, y), set()).add(p["entity_id"])
+        return doors, solid
+
+    def locks(self, d, first, lock):
+        """stands, on a map the mod left alone: the locks of its doors -> how many."""
+        count, locks = 0, [n for n in d.get("npcs", []) if (n[1], n[2]) != (0, 0) and first(n[4]) and lock(n[0])]
+        for r in d.get("rooms", []) if locks else ():
+            doors, solid = self.doorways(r)
+            for slot, x, y, _entry, _bit in locks:
+                if (at := C.row_cell(r, x, y)) is None:
+                    continue
+                spot = next((c for c in (at, (at[0], at[1] - 1), (at[0], at[1] + 1)) if c in doors and c in solid), None)
+                for e in sorted(solid.get(spot, ())):
+                    r.setdefault("stands", {}).setdefault(str(e), []).append(slot)
+                    count += 1
         return count
 
     def flag_driven(self, maps, owned):
@@ -214,6 +258,32 @@ class NativeScripts:
                 if e in played and not quiet and any(ev for _c, ev in cases):
                     out.setdefault(m, set()).add((x, y))
         return out
+
+    def gates(self, rom, maps, owned, entries):
+        """Writes the rooms' "gates" rows, {entity id: [events]} -> how many: the PR's gates an SNES trigger is tied to,
+        each with those of its events that are the gate opening and no more. A gate is an obstacle until its own action
+        has opened it, so a port that runs the SNES event in its place shuts the party in on its cell: the router leaves
+        the action to the PR, and gives the event its flags. A gate with no such event is listed too: it opens once the
+        SNES has nothing left to say there."""
+        g, plain, n = self.g, {}, 0
+
+        def opening(e):
+            if e not in plain:
+                prims = {g.prim(rom.dl, op) for c in g.calls(rom, e)
+                         for _pos, op, _n in self.fe.walk(g.event_bytes(rom, c), 0, rom.dl)}
+                plain[e] = prims <= OPENING and bool(prims & {"tiles", "event_bit", "actor"})
+            return plain[e]
+        for m in owned:
+            for r in (maps.get(str(m)) or {}).get("rooms", []):
+                gates = {p["entity_id"] for _fn, t, _x, _y, p in self.fe.room_objects(r["name"]) if t == GATE and p.get("entity_id")}
+                rows = {}
+                for t in r["triggers"]:
+                    if t[6] in gates:
+                        rows.setdefault(t[6], set()).update(e for _c, e in entries[str(t[3])]["cases"] if e and opening(e))
+                if rows:
+                    r["gates"] = {str(k): sorted(v) for k, v in sorted(rows.items())}
+                    n += len(rows)
+        return n
 
     def room_changes(self, rom, maps, owned, entries):
         """Writes the rooms' "shows" rows, {entity id: [script, [events]]} -> how many. A trigger's event changes the

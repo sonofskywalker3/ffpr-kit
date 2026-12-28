@@ -1097,6 +1097,25 @@ class OwnedMapsTest(unittest.TestCase):
         self.assertEqual(room["triggers"][-1], ["tile", 10, 10, 101, -1, -1, 2, 4])
         self.assertEqual(room["cut"], [3])
 
+    def test_gates(self):
+        # (what each event holds: the opening itself; the opening after a fight; a line; the party's step through it; a warp)
+        codes = {5: [0xF3, 0xA4], 6: [0xBD, 0xF3], 7: [0xC8], 8: [0x01], 9: [0xF3, 0xE0]}
+        EV = self.patched(room_objects=lambda name: [("f", t, 1, 1, {"entity_id": e} if e else {}) for t, e in
+                                                     ((8, 1), (8, 2), (3, 3), (8, 0), (8, 4))],
+                          calls=lambda rom, e: {e}, _body_bytes=lambda rom, a: bytes(codes[a]),
+                          walk=lambda b, pos, dl: iter([(i, op, 1) for i, op in enumerate(b)]))
+
+        class Rom:
+            dl = {"ops": {"F3": {"prim": "tiles"}, "A4": {"prim": "event_bit"}, "BD": {"prim": "battle"}, "C8": {"prim": "message"},
+                          "E0": {"prim": "warp"}}}
+            events = list(range(10))
+        room = {"name": "R", "triggers": [["tile", 1, 1, 100, -1, -1, 1], ["tile", 1, 2, 101, -1, -1, 1], ["tile", 2, 1, 102, -1, -1, 2],
+                                          ["tile", 3, 1, 100, -1, -1, 3]]}
+        entries = {"100": {"cases": [[[], 0], [[], 5], [[], 6]]}, "101": {"cases": [[[], 8]]}, "102": {"cases": [[[], 7], [[], 9]]}}
+        self.assertEqual(EV.NS.gates(Rom, {"30": {"rooms": [room]}}, {30}, entries), 2)
+        # the second opens once the SNES has nothing left to say; the door (3) is none, the last gate nobody's
+        self.assertEqual(room["gates"], {"1": [5, 8], "2": []})
+
     def test_people_the_mod_took_off_a_map_are_gone(self):
         from types import SimpleNamespace
         people = lambda *rows: lambda name: [("f", t, x, y, {"entity_id": e, "script_id": e}) for t, e, x, y in rows]      # noqa: E731
@@ -1133,6 +1152,22 @@ class OwnedMapsTest(unittest.TestCase):
         self.assertEqual(EV.NS.stands(maps, {29, 31}, lambda bit: bit < 0x280, lambda m, slot: slot != 5), 5)
         self.assertEqual(room["stands"], {"1": [1, 7], "2": [0], "3": [2], "6": [3], "11": [8]})
         self.assertNotIn("stands", maps["31"]["rooms"][0])
+
+    def test_locks_go_with_their_npc_and_doors_open_on_the_snes_stay_open(self):
+        objs = lambda *rows: lambda name: [(f, t, x, y, {"entity_id": e, "collision": t == 5}) for f, t, e, x, y in rows]      # noqa: E731
+        # doors at (5, 5), (8, 8) and (3, 3). 2 locks the first, on its cell; 4 the second, a row above its NPC; 5 shuts
+        # the third, on nobody's cell; 6 is a wall next to it and 7 one below an unseen NPC that no door is near
+        EV = self.patched(room_objects=objs(("d", 3, 1, 5, 5), ("d", 5, 2, 5, 5), ("d", 3, 3, 8, 8), ("d", 5, 4, 8, 8), ("d", 3, 8, 3, 3),
+                                            ("d", 5, 5, 3, 3), ("d", 5, 6, 3, 4), ("d", 5, 7, 20, 20)))
+        npcs = [[0, 5, 5, 1, 0x240], [1, 8, 9, 1, 0x241], [2, 20, 20, 1, 0x242], [3, 3, 3, 1, 0x243], [4, 3, 3, 1, 0x280]]
+        row = lambda: {"npcs": npcs, "rooms": [{"name": "R", "dx": 0, "dy": 0, "triggers": []}]}      # noqa: E731
+        maps = {"40": row(), "41": row(), "42": {**row(), "npcs": []}}
+        # NPC 3 is a person before the door, 4 is off when a game starts: neither is a lock
+        EV.NS.stands(maps, {41, 42}, lambda bit: bit < 0x280, lambda m, slot: slot == 3, lambda m, slot: slot != 3,
+                     {(42, 3, 3), (40, 3, 3)})
+        self.assertEqual(maps["40"]["rooms"][0]["stands"], {"2": [0], "4": [1]})      # left alone: the locks, no more
+        self.assertEqual(maps["42"]["rooms"][0]["stands"], {"5": []})
+        self.assertEqual(maps["41"]["rooms"][0]["stands"], {"2": [0], "5": [3], "7": [2]})
 
 
 class OwnClearsTest(unittest.TestCase):
@@ -1573,10 +1608,10 @@ class HostCommandsTest(unittest.TestCase):
             # world 0 is the PR's map 1 (offset 0): the ship, then the airship slot drawn as the ship (graphic 21)
             # (the vehicle's other rows leave the map first: the SNES has one of each)
             got = EV.vehicle_ops(0xD2, bytes([0x00, 0x54, 0x4F, 0xB5]), mn)
-            self.assertEqual(got[-1]["operands"]["iValues"][:5], [2, 1, 84, 79, 0])
+            self.assertEqual(got[-1]["operands"]["iValues"][:5], [2, 1, 84, 79, 3])      # (on the first world's own layer)
             self.assertEqual({o["mnemonic"] for o in got[:-1]}, {"LoseVehicle"})
             got = EV.vehicle_ops(0xD2, bytes([0x02, 0x57, 0x69, 0xD5]), mn)
-            self.assertEqual(got[-1]["operands"]["iValues"][:5], [17, 19, 87, 105, 0])
+            self.assertEqual(got[-1]["operands"]["iValues"][:5], [17, 19, 87, 105, 2])
             self.assertIsNone(EV.vehicle_ops(0xD2, bytes([0x40, 1, 1, 0xB5]), mn))   # not a world map
 
 

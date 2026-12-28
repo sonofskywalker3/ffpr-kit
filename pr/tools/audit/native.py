@@ -298,6 +298,10 @@ def unfired(seed, rooms=None):
     out = []
     same = {int(m): {tuple(r) for r in rows} for m, rows in (seed.vanilla_triggers or {}).items()}
     mod_reads = _mod_reads(seed, same)
+    # the flags only the port's own events write: the remaster can't tell what the original game's triggers that go by one
+    # would do (the porter's own rule: FrontEnd.unanswered)
+    ours = C.FrontEnd.port_flags(seed.pkg["maps"], seed.owned, seed.pkg["entries"], same,
+                                 lambda e: {b for b, _v in ev.entry_effects(e).bits}, {r[2] for r in seed.pkg.get("native_flags") or ()})
     ids = {int(k): i for k, i in (seed.pkg.get("loads_as") or {}).items()}
     settable = ev.written_bits()
     spots = lambda row: [(r["name"], r["dx"], r["dy"]) for r in (row or {}).get("rooms", [])]      # noqa: E731
@@ -338,13 +342,15 @@ def unfired(seed, rooms=None):
             if not fx.progress():
                 lines_only += bool(fx.lines)
                 continue
-            waits = []
+            waits, blind = [], []
             if (kind, x, y, entry) in same.get(m, ()):
                 # the original game's own trigger, untouched by the mod: the port has nothing of the mod's to carry
                 # here, as in a map the mod didn't change (the remaster plays its own version of the place). It still
                 # counts when it sets a flag one of the mod's own case lists goes by: then the mod's event waits on it.
+                # So does a tile that goes by a flag only the port knows (`blind`).
                 waits = sorted({b for b, _v in fx.bits} & mod_reads)
-                if not waits:
+                blind = sorted(C.FrontEnd.goes_by(seed.pkg["entries"], entry) & ours) if kind == "tile" else []
+                if not waits and not blind:
                     left.append((kind, x, y))
                     continue
             elsewhere = bool(fx.events) and fx.events <= reach
@@ -358,7 +364,9 @@ def unfired(seed, rooms=None):
                                f"{seed.place(m)}: the mod's {kind} at ({x},{y}) can never fire ({why}): {fx.summary()}"
                                + ("; another trigger can still start the same events" if elsewhere else "")
                                + (f"; the original game's own trigger, but it sets flag(s) "
-                                  f"{', '.join(f'{b:X}' for b in waits[:4])} the mod's own triggers go by" if waits else ""),
+                                  f"{', '.join(f'{b:X}' for b in waits[:4])} the mod's own triggers go by" if waits else
+                                  f"; the original game's own trigger, but it goes by flag(s) "
+                                  f"{', '.join(f'{b:X}' for b in blind[:4])} only the port's events write" if blind else ""),
                                snes_map=m, cell=[x, y], entry=entry, rewards=sorted(set(fx.rewards)),
                                events=sorted(fx.events)[:8], objects=_objects_on(seed, d, kind, x, y)))
         if left:

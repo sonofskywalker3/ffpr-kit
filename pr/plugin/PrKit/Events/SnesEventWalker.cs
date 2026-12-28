@@ -472,8 +472,10 @@ namespace PrKit.Events
             if (stepObject == null && fc.entityList != null)
                 foreach (var e in fc.entityList)
                     if (e != null && Shows(e) && e.TryCast<EventTriggerEntity>() != null && CellOf(fc, e) == (x, y)) { stepObject = e; break; }
-            bool routed = SnesEventRouter.Stepped("placed") ||
-                          stepObject != null && !SnesEventRouter.Action_Prefix(stepObject) && SnesEventRunner.Busy;
+            // (a gate's event comes a moment after its action, which the PR keeps: SnesEventRouter.GateEvent)
+            int before = SnesEventRouter.Routed;
+            bool routed = SnesEventRouter.Stepped("placed") || stepObject != null &&
+                          (SnesEventRouter.Action_Prefix(stepObject) ? SnesEventRouter.Routed > before : SnesEventRunner.Busy);
             lines.Add(routed ? "routed " + SnesEventRouter.LastRoute.Replace(';', ',') : "own nothing answers (placed)");
             Go(Phase.Run);
         }

@@ -255,7 +255,7 @@ class Commands(unittest.TestCase):
                 pid, _n, dx, dy, _ok = rows[m][0]
                 self.assertEqual(got[-2:], [("SetVehicle", row, pid, 5 + dx, 6 + dy, 0, 2), ("SysCall", EV.BOARD[row])])
                 self.assertEqual({r for _op, r in got[:-2]}, set(EV.VEHICLE_ROWS[v]) - {row})     # one of each vehicle
-            self.assertEqual(EV.vehicle_ops(0xD2, bytes([2, 5, 6, 6 << 5 | 24]), self.mn)[-1], ("SetVehicle", 19, 19, 6, 8, 0))
+            self.assertEqual(EV.vehicle_ops(0xD2, bytes([2, 5, 6, 6 << 5 | 24]), self.mn)[-1], ("SetVehicle", 19, 19, 6, 8, 2))
         off = EV.ride_off(self.mn)
         self.assertEqual(off["12"], {"ops": [("SysCall", EV.ALIGHT), ("LoseVehicle", 12)]})
         self.assertEqual({int(t) for t in off}, {t for rows in EV.VEHICLE_ROWS.values() for t in rows})

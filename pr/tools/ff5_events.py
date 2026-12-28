@@ -434,6 +434,11 @@ def is_actor(op):
     return op <= 0x6F or 0x80 <= op <= 0x9F
 
 
+def prim(dl, op):
+    """What a command does: its dialect primitive; "actor": the party's step or pose; "object": another figure's."""
+    return "actor" if op <= 0x6F else "object" if is_actor(op) else (dl["ops"].get(f"{op:02X}") or {}).get("prim")
+
+
 walk = FE.walk
 
 
@@ -1052,6 +1057,13 @@ def npc_looks():
 match_object = C.match_object
 
 
+# SetVehicle's layer on a world map (3 the remaster's "UpperLayer", 2 its "GroundLayer"): the one the party walks on there,
+# the first world's another than the others' (their entrances' in entity_default, and the remaster's scenes for the third
+# world). 0 would be the one the party stands on at that moment: a scene in some room's upper part left its vehicle where
+# the world map neither shows it nor lets anybody board it.
+WORLD_LAYER = {0: 3, 1: 2, 2: 2, 3: 2, 4: 2}
+
+
 def place_vehicle(v, graphic, m, x, y, mn, *args):
     """The PR ops that stand vehicle v (its graphic, None unknown) on a cell of SNES map m, a world map or a room that is
     flown through: any other row it can be off the maps first (the SNES has one of each: the airship the game turned into a
@@ -1067,11 +1079,11 @@ def place_vehicle(v, graphic, m, x, y, mn, *args):
 
 
 def vehicle_ops(op, b, mn):
-    """D2 (show vehicle: world map, x, y, vvvaaagg) -> SetVehicle [PR transportation, PR world map, x, y, 0], the rows
+    """D2 (show vehicle: world map, x, y, vvvaaagg) -> SetVehicle [PR transportation, PR world map, x, y, layer], the rows
     vehicle v could also be off the maps; C2 (hide vehicle v) -> LoseVehicle per row v can be. mn(name, i): a PR script
     command. None for anything else."""
     if op == 0xD2 and len(b) >= 4:
-        return place_vehicle(b[3] >> 5, b[3] & 0x1F, b[0], b[1], b[2], mn, 0)[1]
+        return place_vehicle(b[3] >> 5, b[3] & 0x1F, b[0], b[1], b[2], mn, WORLD_LAYER.get(b[0], 0))[1]
     if op == 0xC2 and b and b[0] in VEHICLE_ROWS:
         return [mn("LoseVehicle", i=[t]) for t in VEHICLE_ROWS[b[0]]]
     return None
@@ -1363,6 +1375,7 @@ def scene_cells(rom, m):
 
 NO_SPRITE = 0     # the SNES sprite of an NPC with no picture (a spot that is talked to): its PR look draws nothing
 UNSEEN = (NO_SPRITE, 0xFF)
+OBSTACLE = 0x12   # ... of one that is only in the way: a counter to talk over, the lock of a door
 
 
 def left_to_the_game(vanilla, maps, entries, landed={}, must_hear=()):
@@ -1391,7 +1404,8 @@ def _answer_untied(rom, vrom, maps, owned, entries, code, events, add_npc, flags
     ev = Events(SimpleNamespace(dl=rom.dl, pkg={"entries": entries}, code=code, events=events, owned=owned))
     same = left_to_the_game(vanilla_triggers(rom, vrom), maps, entries, landed, must_hear)
     met = FE.layouts(flags)
-    left = FE.unanswered(maps, owned, entries, same, lambda entry: {b for b, _v in ev.entry_effects(entry).bits}, met)
+    left = FE.unanswered(maps, owned, entries, same, lambda entry: {b for b, _v in ev.entry_effects(entry).bits}, met,
+                         known={row[2] for row in flags or ()})
     sprites = rom.npc_sprites()
 
     def add(m, slot, entry, x, y, r, at, look):
@@ -1550,10 +1564,12 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
         tally.update(_answer_untied(rom, vrom, maps, owned, entries, code, events, add_npc, flags, landed, must_hear))
         tally["people_gone"] = NS.left_behind(rom, vrom, maps, owned)
     tally["room_changes"] = NS.room_changes(rom, maps, owned, entries)
+    tally["gates"] = NS.gates(rom, maps, owned, entries)
     at, size = INIT_NPC_SWITCH
     switches = bytes(rom.data[hirom(at):hirom(at) + size])
     tally["stands"] = NS.stands(maps, owned, lambda bit: bool(switches[(bit - NPC_BIT) >> 3] >> ((bit - NPC_BIT) & 7) & 1),
-                                lambda m, slot: sprites.get(m, {}).get(slot) not in (*UNSEEN, None))
+                                lambda m, slot: sprites.get(m, {}).get(slot) not in (*UNSEEN, None),
+                                lambda m, slot: sprites.get(m, {}).get(slot) == OBSTACLE, OPEN_DOORS)
     # warps and PR ops, per command
     warps, ops = {}, {}
     added_points = {}   # FrontEnd.landing's: the arrival points the rooms lack
@@ -1694,6 +1710,13 @@ def scene_cut(rom, e):
     that cut the scene left bit writes in its place."""
     steps = [op for x in sorted(calls(rom, e)) for _pos, op, _n in walk(_body_bytes(rom, rom.events[x]), 0, rom.dl)]
     return bool(steps) and not C.plays_scene(steps, rom.dl)
+
+
+# doors the remaster keeps shut with story flags of its own until one of the original's scenes has been played, while on
+# the SNES the door itself is open from the start and only the scene stands before it: (SNES map, x, y) of the exit.
+# Tried in the emulator, 2026-12-27.
+OPEN_DOORS = {(119, 16, 15),        # the Walse Meteorite's way in (the PR's flag 0:38, the King of Walse's scene)
+              (194, 12, 46)}        # below the desert, on to the catapult (its flag 0:63, the scene after the Sandworm)
 
 
 RARE_ODDS = 64          # of 256: how often an event battle is its group's second formation

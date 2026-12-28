@@ -892,6 +892,21 @@ class Unanswered(unittest.TestCase):
         # the second room has no object for the trigger the first one ties
         self.assertIn(("tile", 9, 9, 100, -1), got[5][1])
 
+    def test_a_way_out_that_goes_by_a_flag_only_the_port_knows(self):
+        # the lifts of the Fire-Powered Ship: the port pulls the lever (its event sets 134), so the lift's door, the original
+        # game's own, is the port's too; and the door that goes by what that one's event sets (135). Not the one that goes by
+        # a flag the remaster has as well (136), nor by one no event of the port's writes (137)
+        import snes_event_common as C
+        maps = {"5": {"tiles": [[1, 1, 100], [2, 2, 101], [3, 3, 102], [4, 4, 103], [5, 5, 104]], "npcs": [],
+                      "rooms": [{"id": 31, "name": "R", "dx": 0, "dy": 0, "entities": {}, "triggers": [["tile", 1, 1, 100, -1, -1, 4]]}]}}
+        ways = lambda bit: {"cases": [[[[bit, 0]], 8], [[], 9]]}                                                    # noqa: E731
+        entries = {"100": {"cases": [[[["facing", "==", [3]]], 7]]}, "101": ways(0x134), "102": ways(0x135), "103": ways(0x136),
+                   "104": ways(0x137)}
+        same = {5: {("tile", t[0], t[1], t[2]) for t in maps["5"]["tiles"]}}
+        writes = lambda entry: {100: {0x134, 0x136}, 101: {0x135}}.get(entry, set())                                # noqa: E731
+        got = C.FrontEnd.unanswered(maps, {5}, entries, same, writes, known={0x136})
+        self.assertEqual([r[1:3] for r in got[5][0]], [(2, 2), (3, 3)])
+
     def test_a_monster_its_own_fight_takes_off_the_map(self):
         import snes_event_common as C
         maps, same = self.maps(), {5: {("npc", 10, 10, 200), ("npc", 11, 11, 201), ("npc", 50, 50, 202)}}

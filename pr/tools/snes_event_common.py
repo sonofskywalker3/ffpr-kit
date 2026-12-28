@@ -754,10 +754,13 @@ class FrontEnd:
         return out
 
     @staticmethod
-    def unanswered(maps, owned, entries, same, writes, met=lambda room, entity: {True}):
+    def unanswered(maps, owned, entries, same, writes, met=lambda room, entity: {True}, known=()):
         """{SNES map: {room index: [(kind, x, y, entry, slot)]}}: the triggers ("tile", slot -1) and NPCs ("npc") of the
         owned maps that no PR object stands for in that room of the map, and that the port has to answer itself: the
         mod's own, or the original game's with an event that writes a flag one of the mod's own case lists goes by.
+        So is a tile of the original game's that goes by a flag only the port's events write, the remaster having none
+        for it (known: the flags it has): it can't tell which case holds (the lifts of the Fire-Powered Ship, whose lever
+        the port pulls: their doors led back to the deck the party came from).
         A trigger whose every PR object can be missing (met: FrontEnd.layouts) is answered too, whoever's it is: those
         objects wait for a story of the remaster's that a port doesn't tell. So is an NPC whose own event switches them off
         and whose actor (the room's "entities") can never be there: the remaster brings that one in by a scene the port
@@ -775,6 +778,8 @@ class FrontEnd:
                     continue
                 for conds, _ev in (entries.get(str(entry)) or {}).get("cases", []):
                     reads.update(c[0] for c in conds or [] if isinstance(c, list) and len(c) == 2 and isinstance(c[0], int))
+
+        ours = FrontEnd.port_flags(maps, owned, entries, same, writes, known)
         out = {}
         for m in sorted(owned):
             d = maps.get(str(m)) or {}
@@ -789,10 +794,38 @@ class FrontEnd:
                         continue
                     actor = r.get("entities", {}).get(f"{slot:02X}", 0) if kind == "npc" else 0
                     waits = actor > 0 and switches.get(slot) in writes(entry) and True not in met(r["name"], actor)
-                    if row[:4] not in tied and row[:4] in same.get(m, ()) and not waits and not (writes(entry) & reads):
+                    if row[:4] not in tied and row[:4] in same.get(m, ()) and not waits and not (writes(entry) & reads) \
+                            and not (kind == "tile" and FrontEnd.goes_by(entries, entry) & ours):
                         continue
                     out.setdefault(m, {}).setdefault(k, []).append(row)
         return out
+
+    @staticmethod
+    def goes_by(entries, entry):
+        """{bit}: the flags an entry's case list goes by."""
+        return {c[0] for conds, _ev in (entries.get(str(entry)) or {}).get("cases", []) for c in conds or []
+                if isinstance(c, list) and len(c) == 2 and isinstance(c[0], int)}
+
+    @staticmethod
+    def port_flags(maps, owned, entries, same, writes, known=()):
+        """{bit}: the flags the events of the owned maps' triggers write that the port runs in the remaster's place: those
+        a PR object is tied to or a step cell stands for, the mod's own, and the original game's tiles that go by one of
+        these (unanswered takes them for the port's, so what they write is the port's as well). Without the `known`: the
+        remaster has a flag of its own for those."""
+        rows, ours, known = {}, set(), set(known)
+        for m in owned:
+            d = maps.get(str(m)) or {}
+            tied = {tuple(t[:4]) for r in d.get("rooms", []) for t in r.get("triggers", [])} | \
+                   {("tile", *s[:3]) for r in d.get("rooms", []) for s in r.get("steps", [])}
+            for row in [("tile", t[0], t[1], t[2]) for t in d.get("tiles", [])] + [("npc", n[1], n[2], n[3]) for n in d.get("npcs", [])]:
+                if row in tied or row not in same.get(m, ()):
+                    ours |= writes(row[3]) - known
+                elif row[0] == "tile":
+                    rows[(m, *row)] = row[3]
+        while more := {k for k, entry in rows.items() if FrontEnd.goes_by(entries, entry) & ours}:
+            for k in more:
+                ours |= writes(rows.pop(k)) - known
+        return ours
 
     @staticmethod
     def answer(maps, left, size, objects, add_npc, no_object=lambda m, slot: False, met=lambda room, entity: {True}):
