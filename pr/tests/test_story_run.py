@@ -72,6 +72,13 @@ class StoryRun(unittest.TestCase):
         self.assertNotIn("fixture heal", later[0]["steps"])
         self.assertEqual(len(later), 2)
 
+    def test_legs_tried_by_themselves_start_from_the_saves_they_name(self):
+        r = story.Route(ROUTE)
+        one, two = story.tries("s", r, ["two@one", "one@two"], ["load SLOT title"], ["reset", "load SLOT title"], "C:/shots", {})["runs"][0]["requests"]
+        self.assertEqual(one["steps"][:2], ["load 1 title", story.OWN[0]])
+        self.assertEqual(two["steps"][:3], ["reset", "load 2 title", "fights case one.1"])
+        self.assertFalse([s for q in (one, two) for s in q["steps"] if s.startswith("save")])
+
     def test_a_stop_is_judged_by_what_it_was_to_do(self):
         r = story.Route(ROUTE)
         seen = log("[Info :x] [play] play done one.3 | from 202 5,7; way 3; bit +1BF; battle; song 12; at 204 5,6; seconds 9.1",
