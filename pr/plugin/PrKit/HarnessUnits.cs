@@ -300,8 +300,9 @@ namespace PrKit
                 act = new BattleActData(who, arr, cmd, items, actType, tt);
 #endif
 #if FF5_BUILD
-                // (this constructor takes the act for the Item command's own ability, which does nothing)
-                if (command == 2) act.ChangeUseType(BattleActData.UseType.Item);
+                // (this constructor adds the Item command's own ability, which does nothing, and the game only looks
+                // at an act's item when it has no ability)
+                if (command == 2) { act.abilityList?.Clear(); act.ChangeUseType(BattleActData.UseType.Item); }
 #endif
                 int level = who.BattleUnitDataInfo?.Parameter?.ConfirmedLevel() ?? 0;
                 action = item.Weapon == null ? $"item {selection}" : $"item {selection} (level {level}, weapon attack {item.Weapon.Attack})";
