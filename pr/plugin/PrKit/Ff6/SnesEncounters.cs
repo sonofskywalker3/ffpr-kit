@@ -286,8 +286,8 @@ namespace PrKit.Ff6
                 randomBattle = encounter;
                 // The game asks GetEncountData for the party twice: in this step's CheckEncount, which preloads the battle,
                 // and again where the battle starts (EncounterLot's Excute / RunEncount, decompiled tools/decomp/encounter).
-                // The plan holds for both, or the place's party is preloaded and the cell's own is fought (BNW around
-                // Nikeah, 2026-12-28: 8 of 8).
+                // The plan holds for both, or the place's party is preloaded and the cell's own is fought (so it was until
+                // 2026-12-28).
                 planned = encounter;
                 zoneStale = true;   // the SNES reloads the world map after a battle
                 Battles++;
