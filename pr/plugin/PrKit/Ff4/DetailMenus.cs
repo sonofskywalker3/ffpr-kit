@@ -124,11 +124,9 @@ namespace PrKit.Ff4
 
         static ItemListContentData At(Il2CppSystem.Collections.Generic.IEnumerable<ItemListContentData> list, int index)
         {
-            if (list == null || index < 0) return null;
-            var each = list.GetEnumerator();
-            var step = each.Cast<Il2CppSystem.Collections.IEnumerator>();
-            for (int i = 0; step.MoveNext(); i++) if (i == index) return each.Current;
-            return null;
+            // the menu makes it as a List; walked through the interface, a List's own enumerator fails ("Collection was modified")
+            var rows = list?.TryCast<Il2CppSystem.Collections.Generic.List<ItemListContentData>>();
+            return rows != null && index >= 0 && index < rows.Count ? rows[index] : null;
         }
 
         // this frame's menu, whether it shows a list with pages, and what is under the hand
@@ -207,20 +205,26 @@ namespace PrKit.Ff4
             return magic?.stateMachine != null && magic.stateMachine.Current == AbilityWindow.State.UseList;
         }
 
+        static KeyHelpList Copy(KeyHelpList from)
+        {
+            var to = new KeyHelpList();
+            foreach (var row in from) to.Add(row);
+            return to;
+        }
+
         public static void SetKeyHelp_Prefix(MainMenuController __instance, ref KeyHelpList __0, bool __1, bool __2)
         {
             if (__0 == null || !Hooks.IsA<MainMenuController>(__instance)) return;
             try
             {
                 menu = __instance;
-                (lastHelp, lastRemove, lastSort) = (__0, __1, __2);
+                (lastHelp, lastRemove, lastSort) = (Copy(__0), __1, __2);    // (the menu empties its own list afterwards)
                 hinted = false;
                 if (!Listed(__instance)) return;
                 var labels = MessageManager.Instance?.messageConclusionDictionary;   // a hint's label comes through here
                 if (labels == null || !GameText.Set(HelpId, "Details")) return;
                 labels[HelpId] = HelpId;
-                var with = new KeyHelpList();
-                foreach (var row in __0) with.Add(row);
+                var with = Copy(__0);
                 with.Add(KeyHelpIconManager.CreateIconData(HelpId, false, new[] { MenuKey.Select }));
                 __0 = with;
                 hinted = true;

@@ -29,6 +29,7 @@ namespace PrKit.Ff4
     //   opening, late     an act before anyone's, battles the party starts late in (SnesOpening)
     //   pass_turn         a key that lets a fighter's turn go by (SnesPassTurn)
     //   magnetism         the maps where metal gear stops its wearer (SnesMagnet)
+    //   grounds           the background of each map's fights (SnesGrounds)
     //   growth            items that raise several numbers for good (SnesGrowth)
     //   arrivals          a party member who comes in the middle (SnesArrivals)
     //   auto              battles that play themselves (SnesAuto)
@@ -72,6 +73,7 @@ namespace PrKit.Ff4
                 Part("auto", () => SnesAuto.Apply(h));
                 Part("arrivals", SnesArrivals.Apply);
                 Part("magnetism", () => SnesMagnet.Apply(h));
+                Part("grounds", () => SnesGrounds.Apply(h));
                 Part("growth", () => SnesGrowth.Apply(h));
                 return null;
             });
