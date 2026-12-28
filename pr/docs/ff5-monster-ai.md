@@ -1,0 +1,52 @@
+# FF V: the mod's own monster scripts
+
+Under the SNES combat rules (`CombatRules`) an FF V port's monsters run the scripts of the mod's ROM. Under the Pixel
+Remaster's rules they run the remaster's, exactly as they would without any of this. FF IV has the same on the same host
+(`PrKit/Ai/SnesAiPort.cs`).
+
+| Part | Where |
+|---|---|
+| The data writer: scripts, formations, forms and lines from the ROM | `tools/ff5_ai.py`, called by `port_ff5.py`; `data/ff5_ai.json` |
+| The dialect: conditions, targets, commands, variables, event flags | `plugin/PrKit/Ff5/SnesAiFf5.cs` |
+| The judge: the same battle in the ROM's own code | `tools/romjudge/ai_ff5.py` |
+| The game run and its log reader | `tools/ff5_ai_batch.py` |
+
+## How it gets into a battle
+
+A port carries `snes_ai.json`, and one script of the remaster's that no monster uses is replaced by a shim: one turn and one
+counter that ask the host. **No monster's row names it.** When a battle starts under the SNES rules, the host answers the
+shim's number for each monster the port has a script for (`ISnesAiShim`, `Monster.ScriptId`). So the choice between the
+rules is made battle by battle, and the other side needs no second set of data.
+
+The scripts are read as bytes, not translated: the dialect does what the ROM's `CheckAICondition`, `GetAITarget`,
+`ProcessAIScript` and `CheckReactionConditions` do with them. Three things the ROM does to scripts a mod wrote are kept:
+
+- A set has room for 17 bytes of conditions and 64 of actions. Actions that are longer run into the next set's, which
+  then overwrites them (`_held`).
+- Conditions that are longer have no meaning a port could keep: that monster runs the plain game's script, and the porter
+  says so ("mended").
+- The copy at a battle's start looks for terminators alone, so a script that something else was written over ends where the
+  next terminator is.
+
+## What the remaster stages itself
+
+The remaster's scripts are close copies of the SNES's. Where a SNES script shows other members of its formation (F2), the
+remaster casts an ability that changes the monster's form, adds monsters or changes the party. `STAGE`, `SPECIAL` and
+`LINES` in `ff5_ai.py` say which ability stands for which bytes. Effects, sounds and songs a script asks for (F0, F1, F5,
+F8) aren't played; the trace names them.
+
+A monster whose script needs a staging these tables lack keeps the remaster's script under both rules. `KEPT` lists the
+ones decided by hand and why; the porter's report lists them for each port. For the plain game nine of 362 do.
+
+## Checked how
+
+- **`tests/test_ff5_ai.py`**: every script reads to its end, every ability a script can cast is a row of the port's, the
+  status bits are those the ROM's own spells set, and a port without the SNES rules never touches a monster.
+- **The judge** makes random battles in the ROM's memory and compares a turn's or a reaction's set, step, variables, flags,
+  attacks and targets: `python -m romjudge.ai_ff5 ROM` (from `tools/`). It ends with what isn't alike. Nothing is, in the
+  plain game and in two Career Day seeds (992 battles each).
+- **In the game**: `ff5_ai_batch.py batch PORT DLL OUT.json` picks the fewest battles in which every command and condition
+  is used, plays them under both rules, and `read LOG` compares what the scripts chose with what the monsters did.
+
+Known limit: when several monsters fall to one attack, the ROM takes their last reactions in the order of its own list and
+the remaster in the order they fall, so a script that counts the fallen can count them in another order.
