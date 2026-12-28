@@ -164,8 +164,9 @@ OLD_README_BNW = """Brave New World 3.0 for FINAL FANTASY VI Pixel Remaster
 =======================================================
 
 Needs, installed in the game folder first (once):
-  - BepInEx 6 for Unity IL2CPP games, x64 (a bleeding-edge build: builds.bepinex.dev;
-    made with 6.0.0-be.697)
+  - BepInEx 6 for Unity IL2CPP games, the win-x64 build, on Steam Deck and Linux too: the game is
+    a Windows program there as well, and the linux-x64 build can't load into it. Made with
+    6.0.0-be.697: https://builds.bepinex.dev/projects/bepinex_be/697/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.697%2B5362580.zip
   - Magicite, the Pixel Remaster mod loader
 Then extract this zip into the game folder (the one with FINAL FANTASY VI.exe), keeping its
 folders. Remove the mod again by deleting BepInEx/plugins/BraveNewWorld and
