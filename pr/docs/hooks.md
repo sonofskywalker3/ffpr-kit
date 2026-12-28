@@ -349,7 +349,7 @@ One postfix per site at `Priority.First` runs the policy phases in this order:
 1. **Base.** `RegisterBase` replaces the native value. The first answer in descending priority wins.
 2. **Multipliers.** Every `RegisterMultiplier` factor joins one product. The kit applies it once to the base value and rounds half to even, so registration order does not change the value. Negative or non-finite factors are ignored.
 3. **Override.** `RegisterOverride` returns a `CalcOverride`: the value after the multipliers, an optional hit type, and optional condition ids to add to the result, such as KO for an instant kill. The first answer in descending priority wins.
-4. **Clamp.** The clamp runs only when a phase changed the value, the hit type, or the conditions. The first `RegisterClamp` answer gives the limits. Without one, a positive native value that still lands (Hit, Critical, Recovery, MPHit, MPRecovery, HpAbs, or MpAbs) stays at least 1, and no value passes 9999.
+4. **Clamp.** The clamp runs only when a phase changed the value, the hit type, or the conditions. The first `RegisterClamp` answer gives the limits. Without one, a native value other than 0 that still lands (Hit, Critical, Recovery, MPHit, MPRecovery, HpAbs, or MpAbs) stays at least 1, and no value passes 9999.
 
 `Observe` runs in a second postfix at `Priority.Last`, after every other postfix on the site. It reports the native value and hit type, the final value and hit type read from the result, the product of the multipliers, and the names of the winning base and override policies.
 
