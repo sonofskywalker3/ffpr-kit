@@ -76,7 +76,11 @@ For FF6, `PrKit.Ff6.SnesEsperEquip` owns the common `SetMagicStone` patch, finds
 
 ### Places the world map names
 
-`PrKit.MapPlaces` decides which places the world map names, in every game: the rows of the map menu's list, and the bright points there and on the corner minimap. The remaster names a place once the party has been there. A mod whose world is open from the start sets `Named` (a `gps_point` id to true, false, or null for the game's own answer) and calls `Apply`. It is asked on each load of a world map and changes only what the map shows: no story flag is set. The harness command `mapplaces [menu]` lists the points and the open menu's rows.
+`PrKit.MapPlaces` decides which places the world map names, in every game: the rows of the map menu's list, and the bright points there and on the corner minimap. The remaster names a place once the party has been there. A mod whose world is open from the start sets `Named` (a `gps_point` id to true, false, or null for the game's own answer) and calls `Apply`. It is asked on each load of a world map and changes only what the map shows: no story flag is set. A place it names is on the map from the start, also where the game holds the point back for a part of its story.
+
+With `Apply`, a world map also always shows its own world. The game picks a map's picture and points by an event command, and FF V's third world runs that command by story flags alone. A mod that sets none of them saw the second world's map there.
+
+The harness command `mapplaces [menu]` lists the points and the open menu's rows.
 
 ### FF6 Coliseum
 
