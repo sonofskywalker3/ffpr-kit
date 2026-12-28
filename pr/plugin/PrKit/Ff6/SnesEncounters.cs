@@ -166,7 +166,7 @@ namespace PrKit.Ff6
         static bool Active => Mod != null && Mod.Active;
 
         // this step's plan (CheckEncount runs on the main thread, one step at a time). planned: it is in force, from the
-        // step's start to its end, and after a step that set up a battle until the next step (Step_Postfix)
+        // step's start to its end, and after a step that set up a battle until the next step's plan (Step_Postfix)
         static int before, next, planRate, planRoll, planGround;
         static bool planned, battle, lastBangle, randomBattle, planBangleKnown;
         static string planWhere = "";
@@ -185,13 +185,16 @@ namespace PrKit.Ff6
 
         public static void Step_Prefix(FootMonitoring __instance, FieldEntity __0)
         {
-            planned = false;
-            if (!Active || Off) return;
+            planLot = null;
+            if (!Active || Off) { planned = false; return; }
             long t0 = Mod.PerfStart();
             try
             {
                 var lot = RandomEncounterFrequency.LotOf(__instance);
-                if (lot == null || !lot.Enable || lot.IsReady()) return;   // no encounters here / one pending
+                // one pending (the next move can begin before its battle does): its plan holds
+                if (lot != null && lot.IsReady()) return;
+                planned = false;
+                if (lot == null || !lot.Enable) return;   // no encounters here
                 int mapId = UserDataManager.Instance()?.CurrentMapId ?? 0;
                 var fc = FieldOf(__instance, mapId);
                 if (fc == null) return;
@@ -260,7 +263,7 @@ namespace PrKit.Ff6
 
         public static void Step_Postfix()
         {
-            if (!planned) return;
+            if (!planned || planLot == null) return;   // this move made no plan
             planned = false;
             var lot = planLot;
             planLot = null;
