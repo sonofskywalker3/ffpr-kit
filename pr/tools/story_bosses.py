@@ -10,7 +10,7 @@ back. What it catches: a mod's monster, AI, art or rule that stalls or throws in
 the scenes around the fights, the fight's own win/loss scripting.
 
 With --scenes each fight is reached the story's way: the party stands in the fight's own room, its event script runs
-(the talk before, the battle, what a won battle leads to) and the room or the next one must be free again at the end.
+(the talk before, the battle, what a won battle leads to) and the room or the next one must be free again at the end (or its next fight begun).
 The script starts without its story behind it, so a scene that asks for someone who isn't there can fail in the plain
 game too: play a failed one without the mod's data before it counts.
 
@@ -112,7 +112,8 @@ def scene(party, room, script):
     return ["story undo", *BEFORE.get(party, []), "story join 2 5", "skipmoves all", f"warp {room} 1", rf"until scene field; map {room};{FREE}.*field state Player 40", "freefield",
             "partyheal", "answer" + " 0" * WAYS, f"script {script}", "until scene battle 60 every 0.8 repeat press action",
             "until battle phase Play 60", "units", r"until (end judgment Win|scene field; map) 90 every 2 repeat finishfight",
-            rf"until scene field; map [1-9]\d*;{FREE}.*field state Player 60 every 0.8 repeat press action", "state", "answer"]
+            rf"until (scene field; map [1-9]\d*;{FREE}.*field state Player|battle phase Play;.*end judgment None) 60 every 0.8 repeat press action",      # (or its next fight, which has a test of its own)
+            "state", "answer"]
 
 
 def batch(mod, fights, chunks, scenes=False, setup=None):
@@ -126,7 +127,9 @@ def batch(mod, fights, chunks, scenes=False, setup=None):
         # can't end, e.g. a mod's first Ultros, who ends his fight by fleeing; the next request's tofield recovers)
         reqs = []
         for k, (party, mp, sc) in enumerate(part):
-            again = ["endscript", "tofield"] if scenes else ["tofield"]     # (the last scene may hang: its core holds the next one)
+            # a new game before each scene: the last one may go on into its next fight, and a scene left halfway keeps
+            # every later one from starting
+            again = ["endscript", "tofield", "totitle", "tofield"] if scenes else ["tofield"]
             steps = (list(setup or SETUP.get(mod, ["tofield"])) if k == 0 else again) + [KEEP.get(mod, "aikeep on")]
             if scenes:
                 steps += scene(party, mp, sc)
