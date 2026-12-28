@@ -14,11 +14,13 @@ namespace JudgeRun
     // The request (tools/romjudge/run.py writes it; every address is a hex string, every byte string hex):
     //   rom       the ROM's file; mapper: hirom | exhirom | lorom
     //   ram       {address: bytes}: work RAM every job starts from, over `fill` (one byte, 00)
-    //   stubs     {address: "rng" | "rts" | "clc" | "sec"}: a routine answered here in place of its code. rng: A = the job's
-    //             next random byte (N and Z as a load leaves them); clc / sec: returns with carry clear / set. An entry
-    //             ending in "l" ("rngl") is one the game calls with JSL
+    //   parts     [{address: bytes}]: work RAM many jobs share: a job's `parts` names the ones laid over `ram` for it
+    //   stubs     {address: "rng" | "span" | "say" | "rts" | "clc" | "sec"}: a routine answered here in place of its code.
+    //             rng: A = the job's next random byte; span: A = a number from X to A, as far along as the next random byte is
+    //             from 0 to 255 (X's low byte; both ends are in reach); say: A = the job's own `say`; clc / sec: returns
+    //             with carry clear / set. An entry ending in "l" ("rngl") is one the game calls with JSL
     //   random    {"at", "length"}: the game's table of random bytes in the ROM: a read there is a random byte too
-    //   jobs      [{ram, regs {a x y p db d}, entry, random [bytes], read [[address, length]], steps}]: `random` is dealt
+    //   jobs      [{ram, parts, regs {a x y p db d}, entry, random [bytes], say, read [[address, length]], steps}]: `random` is dealt
     //             round and round; `entry` is called with JSR (m8, x8 unless p says otherwise) and must return, or come
     //             to `stop`; "far": called with JSL; "trace": the answer has every instruction's address and registers
     //   watch     [addresses]: code a job is asked about: its answer names the ones it ran
@@ -141,7 +143,8 @@ namespace JudgeRun
         sealed class Job
         {
             public byte[] Random;
-            public (int At, byte[] Bytes)[] Ram;
+            public byte Say;
+            public (int At, byte[] Bytes)[][] Ram;      // its parts, then its own
             public (int At, int Length)[] Read;
             public HashSet<int> Stop;
             public int Entry, A, X, Y, P, Db, D, Limit;
@@ -168,6 +171,7 @@ namespace JudgeRun
             var ram = new byte[0x20000];
             Array.Fill(ram, (byte)Int(q, "fill", 0));
             foreach (var (at, bytes) in Ram(q.GetProperty("ram"))) bytes.CopyTo(ram, at);
+            var parts = q.TryGetProperty("parts", out var shared) ? shared.EnumerateArray().Select(Ram).ToArray() : Array.Empty<(int, byte[])[]>();
             var stubs = q.GetProperty("stubs").EnumerateObject().ToDictionary(p => Hex(p.Name), p => p.Value.GetString());
             var watch = q.TryGetProperty("watch", out var w) ? w.EnumerateArray().Select(v => Hex(v.GetString())).ToArray() : Array.Empty<int>();
             var watched = watch.Select((a, i) => (a, i)).ToDictionary(p => p.a, p => p.i);
@@ -182,7 +186,9 @@ namespace JudgeRun
                 return new Job
                 {
                     Random = j.GetProperty("random").EnumerateArray().Select(v => (byte)v.GetInt32()).ToArray(),
-                    Ram = Ram(j.GetProperty("ram")),
+                    Say = (byte)Int(j, "say", 0),
+                    Ram = (j.TryGetProperty("parts", out var over) ? over.EnumerateArray().Select(v => parts[v.GetInt32()]) : Array.Empty<(int, byte[])[]>())
+                        .Append(Ram(j.GetProperty("ram"))).ToArray(),
                     Read = Reads(j.GetProperty("read")),
                     Entry = Hex(j.GetProperty("entry").GetString()), Stop = j.GetProperty("stop").EnumerateArray().Select(v => Hex(v.GetString())).ToHashSet(),
                     Far = j.TryGetProperty("far", out var far) && far.GetBoolean(),
@@ -192,21 +198,31 @@ namespace JudgeRun
                 };
             }).ToArray();
 
+            // the addresses anything happens at: a look at one array for each instruction, in place of four
+            var marked = new bool[0x1000000];
+            foreach (int at in stubs.Keys.Concat(watched.Keys).Concat(capture.Keys).Concat(jobs.SelectMany(j => j.Stop))) marked[at] = true;
             var answers = new object[jobs.Length];
             Parallel.For(0, jobs.Length, new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount / 2) },
                 () => new Bus(rom, pages, randomAt, randomLength),
-                (i, _, bus) => { answers[i] = Run(bus, jobs[i], ram, stubs, watched, capture); return bus; }, _ => { });
+                (i, _, bus) => { answers[i] = Run(bus, jobs[i], ram, marked, stubs, watched, capture); return bus; }, _ => { });
             File.WriteAllBytes(args[1], JsonSerializer.SerializeToUtf8Bytes(answers));
             return 0;
         }
 
+        static void Load(Cpu65816 cpu, int value)
+        {
+            cpu.A = (cpu.A & 0xFF00) | value & 0xFF;
+            cpu.SetNZ(value & 0xFF, true);
+        }
+
         const int End = 0xFFFD;     // where the routine returns to: nothing is there
 
-        static object Run(Bus bus, Job job, byte[] ram, Dictionary<int, string> stubs, Dictionary<int, int> watched,
+        static object Run(Bus bus, Job job, byte[] ram, bool[] marked, Dictionary<int, string> stubs, Dictionary<int, int> watched,
                           Dictionary<int, (int, int)[]> capture)
         {
             bus.Start(ram, job.Random);
-            foreach (var (at, bytes) in job.Ram) bytes.CopyTo(bus.Ram, at);
+            foreach (var part in job.Ram)
+                foreach (var (at, bytes) in part) bytes.CopyTo(bus.Ram, at);
             int bank = job.Entry >> 16;
             var cpu = new Cpu65816(bus) { A = job.A, X = job.X, Y = job.Y, S = 0x1DFF, DP = job.D, DB = job.Db, PB = bank, PC = job.Entry & 0xFFFF };
             cpu.SetP(job.P);
@@ -223,17 +239,29 @@ namespace JudgeRun
                 for (; ; steps++)
                 {
                     int pc = cpu.PC24;
-                    if (job.Stop.Contains(pc) || pc == (bank << 16 | End) && cpu.S > stack) break;
+                    bool here = marked[pc];
+                    if (here && job.Stop.Contains(pc) || pc == (bank << 16 | End) && cpu.S > stack) break;
                     if (steps > job.Limit) { error = $"no return after {job.Limit} steps, at {pc >> 16:X2}/{pc & 0xFFFF:X4}"; break; }
                     trace?.Add($"{pc:X6} A{cpu.A:X4} X{cpu.X:X2} Y{cpu.Y:X2} P{cpu.P:X2}");
+                    if (!here)
+                    {
+                        cpu.Step();
+                        continue;
+                    }
                     if (watched.TryGetValue(pc, out int seen)) ran.Add(seen);
-                    if (capture.TryGetValue(pc, out var here)) captured.Add(Dump(bus, here));
+                    if (capture.TryGetValue(pc, out var reads)) captured.Add(Dump(bus, reads));
                     if (stubs.TryGetValue(pc, out var stub))
                     {
                         bool far = stub.EndsWith("l", StringComparison.Ordinal);
-                        switch (far ? stub[..^1] : stub)
+                        string what = far ? stub[..^1] : stub;
+                        switch (what)
                         {
-                            case "rng": cpu.A = (cpu.A & 0xFF00) | bus.Deal(); cpu.SetNZ(cpu.A & 0xFF, true); break;
+                            case "rng": Load(cpu, bus.Deal()); break;
+                            case "span":
+                                int low = cpu.X & 0xFF, high = cpu.A & 0xFF;
+                                Load(cpu, low + ((high - low) * bus.Deal() + 127) / 255);
+                                break;
+                            case "say": Load(cpu, job.Say); break;
                             case "clc": cpu.Flag(Cpu65816.C, false); break;
                             case "sec": cpu.Flag(Cpu65816.C, true); break;
                         }
