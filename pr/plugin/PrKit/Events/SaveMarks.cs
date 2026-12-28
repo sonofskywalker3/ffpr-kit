@@ -44,13 +44,17 @@ namespace PrKit.Events
             return on;
         }
 
+        // a file has a party in it, as the list itself tells one from an empty slot (a row's IsExistData is set by SetEmptyContent,
+        // and only after this)
+        static bool Holds(SaveSlotData slot) => slot.PartyList?.Count > 0;
+
         public static void Key_Postfix(Last.UI.KeyInput.SaveListController __instance, SaveSlotData __0, int __1)
         {
             try
             {
                 var list = __instance.contentList;
                 if (__0 == null || list == null || __1 < 0 || __1 >= list.Count) return;
-                Mark(list[__1].IsExistData && Marked(__0.Id), list[__1].view?.SlotNameText, list[__1].view?.SlotNumText);
+                Mark(Holds(__0) && Marked(__0.Id), list[__1].view?.SlotNameText, list[__1].view?.SlotNumText);
             }
             catch (Exception e) { Hooks.WarnOnce("save marks", e); }
         }
@@ -61,7 +65,7 @@ namespace PrKit.Events
             {
                 var list = __instance.contentList;
                 if (__0 == null || list == null || __1 < 0 || __1 >= list.Count) return;
-                Mark(list[__1].IsExistData && Marked(__0.Id), list[__1].view?.SlotNameText, list[__1].view?.SlotNumText);
+                Mark(Holds(__0) && Marked(__0.Id), list[__1].view?.SlotNameText, list[__1].view?.SlotNumText);
             }
             catch (Exception e) { Hooks.WarnOnce("save marks touch", e); }
         }
