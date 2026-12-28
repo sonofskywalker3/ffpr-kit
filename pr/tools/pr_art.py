@@ -62,7 +62,9 @@ class GameArt:
     def bundle(self, group):
         if self.index is None:
             import pr_images
-            folder = os.path.join(self.root, pr_images.BUNDLES)
+            folder = pr_images.bundle_folder(self.root)
+            if folder is None:
+                raise FileNotFoundError(f"no bundles in {self.root}")
             self.index = {fn.split("_assets_all_")[0]: os.path.join(folder, fn)
                           for fn in os.listdir(folder) if "_assets_all_" in fn and fn.endswith(".bundle")}
         return self.index.get(group)
