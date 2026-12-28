@@ -5,6 +5,7 @@ using System.Linq;
 using Last.Entity.Field;
 using Last.Interpreter;
 using Last.Management;
+using Last.Map;
 using UnityEngine;
 using FieldController = Last.Map.FieldController;
 
@@ -61,6 +62,17 @@ namespace PrKit.Events
             { ("below", 0, 1, "up"), ("above", 0, -1, "down"), ("right", 1, 0, "left"), ("left", -1, 0, "right") };
 
         static FieldController Field => FieldMaps.Controller;
+        // the airship asks up (climb) or down (land)
+        static FieldPlayerKeyTwoStepController Arrows
+        {
+            get
+            {
+                if (Field?.FieldPlayerControllerList is { } all)
+                    foreach (var c in all)
+                        if (c != null && c.InputEnable && c.TryCast<FieldPlayerKeyTwoStepController>() is { } two) return two;
+                return null;
+            }
+        }
         static int Riding => SnesEventRunner.Host.Quantity(null, "riding") ?? 0;
         static bool Playing => phase != Phase.Idle && phase != Phase.Done;
 
@@ -93,7 +105,7 @@ namespace PrKit.Events
             if (target[0] is 'c' or 'a' && target.Contains(',')) cell = Cell(target.Substring(1));
             else if (target.StartsWith("fly") && target.Contains(',')) cell = Cell(target.Substring(3));
             else if (target[0] == 'e' && target.Length > 1 && char.IsDigit(target[1])) entities = target.Substring(1).Split('/').Select(int.Parse).ToArray();
-            else if (target is not ("ride" or "land" or "free")) return "error: play: the target is c<x>,<y>, a<x>,<y>, e<id>[/<id>...], ride, fly<x>,<y>, land or free";
+            else if (target is not ("ride" or "land" or "climb" or "free")) return "error: play: the target is c<x>,<y>, a<x>,<y>, e<id>[/<id>...], ride, fly<x>,<y>, land, climb or free";
             foreach (var x in a.Skip(3))
             {
                 string v = x.Substring(x.IndexOf('=') + 1);
@@ -191,6 +203,8 @@ namespace PrKit.Events
         static void Plan(FieldController fc, (int X, int Y) to, bool step)
         {
             var from = SnesEventRunner.PlayerCell() ?? (-1, -1);
+            // (a hall over the floor its side door is on: the party goes on to the floor that has a way onto the cell)
+            if (step && SnesEventWalker.ToOpenFloor(fc, to) is { } floor) lines.Add(floor);
             var able = new List<(int X, int Y, string Key, int Way)>();
             if (stand is { } own)
                 able.Add((own.X, own.Y, face ?? Sides.FirstOrDefault(s => (to.X + s.X, to.Y + s.Y) == own).Key, Way(fc, from, own)));
@@ -274,9 +288,17 @@ namespace PrKit.Events
                     return;
                 case Phase.Act:
                     if (Took(busy)) return;
+                    if (target is "land" or "climb" && Arrows is { } arrows)
+                    {
+                        // an airship that can climb: the action key asks up or down, a direction picks, the action key goes
+                        bool up = target == "climb";
+                        if (frames % 20 == 1) Harness.HoldKey(arrows.selectedUp == up ? "action" : up ? "up" : "down", 3);
+                        if (waited > 15f) Fail($"the airship's arrows ({(arrows.selectedUp ? "up" : "down")}) lead nowhere");
+                        return;
+                    }
                     if (frames % 60 == 1 && tries++ < 3) { Harness.HoldKey("action", 3); return; }
                     if (tries <= 3) return;
-                    if (target == "land") { Fail("the vehicle didn't land here"); return; }
+                    if (target is "land" or "climb") { Fail($"the vehicle didn't {target} here"); return; }
                     if (Next(Field, Find(Field))) { Go(Phase.Turn); return; }
                     Fail("nothing answers the action key" + (SnesEventRouter.Routed == routed ? $" ({SnesEventRouter.LastRoute})" : ""));
                     return;
@@ -325,7 +347,7 @@ namespace PrKit.Events
             if (target == "free") { Finish(); return; }
             var fc = Field;
             if (fc?.player == null) { Fail("not on the field"); return; }
-            if (target == "land")
+            if (target is "land" or "climb")
             {
                 if (ridingThen == 0) { Fail("on foot already"); return; }
                 tries = 0;

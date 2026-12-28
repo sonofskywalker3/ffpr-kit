@@ -101,6 +101,7 @@ namespace PrKit.Events
         {
             script.Clear();
             OpeningMap = null;
+            startMap = FieldMaps.Active?.MapId ?? -1;
             afterWarp.Clear();
             Landing = null;
             HandedOver = false;
@@ -433,12 +434,13 @@ namespace PrKit.Events
                     ? new List<PrScriptBuilder.Op> { PrScriptBuilder.Make("SetPos", new object[] { x, y }) } : null);
 
         internal SnesEventPackage.StartInfo OpeningMap;
+        int startMap = -1;      // the PR map the event started in
 
         // a warp: what gathered plays, then the PR map change (the package's arrival: map and point); the event goes on
         // once the new room is on the field and its own load script is done
         SnesEventWait Warp(SnesEventVm vm, SnesEventInstr ins)
         {
-            if (!vm.Package.TryWarp(ins.Addr, vm.SnesMap, out var w)) { Note($"warp to SNES map {ins.Arg("map")} (no PR arrival)"); return null; }
+            if (!vm.Package.TryWarp(ins.Addr, vm.SnesMap, startMap, out var w)) { Note($"warp to SNES map {ins.Arg("map")} (no PR arrival)"); return null; }
             if (OpeningMap is { } opening && opening.Warp == ins.Addr && opening.Map == w.PrMap && opening.Point == w.Point &&
                 opening.SnesMap == w.SnesMap && FieldMaps.Active?.MapId == w.PrMap)
             {

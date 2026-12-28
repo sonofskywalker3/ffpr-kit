@@ -80,6 +80,7 @@ namespace PrKit.Events
         enum Phase { Idle, Settle, Warp, Arrive, Act, Walk, Run, Done }
 
         static Phase phase = Phase.Idle;
+        internal static bool Running => phase != Phase.Idle;
         static Picture basePicture, before;
         static string id = "", result = "", target = "", bitsHex;
         static int prMap, point, snesMap, quiet, fights, frames;
@@ -412,17 +413,19 @@ namespace PrKit.Events
         // a cell without an object of its own (a tile trigger the router reads): the party taken to the floor on which its
         // walls let somebody step onto it, when the floor it came in on lets nobody
         static readonly LayerSetting.Layers[] floors = { LayerSetting.Layers.GroundLayer, LayerSetting.Layers.UpperLayer, LayerSetting.Layers.BottomLayer };
-        static void ToOpenFloor(Last.Map.FieldController fc, (int X, int Y) at)
+        // -> the record's line about it, null when the party stays on its floor
+        internal static string ToOpenFloor(Last.Map.FieldController fc, (int X, int Y) at)
         {
             bool Open() => sides.Any(s => SnesEventRunner.OneStep(fc, (at.X + s.X, at.Y + s.Y), at));
-            if (Open()) return;
+            if (Open()) return null;
             var from = SnesEventRunner.Floor(fc.player);
             foreach (var to in floors)
             {
                 if (to == from || !SnesEventRunner.ToFloor(fc, to)) continue;
-                if (Open()) { lines.Add($"floor {from} to {to}"); return; }
+                if (Open()) return $"floor {from} to {to}";
             }
             SnesEventRunner.ToFloor(fc, from);
+            return null;
         }
 
         internal static bool Shows(FieldEntity e) => e.gameObject == null || e.gameObject.activeInHierarchy;
@@ -632,7 +635,7 @@ namespace PrKit.Events
                             // so the game's own step report starts the router (SnesEventRouter.Stepped)
                             if (fc?.player == null) { lines.Add("absent"); Finish(); return; }
                             ToFloorOf(fc, stepObject, to);
-                            if (stepObject == null) ToOpenFloor(fc, to);
+                            if (stepObject == null && ToOpenFloor(fc, to) is { } floor) lines.Add(floor);
                             walkRouted = SnesEventRouter.Routed; walkRoute = SnesEventRouter.LastRoute; walkTaps = 0;
                             walkKey = null;
                             if (!SnesEventRunner.Walkable(fc, fc.player, to.X, to.Y))

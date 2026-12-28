@@ -92,6 +92,8 @@ POINT_TYPE = 0                    # ... an arrival point (PointIn)
 DOOR_TYPE = 3                     # ... a door (GotoMap)
 WALL = 1                          # a collision layer's closed cell
 DOORSTEP = 2                      # cells: how far the PR moved a doorstep the SNES lands on
+DOOR_CELLS = ((0, 0), (0, 1), (0, -1), (1, 0), (-1, 0))     # a PR door stands on its SNES trigger's cell, or beside it
+LINK_LAND, LINK_DOOR = 3, 2       # cells: how near a warp's landing cell the PR's own door arrives; the way back, its door
 CHEST_TYPE = 7                    # ... a treasure chest
 # A trigger row's eighth column (PrKit SnesEventPackage.TriggerRole): what the PR object is to the SNES trigger it is
 # tied to. None: the object is the trigger. PASS: a door on a step trigger's cell, which gives way to the trigger's
@@ -360,6 +362,8 @@ class FrontEnd:
         self.points = lru_cache(maxsize=None)(self._points)
         self.doors = lru_cache(maxsize=None)(self._doors)
         self.walls = lru_cache(maxsize=None)(self._walls)
+        self.ways_out = lru_cache(maxsize=None)(self._ways_out)
+        self._next = {}                       # _beside's: {PR room: the rooms its doors lead to or come from}
 
     # --- events ---
 
@@ -518,6 +522,81 @@ class FrontEnd:
             if to:
                 at = next(((q[1], q[2]) for q in self.points(to) if q[0] == p.get("point_id")), None)
                 out.setdefault((x, y), set()).add((to, at))
+        return out
+
+    def _ways_out(self, name):
+        """_doors, and where the room's scripted doors lead: an object whose own script changes the map."""
+        names = {i: n for n, i in self.g._room_ids().items()}
+        scripts = script_names(os.path.join(self.g.GAME_DIR, "master", "Assets", "GameAssets", "Serial", "Data", "Master"))
+        out, d = {at: set(to) for at, to in self.doors(name).items()}, self.room_dir(name)
+        files = {fn.lower(): fn for fn in os.listdir(d)} if os.path.isdir(d) else {}
+        for _fn, t, x, y, p in self.room_objects(name):
+            fn = t != DOOR_TYPE and files.get(scripts.get(p.get("script_id") or 0, "").lower() + ".json")
+            if not fn:
+                continue
+            with open(os.path.join(d, fn), encoding="utf-8-sig") as f:
+                doc = json.load(f)
+            goes = next((m["operands"]["iValues"] for m in doc.get("Mnemonics", []) if m["mnemonic"] == "ChangeMap"), None)
+            if goes and goes[0] in names:
+                at = next(((q[1], q[2]) for q in self.points(names[goes[0]]) if q[0] == goes[1]), None)
+                out.setdefault((x, y), set()).add((names[goes[0]], at))
+        return out
+
+    def _beside(self, name):
+        """{PR room: how many doors away}, over the doors either way, the world maps not walked through."""
+        if not self._next:
+            worlds = {r[1] for m, rows in self.g.alignment().items() if self.g.is_world(m) for r in rows}
+            rooms = {r[1] for rows in self.g.alignment().values() for r in rows} - worlds
+            for a in rooms:
+                for b in {to for ways in self.ways_out(a).values() for to, _at in ways} - worlds:
+                    self._next.setdefault(a, set()).add(b)
+                    self._next.setdefault(b, set()).add(a)
+        far, todo = {name: 0}, [name]
+        for n in todo:
+            for to in self._next.get(n, ()):
+                if to not in far:
+                    far[to] = far[n] + 1
+                    todo.append(to)
+        return far
+
+    def linked(self, maps, sources, dest, x, y):
+        """{PR map id a scene starts in: the row of the PR room it goes on in}, for a warp to SNES map `dest`'s cell. The
+        remaster can draw one SNES map as several rooms (a save room in every dungeon, a ship in each world, look-alike
+        caves); a scene started in one of them must not end in another place's, whose doors lead elsewhere. A row only
+        where that isn't the first of the map's rooms that draws the cell (landing's). sources: [(SNES map, x, y)], the
+        cells of the triggers and people whose events run the warp. By, in this order: the room the scene starts in, when
+        it stands for `dest` too; the remaster's own door on the trigger's cell (from a world map: the room's door back to
+        that cell), if it arrives near the landing cell; the nearest room by doors, where the first can't be walked to."""
+        def draws(r, cx, cy):
+            at, (w, h) = row_cell(r, cx, cy), self.g.room_size(r["name"])
+            return at if at and 0 <= at[0] < w and 0 <= at[1] < h else None
+
+        def near(a, b, cells):
+            return bool(a and b) and abs(a[0] - b[0]) + abs(a[1] - b[1]) <= cells
+
+        def door(r, at, c):
+            to = draws(c, x, y)
+            if self.g.is_world(m):
+                return any(room == r["name"] and near(back, at, LINK_DOOR)
+                           for ways in self.ways_out(c["name"]).values() for room, back in ways)
+            return any(room == c["name"] and near(cell, to, LINK_LAND) for q in DOOR_CELLS
+                       for room, cell in self.ways_out(r["name"]).get((at[0] + q[0], at[1] + q[1]), ()))
+        rooms = [r for r in maps.get(str(dest), {}).get("rooms", []) if draws(r, x, y)]
+        out = {}
+        if len({r["id"] for r in rooms}) < 2:
+            return out
+        for m, sx, sy in sorted(sources):
+            for r in maps.get(str(m), {}).get("rooms", []):
+                at = draws(r, sx, sy)
+                if at is None or r["id"] in out:
+                    continue
+                pick = next((c for c in rooms if c["id"] == r["id"]), None) or next((c for c in rooms if door(r, at, c)), None)
+                if pick is None and not self.g.is_world(m):
+                    far = self._beside(r["name"])
+                    if rooms[0]["name"] not in far:
+                        pick = min((c for c in rooms if c["name"] in far), key=lambda c: far[c["name"]], default=None)
+                if pick is not None and pick["id"] != rooms[0]["id"]:
+                    out[r["id"]] = pick
         return out
 
     def _walls(self, name):

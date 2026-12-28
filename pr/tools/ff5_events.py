@@ -38,6 +38,7 @@ A port calls package(mod_bytes, name, vanilla=..., ...) and writes it beside the
 dialect as event_dialect.json (SnesEventHost reads whatever the package names).
 """
 import base64
+import bisect
 import json
 import os
 import re
@@ -828,6 +829,24 @@ class Rom:
                 out.setdefault(m, []).append((x, y, "exit", (lo | hi << 8) & 0x3FF, dx & 0x3F, dy))
         return out
 
+    def arrival_facing(self):
+        """{map: [[x, y, way]]}: the cells a door leads to whose event trigger goes by the way the party faces, with the
+        way that door has it look (0 up, 1 right, 2 down, 3 left). A cell whose doors disagree is left out. The field
+        looks at the cell the party rests on, so such a trigger runs, or not, as the party arrives."""
+        conds, asks, ways = self.cond_lists(), set(), {}
+        for m, rows in self.map_triggers().items():
+            asks |= {(m, x, y) for x, y, kind, a, _b, _c in rows if kind == "event" and a < len(conds)
+                     and any(c[0] == "facing" for cs, e in conds[a][0] if e for c in cs)}
+        for s, e in self.records("entranceTrigger"):
+            for j in range(s, e - 5, 6):
+                _x, _y, lo, hi, dx, dy = self.data[j:j + 6]
+                ways.setdefault(((lo | hi << 8) & 0x3FF, dx & 0x3F, dy), set()).add(dx >> 6)
+        out = {}
+        for m, x, y in sorted(asks & set(ways)):
+            if len(ways[m, x, y]) == 1:
+                out.setdefault(str(m), []).append([x, y, *ways[m, x, y]])
+        return out
+
 
 # --- PR rooms --------------------------------------------------------------------------------------------------------
 
@@ -1243,6 +1262,18 @@ def map_events(rom):
     return got
 
 
+def run_from(rom, maps, entries):
+    """{event: {(SNES map, x, y)}}: the cells of the triggers and people whose case lists run it, the events it is called
+    by included."""
+    out = {}
+    for m, d in maps.items():
+        for x, y, entry in [t[:3] for t in d.get("tiles", [])] + [n[1:4] for n in d.get("npcs", [])]:
+            for _conds, first in entries.get(str(entry), {}).get("cases", []):
+                for e in calls(rom, first) if first else ():
+                    out.setdefault(e, set()).add((int(m), x, y))
+    return out
+
+
 def calls(rom, e, seen=None):
     """Event e and every event it calls (CD), transitively."""
     seen = set() if seen is None else seen
@@ -1530,6 +1561,9 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
     def as_the_game(e):
         return vrom is None or _body_bytes(rom, rom.events[e]) == _body_bytes(vrom, vrom.events[e])
 
+    runs = run_from(rom, maps, entries)
+    at_start = {at: {e for e in range(1, len(events)) if events[e] == at} for at in set(events[1:])}
+    starts, linked = sorted(at_start), {}
     for pos, op, n in FE.each_command(code, events, dl):
         if at := warp_at(code, pos, op, n):
             dest, wx, wy = at
@@ -1539,6 +1573,11 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
                            HOST_SIZE.get(dest)) or warp(dest, wx, wy)
             if w:
                 warps[str(pos)] = w
+                mine = at_start[starts[bisect.bisect_right(starts, pos) - 1]]
+                for start, r in ({} if dest < WORLDS else
+                                 FE.linked(maps, set().union(*(runs.get(e, ()) for e in mine)), dest, wx, wy)).items():
+                    if way := FE.landing([r], dest, wx, wy, added_points, code[pos + 3] >> 6, HOST_SIZE.get(dest)):
+                        linked.setdefault(str(pos), {})[str(start)] = way[:2]
                 if got := arrival_ops(op, bytes(code[pos + 1:pos + n]), pr_op):
                     ops[str(pos)] = {"ops": got}
         elif got := timer_ops(op, bytes(code[pos + 1:pos + n]), events, pr_op, as_the_game):
@@ -1576,7 +1615,9 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
         # the maps that load under another's id (their triggers and NPCs above are that map's): the SNES names them
         # by that id (the port audit's records)
         extra["loads_as"] = {str(m): k for m, k in sorted(rom.loads_as().items())}
+    extra["warp_rooms"] = linked        # {warp command: {the PR map its scene starts in: [PR map, point]}} (FrontEnd.linked)
     extra["step_riding"] = step_riding(rom)
+    extra["arrival_facing"] = rom.arrival_facing()
     extra["ride_off"] = ride_off(pr_op)
     added_spots = rom.added_triggers()[0]
     if added_spots:

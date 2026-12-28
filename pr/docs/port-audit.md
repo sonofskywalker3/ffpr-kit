@@ -410,6 +410,12 @@ of story.py):
     c182,52 -> 202
     c14,12 side=below -> fight, key Bracelet
 
+A target is a cell to step on or to press the action key at (`c`), an object (`e`), or a vehicle's move: `ride` boards the one
+that stands on this map, `fly` steers it to a cell, `climb` takes it up with the action key (to a ruin in the sky, or off the sea),
+`land` leaves it, or puts it on the water. A room of several floors is entered on the floor a way leads from: the record says
+"floor X to Y" where the party had to change floors first, so the stairs between are part of the walking the run doesn't show.
+`side=below` picks the side to stand on.
+
 What stands after the arrow must come of the stop; a fight, a change of the party or a map it doesn't name is a fault, and so
 are a screen left dark, a hidden player, a battle that doesn't end in a win, a monster that stands undrawn, and an error line.
 
@@ -425,6 +431,22 @@ from the save the leg before it left.
 
 **The help it gives** is the mod's to name (Career Day: tools/cd_story.py `PARTY`): levels, gear, auto battle, no fall in battle,
 no random battles. The bosses keep their HP and nobody ends a battle for the party.
+
+## Where the party ends up
+
+Three rules of the SNES field that the remaster doesn't share, all found by the story run (12-27):
+
+- **The cell a door leads to is looked at too.** The SNES checks the cell the party rests on every turn, so a step trigger under
+  the party answers with no step taken, also after a door or a warp. The remaster only fires on a step. The router asks once
+  after each arrival (`SnesEventRouter.Underfoot`; the package's `arrival_facing` has the direction a condition asks for).
+- **Which of the look-alike rooms.** An SNES map can be several rooms of the remaster's (each meteorite is the same map three
+  times). A warp of a scene goes to the room the scene's own room is joined to: itself, the room behind the remaster's door on
+  the trigger's cell, or the nearest one by doors (`snes_event_common.linked`; the package's `warp_rooms`, by start room).
+- **A vehicle's cells.** An object answers only the vehicles it is laid out for. The router lets the port answer a cell whose
+  object doesn't hear the vehicle ridden (a ship's gate, with the airship as the ship).
+
+FF V's airship also has forms (climbing, diving) and a map of its own that the remaster sets in scripts a mod may have cut:
+plugin/PrKit/Ff5/AirshipForms.cs goes by the SNES's flags instead.
 
 ## The remaster's own events in a room the mod owns
 

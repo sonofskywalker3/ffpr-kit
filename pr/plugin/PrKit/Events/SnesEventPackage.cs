@@ -186,6 +186,10 @@ namespace PrKit.Events
             !ridingMaps.Contains(snesMap) || riding.Contains(transportation)
             || ridingCells.TryGetValue((snesMap, x, y), out var more) && more.Contains(transportation);
 
+        // SNES map and cell -> the way the party faces as a door puts it there (0 up, 1 right, 2 down, 3 left), for the
+        // cells whose step trigger goes by it ("arrival_facing": {SNES map: [[x, y, way]]})
+        public readonly Dictionary<(int Map, int X, int Y), int> ArrivalFacing = new Dictionary<(int, int, int), int>();
+
         // An event battle: the SNES formation and its PR monster party (-1: none); a group's second formation, fought
         // Odds times in 256 (0: the group has one)
         public sealed class Pack
@@ -233,15 +237,23 @@ namespace PrKit.Events
             return Off(at) <= ArrivalReach ? (at.PrMap, at.Point) : null;
         }
 
-        public bool TryWarp(int addr, int snesMap, out (int PrMap, int Point, int SnesMap) w)
+        // a warp to an SNES map the remaster draws as several rooms (a save room in every dungeon, a ship in each world):
+        // the PR map its scene starts in -> where it goes on ("warp_rooms": {command: {PR map: [PR map, point]}})
+        public readonly Dictionary<(int Addr, int Start), (int PrMap, int Point)> WarpRooms = new Dictionary<(int, int), (int, int)>();
+
+        // startMap: the PR map the running event started in (-1: not known)
+        public bool TryWarp(int addr, int snesMap, int startMap, out (int PrMap, int Point, int SnesMap) w)
         {
             if (ParentWarps.Contains(addr)) return Parents.TryGetValue(snesMap, out w);
-            return Warps.TryGetValue(addr, out w);
+            if (!Warps.TryGetValue(addr, out w)) return false;
+            if (WarpRooms.TryGetValue((addr, startMap), out var own)) w = (own.PrMap, own.Point, w.SnesMap);
+            return true;
         }
         // SNES map -> its ways out: the ROM's exits (cell, the SNES map each leads to) and the step triggers whose events
         // can warp (cell, To -1, the trigger's entry); Lands: event -> the SNES maps its warps lead to
         public readonly Dictionary<int, List<(int X, int Y, int To, int Entry)>> Exits = new Dictionary<int, List<(int, int, int, int)>>();
         public readonly Dictionary<int, int[]> Lands = new Dictionary<int, int[]>();
+        public bool IsExit(int snesMap, int x, int y) => Exits.TryGetValue(snesMap, out var ways) && ways.Exists(w => w.To >= 0 && (w.X, w.Y) == (x, y));
         // cells: how far from an SNES door the remaster put its own
         const int DoorReach = 1;
 
@@ -453,6 +465,10 @@ namespace PrKit.Events
             if (e.TryGetProperty("warps", out var wp))
                 foreach (var x in wp.EnumerateObject())
                     p.Warps[int.Parse(x.Name)] = (x.Value[0].GetInt32(), x.Value[1].GetInt32(), x.Value[2].GetInt32());
+            if (e.TryGetProperty("warp_rooms", out var wr))
+                foreach (var x in wr.EnumerateObject())
+                    foreach (var y in x.Value.EnumerateObject())
+                        p.WarpRooms[(int.Parse(x.Name), int.Parse(y.Name))] = (y.Value[0].GetInt32(), y.Value[1].GetInt32());
             if (e.TryGetProperty("parents", out var pa) && pa.ValueKind == JsonValueKind.Object)
             {
                 if (pa.TryGetProperty("warps", out var pw))
@@ -553,6 +569,10 @@ namespace PrKit.Events
                     foreach (var c in cells.EnumerateArray())
                         p.ridingCells[(c[0].GetInt32(), c[1].GetInt32(), c[2].GetInt32())] = c[3].EnumerateArray().Select(v => v.GetInt32()).ToHashSet();
             }
+            if (e.TryGetProperty("arrival_facing", out var af) && af.ValueKind == JsonValueKind.Object)
+                foreach (var x in af.EnumerateObject())
+                    foreach (var c in x.Value.EnumerateArray())
+                        p.ArrivalFacing[(int.Parse(x.Name), c[0].GetInt32(), c[1].GetInt32())] = c[2].GetInt32();
             if (e.TryGetProperty("ride_off", out var ro) && ro.ValueKind == JsonValueKind.Object)
                 foreach (var x in ro.EnumerateObject()) p.RideOff[int.Parse(x.Name)] = ReadOps(x.Value);
             if (e.TryGetProperty("bit_cases", out var bc))

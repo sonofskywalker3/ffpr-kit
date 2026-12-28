@@ -9,6 +9,12 @@
     [0, 9, 20, "Pirates' Hideout: the approach, the lookout scenes and Faris joining"],
     [0, 10, 284, "Pirates' Hideout: the approach, the lookout scenes and Faris joining"],
     [0, 12, 21, "Pirates' Hideout: the approach, the lookout scenes and Faris joining"],
-    [0, 36, 43, "Tycoon return: the chancellor's welcome, the night on the balcony and the next morning (sc_e_0037)", 101]
+    [0, 36, 43, "Tycoon return: the chancellor's welcome, the night on the balcony and the next morning (sc_e_0037)", 101],
+    [0, 72, 75, "the flying Ronka Ruins: the great cannon in front is beaten, the way in is free"],
+    [1, 12, 179, "the flying Ronka Ruins: the first of the four outer cannons"],
+    [1, 13, 180, "the flying Ronka Ruins: the second of the four outer cannons"],
+    [1, 14, 181, "the flying Ronka Ruins: the third of the four outer cannons"],
+    [1, 15, 182, "the flying Ronka Ruins: the fourth of the four outer cannons"],
+    [1, 16, 183, "the flying Ronka Ruins: all four are gone, the great cannon comes out"]
   ]
 }
