@@ -206,6 +206,20 @@ def spells(port, rows, r, sure, mine, apart=()):
 WHITE_END = 0x19                                        # the attacks before it go by the caster's will, all others by the wisdom (03/CEB7)
 
 
+GUARDS = ((0x1D859, 27), (0x1D87D, 26))                # what raises the defence and the magic defence: the PR's Protect and Shell
+
+
+def unraised(port):
+    """{battle: [condition]}: where Protect and Shell take but leave the numbers as they are: both ask for one battle by its low
+    byte, with any high byte but 0 (03/D859, 03/D87D)."""
+    out = {}
+    for at, condition in GUARDS:
+        code = port.mod.data[at:at + 11]                # lda $1800, cmp #n, bne add, lda $1801, bne past it
+        if code[:4] + code[5:] == bytes.fromhex("AD0018C9D005AD0118D0"):
+            out.setdefault(str(party(0x100 | code[4])), []).append(condition)
+    return out
+
+
 def opposites(port):
     """The elements armor plays against each other, as the remaster's attributes: who is kept from one is weak to the other."""
     masks = port.mod.data.find(bytes.fromhex("29124A85AAA5A929090A05AA60"))       # 03/9DA8: 12 a bit down, 09 a bit up
@@ -445,6 +459,7 @@ def settings(port, rules):
         fallible(port)
         result["ff4_battle"]["opposites"] = opposites(port)
         result["ff4_battle"]["arms"] = arms(port)
+        result["ff4_battle"]["unraised"] = unraised(port)
         result["ff4_battle"].update(evasion(port, rows.copies, rules.get("sure_attacks", SURE)))
     port.copies = dict(rows.copies)
     if rules.get("blows"):
@@ -457,6 +472,8 @@ def settings(port, rules):
     if rules.get("arrivals"):
         result["ff4_battle"]["arrivals"] = {str(party(b)): {**a, "by": sorted(row for slot in a["by"] for row in rows.rows_of(slot))}
                                             for b, a in rules["arrivals"].items()}
+    import ff4_helpers
+    result["ff4_battle"]["held"] = {str(party(b)): [ff4_helpers.SHOWS[a] for a in by] for b, by in ff4_helpers.held(port.mod.img.data).items()}
     if getattr(port, "ai_package", None):
         weapons = result["ff4_battle"].get("acts", {}).get("casts", {}).get("weapons", {})
         port.ai_package["dialect"].update(struck(port, rows, {w["ability"] for w in weapons.values()}, rules.get("called", CALLED)))

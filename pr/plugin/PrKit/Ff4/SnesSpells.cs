@@ -1,6 +1,7 @@
 #if PRKIT_PORTS
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using HarmonyLib;
 using Last.Battle;
 using Last.Battle.Function;
@@ -25,6 +26,8 @@ namespace PrKit.Ff4
     //     What a command puts on one's own side (a guard, a hiding) isn't rolled at all, however blind its user.
     //   * a raise can fail in the same way (one try): nobody gets up. The game never rolls for it, nor for a status its
     //     function calls certain (value 2 is 1: every helping one). Both are rolled where the ability's rate is under 100.
+    //   * Protect and Shell take in the last battle, but raise nothing there (03/D859, 03/D87D): "unraised" of the port's
+    //     "ff4_battle", {"<monster party>": [condition..]}.
     //   * who evades a quarter better is told by the caster's place, not the target's (03/D0B9), and some attacks of monsters
     //     always land once (SnesMonsters.Left).
     public static class SnesSpells
@@ -40,6 +43,7 @@ namespace PrKit.Ff4
         static bool? takes;
         static FunctionBase certain;                     // a status or a raise the game doesn't roll for is being counted
         static readonly HashSet<IntPtr> down = new HashSet<IntPtr>();       // whom a raise has just failed
+        static readonly Dictionary<int, HashSet<int>> unraised = new Dictionary<int, HashSet<int>>();
 
         // the last spell counted was a plain one: power, dice and defence, not a value of its own
         internal static bool Plain { get; private set; }
@@ -49,6 +53,8 @@ namespace PrKit.Ff4
         public static string Apply(Harmony h)
         {
             if (!SnesFight.On) return "none";
+            foreach (var (battle, conditions) in SnesBattle.Rows("unraised"))
+                unraised[battle] = conditions.EnumerateArray().Select(c => c.GetInt32()).ToHashSet();
             var calc = typeof(CalcControllerProvider);
             var spells = new HookGroup(h, typeof(SnesSpells), "FF IV SNES spells")
                 .Add(calc, "GetMagicStatus", prefix: nameof(Magic_Prefix), postfix: nameof(Leave_Postfix), priority: Priority.First)
@@ -67,6 +73,7 @@ namespace PrKit.Ff4
                 .Add(calc, "GetFixedStatus", postfix: nameof(Fixed_Postfix))
                 .Add(calc, "GetFixedResultValueRecoveryStatus", postfix: nameof(Raised_Postfix))
                 .Add(typeof(RecoveryConditionFunction), "UpdateParameter", prefix: nameof(Stays_Prefix))
+                .Add(typeof(AddConditionFunction), "UpdateParameter", prefix: nameof(Unraised_Prefix))
                 .Apply();
             Statuses = statuses.Success;
             return $"{spells}; {statuses}";
@@ -186,6 +193,19 @@ namespace PrKit.Ff4
         {
             try { return __instance.GetCalcResult()?.GetHitType() != HitType.Miss; }
             catch (Exception e) { Hooks.WarnOnce("ff4 raise", e); return true; }
+        }
+
+        public static bool Unraised_Prefix(AddConditionFunction __instance)
+        {
+            if (unraised.Count == 0) return true;
+            try
+            {
+                int battle = BattleLedger.PartyId(BattlePlugManager.Instance()) ?? 0;
+                if (!unraised.TryGetValue(battle, out var conditions) || !conditions.Contains(__instance.Value1)) return true;
+                SnesBattle.Tell(() => $"condition {__instance.Value1} raises nothing in battle {battle}");
+                return false;
+            }
+            catch (Exception e) { Hooks.WarnOnce("ff4 unraised", e); return true; }
         }
 
         // the HP that go with a raise

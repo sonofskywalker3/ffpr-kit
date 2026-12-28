@@ -61,6 +61,12 @@ class Helpers(unittest.TestCase):
     def test_a_mod_s_own_ability_stays(self):
         self.assertNotIn(0xBB, HE.abilities(self.records, {0xBB: 5}))
 
+    def test_the_last_fight_waits_for_the_helpers(self):
+        self.assertEqual(HE.held(self.data), {0x1B7: [0xB7]})
+        rom = bytearray(self.data)
+        rom[3 * 0x8000 + 0x237B] ^= 1
+        self.assertEqual(HE.held(rom), {})
+
     def test_whom_the_pictures_are_of(self):
         sprites = {a: tuple((v - 0x80) // 8 for v in pair) for a, pair in HE.pictures(self.data).items()}
         self.assertEqual({a: v for a, v in sprites.items() if a != 0xB7}, {0xB5: (7, 8), 0xB4: (4, 3), 0xB6: (6, 10)})

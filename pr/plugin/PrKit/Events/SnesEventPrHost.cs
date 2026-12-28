@@ -56,7 +56,7 @@ namespace PrKit.Events
                 Watch(false);
                 if (startedInPlayer && !eventState) FieldMaps.EndEventState();
             }
-            if (script.Empty || integ == null || MapScripts.Busy) return;
+            if (script.Empty || integ == null || MapScripts.Busy || StillHeld()) return;
             if (StepsEnding()) return;
             try { BeforeScript?.Invoke(script); }
             catch (Exception e) { Log?.Invoke($"error: {e.Message}"); }
@@ -80,10 +80,25 @@ namespace PrKit.Events
             catch (Exception) { }
             startedInPlayer = FieldMaps.MainGameState == SubSceneManagerMainGame.State.Player;
             integ.SetScriptName($"{ScriptName}_{Scripts}");
-            integ.Execute(json, cb, true);
+            if (!integ.Execute(json, cb, true)) Log?.Invoke($"error: the interpreter took no script {Scripts}");
             Watch(true);
             playing = true;
             playedFrame = Time.frameCount;
+        }
+
+        // A script that ended in an error (or with a map that is gone, as when a save is loaded under it) can keep the
+        // interpreter, which then takes no other script: after half a second it is let go of.
+        const int HeldFrames = 30;
+        int heldFrom;
+        bool StillHeld()
+        {
+            if (InterpreterCores.Held() is not { } name) { heldFrom = 0; return false; }
+            if (heldFrom == 0) heldFrom = Time.frameCount;
+            if (Time.frameCount - heldFrom < HeldFrames) return true;
+            heldFrom = 0;
+            InterpreterCores.Held(free: true);
+            Log?.Invoke($"the interpreter still held {name}, which is over: let go");
+            return false;
         }
 
         // A dialect that asks for it ("event_state"): while the event's scripts play the field is in the game's Event state.
@@ -151,6 +166,7 @@ namespace PrKit.Events
             plan = null; planOp = null; partyReady = false;
             eventState = false;
             settling = 0;
+            heldFrom = 0;
             script.Clear();
             OpeningMap = null;
             afterWarp.Clear();

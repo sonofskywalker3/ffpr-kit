@@ -129,6 +129,11 @@ class Vanilla(unittest.TestCase):
         with self.assertRaises(ValueError):
             FB.arms(self.port)
 
+    def test_a_battle_where_guards_raise_nothing(self):
+        self.assertEqual(FB.unraised(self.port), {str(0x1B7 + 1): [27, 26]})
+        self.port.mod.data = self.rom[:0x1D859] + b"\xea" * 12 + self.rom[0x1D865:]
+        self.assertEqual(FB.unraised(self.port), {str(0x1B7 + 1): [26]})
+
     def test_helping_spells_can_fail(self):
         FB.fallible(self.port)
         self.assertEqual([int(self.port.mm.table("ability").rows[self.port.spell_row(s)]["accuracy_rate"]) for s in FB.HELPS], [50, 66, 66, 50, 50, 75, 75, 80])
