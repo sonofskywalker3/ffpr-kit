@@ -60,6 +60,7 @@ namespace PrKit.Events
     //   battle                     once per fight started
     //   script NAME                each script of the remaster's seen running
     //   stuck <where>              it didn't end in its time: ended by the walker
+    //   ends at the title          the event ended the game: no case after it runs in the same launch
     //   near e<entity>/<type>@x,y [hidden] ...   the objects within 2 cells of `near`
     //   here N owned|unowned       the SNES map the room it ended in stands for, and whether the VM runs its triggers
     public static class SnesEventWalker
@@ -100,7 +101,7 @@ namespace PrKit.Events
         static bool inFight, stuckSaid, ownFights, steppedOff;
         public static bool OwnFights => ownFights && phase != Phase.Idle && phase != Phase.Done;
         static int dead, heldFights;
-        static float fightSince, namingSince;
+        static float fightSince, namingSince, failing;
         const float NamingPatience = 15f;       // seconds a case's own steps have to type a name
 
         // a battle that knocking the monsters out doesn't end: its battle script holds it (a fight the story decides,
@@ -525,13 +526,33 @@ namespace PrKit.Events
         public static void Update()
         {
             if (phase == Phase.Idle || phase == Phase.Done) return;
-            try { Step(); }
+            try
+            {
+                if (frames % 30 == 0 && AtTitle()) return;
+                Step();
+                failing = 0;
+            }
             catch (Exception e)
             {
+                // an event that ends the game takes the field's own windows with it: asking them throws until the title is there
+                if (AtTitle()) return;
+                if (failing == 0) failing = Time.realtimeSinceStartup;
+                if (phase >= Phase.Act && Time.realtimeSinceStartup - failing < 20f) return;
+                failing = 0;
                 result = $"walk error {id} | {e.GetType().Name}: {e.Message} in {phase}";
                 Kit.Warn("[walk] " + e);
                 phase = Phase.Done;
             }
+        }
+
+        // an event that ends the game goes back to the title: done, and the last case of its launch
+        static bool AtTitle()
+        {
+            if (phase < Phase.Act || Harness.Scene() != "title") return false;
+            lines.Add("ends at the title");
+            near = null;
+            Finish();
+            return true;
         }
 
         static void Step()

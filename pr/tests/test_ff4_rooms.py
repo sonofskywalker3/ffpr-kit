@@ -199,6 +199,7 @@ class SecretDoorTest(unittest.TestCase):
 
         def moved(doc):
             code = doc["Mnemonics"]
+            self.assertEqual({c["type"] for c in code[doc["Segments"][1]["EntryPoint"]:]}, {2})     # the puppets' own commands
             return [(c["operands"]["iValues"][1], code[c["operands"]["iValues"][2] + 1]["mnemonic"]) for c in code if c["mnemonic"] == "SetPuppet"]
         self.assertEqual(sorted(moved(d) for d in scripts.values()),
                          sorted([[(gate[0], "Hide"), (gate[1], "Hide"), (regions[1, 1], "PlayAnim")], [(added, "Hide"), (regions[5, 1], "PlayAnim")]]))
