@@ -36,6 +36,22 @@ from prkit import room_walk as RW  # noqa: E402
 VANILLA = F4.vanilla_rom_path()
 
 
+def setUpModule():
+    """FF IV's rooms point the PR-side helpers at FF IV (ff4_maps.use_ff4): put back afterwards for the other games' tests."""
+    import prdata as P
+    import snes_maps as SM
+    import snes_rooms as R
+    kept = [(m, n, getattr(m, n)) for m, n in ((P, "VANILLA"), (R, "LAYERS"), (R, "WATER"), (R, "GAME"), (SM, "_tilemaps"))
+            if hasattr(m, n)]
+
+    def put_back():
+        for m, n, v in kept:
+            setattr(m, n, v)
+        for cache in (R._cells_cache, R._samples, R._textures, getattr(SM, "_walkable", {})):
+            cache.clear()
+    unittest.addModuleCleanup(put_back)
+
+
 def props(*rows):
     """A 32x32 map's first property bytes from a drawing: '.' wall, a digit the byte."""
     out = [[0] * FR.SIZE for _ in range(FR.SIZE)]
