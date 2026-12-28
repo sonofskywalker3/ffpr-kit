@@ -43,7 +43,7 @@ Items are SNES item ids, battles the ROM's numbers, creature bits the SNES's (0x
 from collections import Counter
 
 import ff4_effects as FX
-from ff4_battle_rows import SURE, BattleRows
+from ff4_battle_rows import PAIR, PAIR_GROUP, SURE, BattleRows
 
 def rom_bytes(data, where, n):
     """n bytes at "bank/address" of a LoROM image."""
@@ -129,14 +129,54 @@ def monsters_of(port):
     return [(m, row) for m in port.mod.monsters() for row in (port.monster_row(m.id), eggs.get(m.id)) if row]
 
 
+def rates_loaded(data):
+    """(against blows, against magic): whether the game puts a monster's evasion rate where its calculator reads it. The
+    original writes the defence over it (03/90D3), so that its monsters evade nothing until a script gives one another
+    defence, and no magic even then. A mod may have mended that."""
+    out = []
+    for times, rate in ((0x28, 0x29), (0x22, 0x23)):        # $291C.. holds the triple: times, rate, defence
+        at = data.find(bytes.fromhex("AD1C299D") + bytes([times, 0x20]) + bytes.fromhex("AD1D299D"))
+        if at < 0:
+            raise ValueError("the routine that loads a monster's defence isn't the original's")
+        out.append(data[at + 10] == rate)
+    return tuple(out)
+
+
 def evasion(port, copies, sure=SURE):
-    """How the monsters evade, and which spells ask for it only once or land once whatever they do."""
+    """How the monsters evade, and which spells ask for it only once or land once whatever they do. "by_wisdom": rows of white
+    magic that are another attack on the SNES, one that goes by wisdom, not will."""
     records, rows = attack_records(port.mod.data, port.mod.rip), attack_rows(port, copies)
-    monsters = {row: [*m.defense[:2], *m.magic_defense[:2]] for m, row in monsters_of(port)}
+    blows, magic = rates_loaded(port.mod.data)
+    monsters = {row: [m.defense[0], m.defense[1] * blows, m.magic_defense[0], m.magic_defense[1] * magic] for m, row in monsters_of(port)}
     return {"monsters": {str(row): v for row, v in sorted(monsters.items())},
+            "by_wisdom": sorted(row for row, slot in rows.items() if slot >= WHITE_END and str(port.mm.table("ability").rows[row]["type_id"]) == "1"),
             "one_try": sorted(row for row, slot in rows.items() if records[slot][3] & 0x80),
             "sure_spells": sorted(row for row, slot in rows.items() if any(slot in r for r in sure)),
             "boss_once": sorted(row for row, slot in rows.items() if any(slot in r for r in sure) and records[slot][2] & 0x80)}
+
+
+WHITE_END = 0x19                                        # the attacks before it go by the caster's will, all others by the wisdom (03/CEB7)
+
+
+def opposites(port):
+    """The elements armor plays against each other, as the remaster's attributes: who is kept from one is weak to the other."""
+    masks = port.mod.data.find(bytes.fromhex("29124A85AAA5A929090A05AA60"))       # 03/9DA8: 12 a bit down, 09 a bit up
+    if masks < 0:
+        raise ValueError("the routine that finds the opposite elements isn't the original's")
+    return [[min(FX.elements(a)), min(FX.elements(b))] for a, b in ((0x01, 0x02), (0x08, 0x10))]
+
+
+HELPS = (0x04, 0x05, 0x06, 0x08, 0x09, 0x0A, 0x13, 0x14)    # Blink, Armor, Shell, Fast, Berserk, Wall, both Lifes: a hit rate of 100 in the remaster
+
+
+def fallible(port):
+    """The spells the remaster made certain get the hit rate of the ROM back (Armor, Shell and the Lifes have one try at
+    theirs and half the caster's mind). Not the copies that weapons and commands cast."""
+    records, table = attack_records(port.mod.data, port.mod.rip), port.mm.table("ability")
+    own = [(port.spell_row(slot), slot) for slot in HELPS] + [(row, slot) for (_, slot), row in getattr(port, "learned_ids", {}).items()]
+    for row, slot in own:
+        if row and slot in HELPS and int(table.rows[row]["accuracy_rate"]) == 100:
+            table.set(row, "accuracy_rate", records[slot][2] & 0x7F)
 
 
 FIGHT, DRAINS = 1, (13, 5, 100, 1)                    # the PR's plain blow; the function of a weapon that drains
@@ -158,6 +198,38 @@ def blows(port, rows):
             drain = drain or rows.ability(FIGHT, "", battle_function_group_id=rows.function_group((2,), DRAINS))
             fights[str(row)] = drain
     return carried, fights
+
+
+BLOW, MAGIC, CALL = 0xC0, 0xC2, 0xC4                  # what a monster is told of the act that struck it (+ the command)
+LATER = {0x06: 0x1E, 0x0D: 0x1F, PAIR: 0x20}          # commands whose act comes later: the landing, the strike, the pair's spell
+CALLED = (range(0x31, 0x40),)                         # the attacks that are told as a call (US game, 03/CD1B)
+
+
+def struck(port, rows, weapons=(), called=CALLED):
+    """The dialect's "struck": {PR ability: [command, elements]}, 0 for what a weapon casts (it belongs to its blow), and
+    "struck_items": {PR item row: elements}."""
+    masks, records = port.mod.img.read("attackElementStatus"), attack_records(port.mod.data, port.mod.rip)
+    slots = attack_rows(port, rows.copies)
+
+    def elements(slot):
+        n = records[slot][4] & 0x7F
+        return masks[n].get("element", 0) if n < len(masks) else 0
+
+    out = {row: CALL if any(s in r for r in called) else MAGIC for row, s in slots.items()}
+    commands = port.mm.table("command").rows
+    for code, pr in rows.commands.items():
+        if code <= 0x04:                              # Fight, Item and the three lists
+            continue
+        for command in pr.values() if isinstance(pr, dict) else (pr,):
+            own = int(commands[command]["ability_id"] or 0)
+            for row, number in [(own, code), *((a, LATER.get(code, code)) for a in rows.brings(own, *([PAIR_GROUP] if code == PAIR else ())))]:
+                if out.get(row) != CALL:
+                    out[row] = BLOW + number
+    out.update({row: BLOW + number for row, number in rows.struck_by.items()})
+    out.update(dict.fromkeys(weapons, 0))
+    items = [(port.idm.item(i.id), i) for i in port.mod.items() if i.use]
+    return {"struck": {str(row): [c, elements(slots[row]) if row in slots else 0] for row, c in sorted(out.items()) if row},
+            "struck_items": {str(at[1]): i.element_status.get("element", 0) for at, i in items if at and at[0] == "item"}}
 
 
 def mixed(port, rules):
@@ -278,7 +350,12 @@ def settings(port, rules):
         r = rules["any_gear"]
         users = {port.idm.item(i): who for i, who in r.get("users", {}).items()}
         result["any_gear"] = {**r, "worn": items(r["worn"]), "users": {str(row[1]): who for row, who in users.items() if row and row[0] == "item"}}
+    if any(b.get("lose_on") for b in getattr(port, "battles", {}).values()):
+        result["lost_fights"] = True
     rows = BattleRows(port, rules.get("sure_attacks", SURE))
+    if rules.get("hit_limit"):          # the calculator's own limit is the host's (SnesHitLimit), the applied number's this row's
+        constants = rows.table("game_constant_int")
+        rows.set("game_constant_int", next(i for i, r in constants.rows.items() if r["key_name"] == "MAX_HIT_VALUE"), value1=rules["hit_limit"])
     if rules.get("rows"):
         result["ff4_battle"] = laid_over(out, rows.of(rules["rows"]))
         if rows.switches:
@@ -288,6 +365,8 @@ def settings(port, rules):
         from ff4_battle_forms import autos
         result["ff4_battle"]["auto"] = autos(port, rows, rules["auto"])
     if rules.get("evasion"):
+        fallible(port)
+        result["ff4_battle"]["opposites"] = opposites(port)
         result["ff4_battle"].update(evasion(port, rows.copies, rules.get("sure_attacks", SURE)))
     if rules.get("blows"):
         result["ff4_battle"]["blows"], own = blows(port, rows)
@@ -299,4 +378,7 @@ def settings(port, rules):
     if rules.get("arrivals"):
         result["ff4_battle"]["arrivals"] = {str(party(b)): {**a, "by": sorted(row for slot in a["by"] for row in rows.rows_of(slot))}
                                             for b, a in rules["arrivals"].items()}
+    if getattr(port, "ai_package", None):
+        weapons = result["ff4_battle"].get("acts", {}).get("casts", {}).get("weapons", {})
+        port.ai_package["dialect"].update(struck(port, rows, {w["ability"] for w in weapons.values()}, rules.get("called", CALLED)))
     return result

@@ -42,6 +42,7 @@ namespace PrKit.Ff4
         internal static Func<CalcControllerProvider, int?> OwnAmount;
 
         static bool strengthBonus, twoWeapons, on;
+        internal static bool On => on;
         static int limit = SnesHitLimit.Vanilla;
         static HashSet<int> doublers = new HashSet<int>();
         static readonly Dictionary<int, int> fixedItems = new Dictionary<int, int>(), criticalRates = new Dictionary<int, int>();
@@ -236,7 +237,8 @@ namespace PrKit.Ff4
             {
                 Attack = Math.Min(a.ConfirmedAttack(), 255), HitRate = Math.Min(a.ConfirmedAccuracyRate(false), 255),
                 Multiplier = a.ConfirmedDamageDiemeter(), CritRate = a.ConfirmedCriticalRate(), CritBonus = 0,
-                Blind = mine.Contains((int)ConditionType.Blind), BackRow = calc.userCorpsId == CorpsId.Back, FirstSlot = calc.isUserLeader,
+                Blind = mine.Contains((int)ConditionType.Blind), BackRow = SnesRanks.Back(a, calc.userCorpsId),
+                FirstSlot = SnesRanks.First(a, calc.isUserLeader),
                 Berserk = mine.Contains((int)ConditionType.Bersak), Cursed = mine.Contains(Curse),
                 Small = mine.Contains(Frog) || mine.Contains(Mini), Jumping = mine.Contains(Jump), Focused = mine.Contains(Focus),
                 IgnoresRows = act?.NoRows == true || (hero != null && Reaches(right, left)),
@@ -264,7 +266,8 @@ namespace PrKit.Ff4
             var on = new SnesFighter
             {
                 Defense = Math.Min(t.ConfirmedDefense(), 255), EvadeRate = t.ConfirmedEvasionRate(false), DefenseMultiplier = t.ConfirmedDefenseCount(),
-                Blind = theirs.Contains((int)ConditionType.Blind), BackRow = calc.targetCorpsId == CorpsId.Back, FirstSlot = calc.isTargetLeader,
+                Blind = theirs.Contains((int)ConditionType.Blind), BackRow = SnesRanks.Back(t, calc.targetCorpsId),
+                FirstSlot = SnesRanks.First(t, calc.isTargetLeader),
                 Cursed = theirs.Contains(Curse), Small = theirs.Contains(Frog) || theirs.Contains(Mini),
                 Defending = theirs.Contains((int)ConditionType.Defend), Focused = theirs.Contains(Focus),
             };
@@ -363,9 +366,13 @@ namespace PrKit.Ff4
             var levels = new HashSet<int>();
             var against = t.ConfirmedResistanceAttributeList();
             int monster = weakFirst.Count > 0 && hero != null ? SnesBattle.UnitOf(t)?.GetMonster()?.Id ?? 0 : 0;
+            bool worn = SnesMonsters.IsHero(t);
             foreach (int e in attack)
+            {
+                if (worn && SnesWards.Open(against, e) is int open and > 0) levels.Add(open);
                 if (weakFirst.TryGetValue((monster, e), out int level)) levels.Add(level);
                 else if (against != null && against.ContainsKey(e)) levels.Add(against[e]);
+            }
             return levels.Overlaps(VeryWeak) ? SnesFightRules.FourTimes : levels.Overlaps(Weak) ? SnesFightRules.Twice
                  : levels.Overlaps(Immune) ? SnesFightRules.None : levels.Overlaps(Strong) ? SnesFightRules.Half : SnesFightRules.Plain;
         }
