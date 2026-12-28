@@ -1,3 +1,4 @@
+#if FF4_BUILD || FF5_BUILD || FF6_BUILD
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -20,9 +21,10 @@ namespace PrKit
     //                                  own AbilityId, or item:CONTENT), a target unit or allp / alle. A party member's act goes as an
     //                                  interrupting counter, a monster's as a Normal act: a randomizer mod's finding (its junction acts,
     //                                  a self-test: a party member's Normal or plain interrupt acts never landed).
-    //   equip <party 0-3|cN> <content id> [equip slot 1-6]   wear an item (given first if needed; memory only)
+    //   equip <party 0-4|cN> <content id> [equip slot 1-6]   wear an item (given first if needed; memory only)
     //   finishfight [hp]               enemies at <hp> (1), the party revived, cured of what stops acting, HP full; enemy evasion 0
-    // Units: p<n> = the n-th party member (GetPlayerUnits order, dead ones included), e<n> = the n-th monster.
+    // Units: p<n> = the n-th party member (GetPlayerUnits order, dead ones included), e<n> = the n-th monster,
+    // c<n> = the member with that character status id, wherever the formation puts them.
     public static class HarnessUnits
     {
         static bool registered;
@@ -40,8 +42,8 @@ namespace PrKit
             Harness.Register("units", _ => Units(), "units: every fighter in the battle (p0.. party, e0.. monsters): HP, MP, conditions");
             Harness.Register("unithp", UnitHp, "unithp <unit> <hp> [mp]: set a fighter's HP (and MP); units p0.. / e0..");
             Harness.Register("cond", Cond, "cond <unit> +<ConditionType>|-<ConditionType>: add or remove a condition (name or number)");
-            Harness.Register("act", Act, "act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm] [left]: queue an act (left: a Fight's strike with the left hand)");
-            Harness.Register("equip", Equip, "equip <party 0-3|cN> <content id> [equip slot 1-6, default 5 (relic 1)]: give the item if needed and equip it (memory only)");
+            Harness.Register("act", Act, "act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm|normal|chosen] [left]: queue an act (left: a Fight's strike with the left hand)");
+            Harness.Register("equip", Equip, "equip <party 0-4|cN> <content id> [equip slot 1-6, default 5 (relic 1)]: give the item if needed and equip it (memory only)");
             Harness.Register("finishfight", FinishFight, "finishfight [hp]: a battle test's end: every enemy left at <hp> (1) and the party fit to finish them (KO and the statuses that stop a member acting removed, HP full)");
         }
 
@@ -54,7 +56,7 @@ namespace PrKit
             return l;
         }
 
-        static List<BattleUnitData> Enemies()
+        internal static List<BattleUnitData> Enemies()
         {
             var l = new List<BattleUnitData>();
             var b = BattlePlugManager.Instance();
@@ -66,6 +68,7 @@ namespace PrKit
         internal static BattleUnitData Unit(string s)
         {
             if (string.IsNullOrEmpty(s) || s.Length < 2 || !int.TryParse(s.Substring(1), out int i)) return null;
+            if (s[0] == 'c') return Players().Find(u => u.TryCast<BattlePlayerData>()?.ownedCharacterData?.characterStatusId == i);
             var l = s[0] == 'p' ? Players() : s[0] == 'e' ? Enemies() : null;
             return l != null && i >= 0 && i < l.Count ? l[i] : null;
         }
@@ -96,7 +99,7 @@ namespace PrKit
             return o;
         }
 
-        static string Describe(string tag, BattleUnitData u)
+        internal static string Describe(string tag, BattleUnitData u)
         {
             var p = u?.BattleUnitDataInfo?.Parameter;
             if (p == null) return tag + " ?";
@@ -179,7 +182,7 @@ namespace PrKit
         // write leaves them empty). Memory only, like every test change.
         static string Equip(string[] a)
         {
-            if (a.Length < 2 || !int.TryParse(a[1], out int content)) return "error: equip <party 0-3|cN> <content id> [equip slot 1-6]";
+            if (a.Length < 2 || !int.TryParse(a[1], out int content)) return "error: equip <party 0-4|cN> <content id> [equip slot 1-6]";
             int es = a.Length > 2 && int.TryParse(a[2], out int e) && e >= 1 && e <= 6 ? e : 5;
             var udm = UserDataManager.Instance();
             if (udm?.OwnedCharacterList == null) return "error: load a save first";
@@ -249,7 +252,7 @@ namespace PrKit
 
         static string Act(string[] a)
         {
-            const string usage = "error: act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm] [left]";
+            const string usage = "error: act <unit> <command> <ability|0|item:CONTENT> <unit|allp|alle> [turn] [while-active] [confirm|normal|chosen] [left]";
             if (a.Length < 4 || !int.TryParse(a[1], out int command)) return usage;
             bool useItem = a[2].StartsWith("item:", StringComparison.OrdinalIgnoreCase);
             if (!int.TryParse(a[2].AsSpan(useItem ? 5 : 0), out int selection)) return usage;
@@ -274,7 +277,11 @@ namespace PrKit
             bool foes = party != (targets[0].TryCast<BattlePlayerData>() != null);
             var tt = targets.Count > 1 ? (foes ? BattleActData.TargetType.AllEnemy : BattleActData.TargetType.AllMember)
                                        : (foes ? BattleActData.TargetType.SingleEnemy : BattleActData.TargetType.SingleMember);
-            var actType = party && !confirm ? BattleActData.ActType.Interrupt : BattleActData.ActType.Normal;
+            // "normal": in the queue the menu's acts go to (a pair's skill and the like refuse to follow an interrupting act)
+            // "chosen": handed on as the battle menu does it, with what only a choice starts: the partner of a pair's skill
+            // joins in (PairConditionFunction.ActDecisionUpdate), the casting time runs, the item leaves the bag
+            bool chosen = party && a.Skip(4).Contains("chosen");
+            var actType = party && !confirm && !chosen && !a.Skip(4).Contains("normal") ? BattleActData.ActType.Interrupt : BattleActData.ActType.Normal;
             BattleActData act;
             string action;
             if (useItem)
@@ -294,7 +301,7 @@ namespace PrKit
                     abilities = new Il2CppSystem.Collections.Generic.List<Ability>();
                     abilities.Add(commandAbility);
                 }
-#if FF6_BUILD
+#if FF4_BUILD || FF6_BUILD
                 act = new BattleActData(who, arr, cmd, abilities, items, actType, tt, BattleActData.UseType.Item);
 #else
                 act = new BattleActData(who, arr, cmd, items, actType, tt);
@@ -326,7 +333,7 @@ namespace PrKit
             // a counterattack matches none on the SNES: the AI host's CounterRules; a mod's Soul Train "if hit by Suplex")
             bool turn = a.Length > 4 && a[4] == "turn";
 #if !FF4_BUILD    // (FF IV's acts have no such mark)
-            act.isCounter = party && !turn && !confirm;
+            act.isCounter = party && !turn && !confirm && !chosen;
 #endif
             if (confirm)
             {
@@ -334,8 +341,10 @@ namespace PrKit
                 selected.Add(act);
                 menu.OnCommandSelected(selected);
             }
+            else if (chosen) new BattlePlayController().ActDecisionDelegate(act);   // the controller has no state of its own
             else bm.BattleActExection.SetBattleActData(act);
             return $"queued: {Name(who)} command {command} {action} on {string.Join(", ", targets.Select(Name))}{(turn ? " (a turn's act)" : "")}";
         }
     }
 }
+#endif

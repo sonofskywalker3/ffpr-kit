@@ -11,7 +11,7 @@ from the new game's event. A warp's arrival is read from the port's own room fil
 import snes_event_common as C
 from snes_map_twins import NEAR
 
-from .events import Events
+from .events import Events, _kit, game_of
 from .model import finding
 from .walker import conditions
 
@@ -80,6 +80,8 @@ def _warp(seed, ways, pos, m, x, y):
     room = rooms.get(row[0])
     if room is None:
         return f"it arrives in PR map {row[0]}, which doesn't stand for the map"
+    if wrapped := getattr(_kit(game_of(seed)), "wrapped", None):
+        x, y = wrapped(m, x, y, room)
     at, want = _arrival(seed, room["name"], row[1]), C.row_cell(room, x, y, anyway=True)
     if at is None:
         return f"{room['name']} has no arrival point {row[1]}"

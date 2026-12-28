@@ -72,6 +72,12 @@ namespace PrKit
             var list = new List<int>();
             var l = c?.LearningAbilitys;
             if (l != null) for (int i = 0; i < l.Count; i++) list.Add(l[i]);
+#if FF4_BUILD
+            // (no jobs here: that list stays empty. A spell is known when it is owned: its skill has no steps, the most is 0)
+            if (c?.OwnedAbilityList != null)
+                foreach (var a in c.OwnedAbilityList)
+                    if (a?.Ability != null && !list.Contains(a.Ability.Id)) list.Add(a.Ability.Id);
+#endif
             return list;
         }
 
@@ -235,6 +241,9 @@ namespace PrKit
             catch (Exception e) { return $"error: {verb}: {(e.InnerException ?? e).Message}"; }
         }
 
+        // off a vehicle without its animation; FF II-IV have the same call as "... without a change of music" (the game's spelling)
+        internal static string Dismount() => VehicleCall("dismount", "GetOffTransportationBackground", "GetOffTransportationNotChnageBGM");
+
         static string Run(string[] a)
         {
             if (a.Length > 0 && a[0] == "saves") return a.Length == 2 ? ModSaves.TakeSaves(a[1]) : "error: fixture saves LIST";
@@ -257,7 +266,7 @@ namespace PrKit
                 }
                 case "level":
                 {
-                    if (a.Length != 3 || !int.TryParse(a[2], out int lv) || lv < 1 || lv > 99) return "error: fixture level ID|party LV";
+                    if (a.Length != 3 || !int.TryParse(a[2], out int lv) || lv < 1 || lv > 255) return "error: fixture level ID|party LV";   // the game stops at its own highest
                     var who = Pick(a[1]);
                     if (who == null || who.Count == 0) return $"error: no owned character {a[1]}";
                     return "fixture level: " + string.Join("; ", who.Select(c => Level(c, lv)));
@@ -391,7 +400,7 @@ namespace PrKit
                 {
                     // off a chocobo or ship as an event's "get off the vehicle (no animation or music)" does; looked up by
                     // name: not every game has it
-                    return VehicleCall("dismount", "GetOffTransportationBackground");
+                    return Dismount();
                 }
                 case "mount":
                 {

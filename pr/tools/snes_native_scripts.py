@@ -101,7 +101,8 @@ class NativeScripts:
         the room (a wall opens), or the room's own timer, would bring them in, and from then on they act when they touch
         the party. They are cut as well. (FF V's Pyramid of Moore: its snakes come out of the wall a second after the
         party is in, and their touch starts the original's battle by number. A mod with no snakes there gave that
-        number to its last battle.) -> how many."""
+        number to its last battle.) An object of another kind with a scene of its own, on such a cell, is one of them
+        too (FF IV's doors that attack). -> how many."""
         mine, theirs, count, names, weights = rom.npcs(), vrom.npcs(), 0, self.names(), self.weights()
         for m in owned:
             if self.g.is_world(m):
@@ -111,12 +112,15 @@ class NativeScripts:
             for r in (maps.get(str(m)) or {}).get("rooms", []):
                 cells = {C.row_cell(r, x, y) for x, y in left}
                 used = {t[6] for t in r["triggers"]} | set(r["entities"].values())
-                people = [(x, y, p) for _fn, t, x, y, p in self.fe.room_objects(r["name"])
-                          if t == C.NPC_TYPE and p.get("entity_id", 0) > 0 and p["entity_id"] not in used]
+                there = [(t, x, y, p) for _fn, t, x, y, p in self.fe.room_objects(r["name"])
+                         if p.get("entity_id", 0) > 0 and p["entity_id"] not in used]
+                people = [(x, y, p) for t, x, y, p in there if t == C.NPC_TYPE]
+                scenes = {p["entity_id"] for t, x, y, p in there
+                          if t != C.NPC_TYPE and (x, y) in cells and names.get(p.get("script_id") or 0) in weights}
                 waiting = {p["entity_id"] for x, y, p in people
                            if (x < 0 or y < 0) and names.get(p.get("script_id") or 0) in weights}
                 cut = set(r.get("cut", ())) if left else ()
-                gone = sorted({p["entity_id"] for x, y, p in people if (x, y) in cells or p["entity_id"] in cut} | waiting)
+                gone = sorted({p["entity_id"] for x, y, p in people if (x, y) in cells or p["entity_id"] in cut} | waiting | scenes)
                 if waiting:
                     r["cut"] = sorted({*r.get("cut", ()), *waiting})
                 if gone:

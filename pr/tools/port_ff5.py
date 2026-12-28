@@ -1345,31 +1345,6 @@ class Port(SnesPort):
                      f"refused on {len(evs[it]['deny_maps'])} maps)")
         self.report["item_events"] = {f"{it:#x}": self.item_event_contents[it] for it in evs}
 
-    def added_npcs(self, added):
-        """The NPC objects the event package adds to host rooms (ff5_events.package hosts): written into each room's
-        entity_default (the port's own copy of it when an earlier stage edited it). They talk through the event VM's
-        router (no PR script); the kit shows them only while the room stands for their SNES map."""
-        import snes_event_common as SC
-        for rows in added.values():
-            rname = rows[0]["room"]
-            f = os.path.join(self.gd.root, *self._room_rel(rname), "entity_default.json")
-            group, rel = self._group_path(f)
-            have = self.mm.assets.get((group, rel))
-            doc = json.loads(have[1]) if have else json.load(open(f, encoding="utf-8"))
-            layer = next(l for l in doc["layers"] if l.get("type") == "objectgroup" or "objects" in l)
-            for r in rows:
-                o = SC.npc_object(r["x"], r["y"], r["entity"], r["look"], 4, 0,
-                                  f"PrKitNpc_{r['snes_map']}_{r['npc']}")
-                scene_actor = r["show_bit"] < 0
-                for prop in o["properties"]:
-                    if prop["name"] == "action_id" and not scene_actor:
-                        prop["value"] = 2      # talks: the router answers it (the SNES NPC's event)
-                    elif prop["name"] == "collision" and scene_actor:
-                        prop["value"] = False
-                layer["objects"] = [x for x in layer.get("objects", []) if x.get("id") != r["entity"]] + [o]
-            self.mm.asset(group, rel, doc)
-            self.log(f"host room {rname}: {len(rows)} NPC objects added")
-
     # own maps (SnesPort.own_map): the PR map id of a room, the PR bgm of an SNES map's song
     def host_room_id(self, room):
         import ff5_events as EV
@@ -1377,49 +1352,6 @@ class Port(SnesPort):
 
     def snes_map_bgm(self, pkg, m):
         return pkg.get("songs", {}).get(str(pkg["maps"].get(str(m), {}).get("song")))
-
-    def added_points(self, added):
-        """The arrival points the event package adds to the rooms (a warp lands on its own cell, facing its way): a copy
-        of the room's first arrival point (PointIn) at each cell, written into entity_default."""
-        for rows in added.values():
-            rname = rows[0]["room"]
-            f = os.path.join(self.gd.root, *self._room_rel(rname), "entity_default.json")
-            group, rel = self._group_path(f)
-            have = self.mm.assets.get((group, rel))
-            doc = json.loads(have[1]) if have else json.load(open(f, encoding="utf-8"))
-            layer, like = None, None
-            for l in doc["layers"]:
-                for o in l.get("objects", []):
-                    if {x["name"]: x["value"] for x in o.get("properties", [])}.get("object_type") == 0:
-                        layer, like = l, o
-                        break
-                if like:
-                    break
-            if like is None:
-                self.log(f"host room {rname}: no arrival point to copy: {len(rows)} points not added")
-                continue
-            top = max([o.get("id", 0) for l in doc["layers"] for o in l.get("objects", [])] + [0])
-            for k, r in enumerate(rows):
-                o = json.loads(json.dumps(like))
-                o["id"] = top + 1 + k
-                o["name"] = f"PrKitPoint_{r['point']}"
-                o["x"] = r["x"] * 16
-                o["y"] = (r["y"] + ("gid" in o)) * 16
-                for prop in o["properties"]:
-                    if prop["name"] == "object_id":
-                        prop["value"] = r["point"]
-                    elif prop["name"] == "entity_id":
-                        prop["value"] = self.ADDED_POINT_ENTITY_FIRST + r["point"]
-                    elif prop["name"] == "direction" and "direction" in r:
-                        prop["value"] = r["direction"]
-                layer["objects"].append(o)
-            self.mm.asset(group, rel, doc)
-            self.log(f"room {rname}: {len(rows)} arrival points added")
-
-    def _room_rel(self, rname):
-        """(group, path parts...) of a PR room's folder in the extracted data."""
-        place = "_".join(rname.split("_")[:2])
-        return (place.lower(), "Assets", "GameAssets", "Serial", "Res", "Map", place, rname)
 
     def mod_rewards(self):
         """The mod's reward command, its slots and key items, read from the mod's code (tools/ff5_mod_code.py: the

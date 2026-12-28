@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using Il2CppInterop.Runtime.InteropTypes;
 using Last.Data;
 using Last.Data.Master;
 using Last.Management;
@@ -236,7 +237,17 @@ namespace PrKit
             return texts;
         }
 
-        static void ApplyTable(MasterManager mm, string table, IEnumerable<string> lines, ref Result r)
+        // Rows (whole csv lines in the table's own columns) and texts one at a time, for what changes while the game runs. A
+        // row the game has is written into its own object: characters keep the commands and abilities they were given.
+        public static void SetRows(string table, IEnumerable<string> lines, ref Result r) => ApplyTable(MasterManager.Instance, table, lines, ref r, true);
+
+        public static void SetTexts(IReadOnlyDictionary<string, string> texts, ref Result r)
+        {
+            foreach (var kv in texts)
+                if (GameText.Get(kv.Key) != kv.Value) { GameText.Set(kv.Key, Unescape(kv.Value)); r.Messages++; }
+        }
+
+        static void ApplyTable(MasterManager mm, string table, IEnumerable<string> lines, ref Result r, bool inPlace = false)
         {
             var type = typeof(Monster).Assembly.GetType("Last.Data.Master." + Pascal(table));
             if (type == null) { Kit.Warn($"[live] {table}: no master type"); r.Failed++; return; }
@@ -246,6 +257,8 @@ namespace PrKit
                 var getListOpen = typeof(MasterManager).GetMethod("GetList", BindingFlags.Public | BindingFlags.Instance);
                 var live = getListOpen.MakeGenericMethod(type).Invoke(mm, null);
                 var setItem = live.GetType().GetMethod("set_Item");
+                var getItem = live.GetType().GetMethod("get_Item");
+                var has = live.GetType().GetMethod("ContainsKey");
                 var template = Activator.CreateInstance(type);
                 var create = type.GetMethod("CreateMaster", new[] { typeof(string) });
                 var cast = template.GetType().GetMethod("TryCast").MakeGenericMethod(type);
@@ -256,7 +269,8 @@ namespace PrKit
                     if (done.TryGetValue(id, out var was) && was == line) { r.Skipped++; continue; }
                     var row = cast.Invoke(create.Invoke(template, new object[] { line }), null);
                     if (row == null) { r.Failed++; continue; }
-                    setItem.Invoke(live, new[] { (object)id, row });
+                    if (inPlace && (bool)has.Invoke(live, new object[] { id })) CopyRow(row, getItem.Invoke(live, new object[] { id }));
+                    else setItem.Invoke(live, new[] { (object)id, row });
                     done[id] = line;
                     r.Rows++;
                 }
@@ -267,6 +281,14 @@ namespace PrKit
                 r.Failed++;
                 Kit.Warn($"[live] {table}: {(e.InnerException ?? e).Message}");
             }
+        }
+
+        // a row object keeps its columns in two arrays; every getter reads them
+        static void CopyRow(object from, object to)
+        {
+            MasterBase a = ((Il2CppObjectBase)from).Cast<MasterBase>(), b = ((Il2CppObjectBase)to).Cast<MasterBase>();
+            b.ValueIntList = a.ValueIntList;
+            b.ValueStringList = a.ValueStringList;
         }
 
         static void ApplyTexts(string name, Dictionary<string, string> texts, ref Result r)

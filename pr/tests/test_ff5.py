@@ -796,6 +796,8 @@ class WaysTest(unittest.TestCase):
         self.assertIsNone(land(40, 4))                         # no room draws it
         self.assertEqual(land(67, 5, size=(64, 64)), [50, 7, 7])        # a map of its own wraps
         self.assertEqual(added[50, "A"][3][1:3], (4, 5))
+        self.assertEqual(land(11, 12, closed=True), [50, 8, 7])         # nobody walks there on the SNES either: that very cell
+        self.assertEqual(added[50, "A"][4][1:3], (12, 12))
 
 
 class RoomHostsTest(unittest.TestCase):

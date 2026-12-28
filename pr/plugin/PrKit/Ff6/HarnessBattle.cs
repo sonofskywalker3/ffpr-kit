@@ -12,7 +12,7 @@ namespace PrKit.Ff6
 {
     // Battle probes over the harness for any FF6 mod (2026-11-25, first for a mod's unclear readme rows): a test sets a
     // battle up and has any fighter act, then reads the result, without menus. A plugin opts in with Register().
-    //   (units, unithp, cond, act, equip, finishfight: PrKit.HarnessUnits, registered with these)
+    //   (units, unithp, cond, act, equip, finishfight, stats, setstat, partyheal: PrKit.HarnessUnits and PrKit.BattleProbes, registered with these)
     //   skillhits <ability> [n]        how often the ability would hit each monster by the game's own hit check (n tries, 10;
     //                                  nothing applied, no animation): who a skill always misses, many monsters in seconds
     //   endfight                       every enemy dies the game's way (the kit's AI host: SnesAiHost.KillAllForTest)
@@ -32,7 +32,7 @@ namespace PrKit.Ff6
         {
             if (registered) return;
             registered = true;
-            HarnessUnits.Register();   // units, unithp, cond, act, equip, finishfight
+            BattleProbes.Register();   // units, unithp, cond, act, equip, finishfight, stats, setstat, partyheal
             HarnessUnits.KillAll = () => SnesAiHost.KillAllForTest("finishfight");
             Harness.Register("battlefocus", _ => $"battle focus: {HarnessUnits.Name(Last.UI.BattleUIManager.Instance?.GetSelectedTarget())}",
                 "battlefocus: the player currently choosing a command");
@@ -53,7 +53,6 @@ namespace PrKit.Ff6
                                  return $"ai battle timer {s:0.00} s = {(int)(s * 60.0988 / 16)} ticks ({since})";
                              },
                              "aitimer: the AI scripts' battle timer (FC 16 reads ticks / 2), seconds of battle time, and its change since the last aitimer");
-            Harness.Register("partyheal", _ => PartyHeal(), "partyheal: every party member back to full HP, KO and Petrify removed (a long idle test fight the monsters would otherwise end)");
             Harness.Register("giveespers", GiveEspers, "giveespers [all|<content id>..]: magicite into the inventory (memory only)");
             Harness.Register("menucast", MenuCast, "menucast <party 0-3|cN> <ability> <party 0-3|cN|all>: cast a known spell the way the field menu does; HP, MP and conditions before and after");
             Harness.Register("ticks", Ticks, "ticks [clear]: the kit's SNES status clock this run: Regen/Sap/Poison ticks per fighter (count, gaps in s)");
