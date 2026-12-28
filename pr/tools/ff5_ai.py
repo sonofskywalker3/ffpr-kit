@@ -36,8 +36,9 @@ SPECIALTY, SHOW, TARGET, SAY, GROUP, DEAD = 0x81, 0xF2, 0xF3, 0xF6, 0xF7, 0x0F
 
 # attacks that are the same PR ability whoever makes them, where the id map (by name and power) has none or another:
 # Fight (twice, alike in every byte), "nothing", the "no damage" attack a monster makes on itself to set off its own
-# reaction, Escape, a monster healing itself whole, taking itself out of the fight; 0: staging only, no ability of its own
-ATTACKS = {0x80: FIGHT, 0xDE: FIGHT, 0xAA: NOTHING, 0xAC: TRIGGER, 0xA2: 415, 0xDF: 937, 0xA5: 926, 0xEE: 0, 0xF1: 0}
+# reaction, Escape, a monster healing itself whole, taking itself out of the fight, Jump (the row of its name, 485, shows
+# the way up only, and nobody of the PR's uses it); 0: staging only, no ability of its own
+ATTACKS = {0x80: FIGHT, 0xDE: FIGHT, 0xAA: NOTHING, 0xAC: TRIGGER, 0xA2: 415, 0xDF: 937, 0xA5: 926, 0xE8: 909, 0xEE: 0, 0xF1: 0}
 # what else counts as having been hit by an attack: the PR's other rows of it
 HIT_AS = {0xAC: (632, 633, 634, 635, 691), 0xD2: (191, 463, 669), 0x4D: (167, 182, 660)}
 # {SNES monster: {attack, "r:attack" in a reaction, "t<set>:attack" in that set of turns: PR abilities, one after another}}

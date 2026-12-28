@@ -107,7 +107,7 @@ def batch(port, dll, wanted=None, pr=3, name="cd-snes-ai"):
 
 # the parties with a monster that stands at its last point until its SNES script ends the battle (monster flag 18): 295,
 # 300, 315, Gilgamesh 373 -> 334, 357 and 369
-BY_SCRIPT = (436, 448, 452, 465, 473, 478, 502)
+BY_SCRIPT = (448, 452, 465, 473, 478, 502)
 # four of level 99, a Ragnarok and the best gear each (FF V content ids: 93 Ragnarok, 239 Crystal Armor, 203 Ribbon)
 STRONG = ["fixture job party 1", "fixture level party 99", "fixture give 93 4 239 4 203 4", "fixture optimize party", "fixture heal"]
 

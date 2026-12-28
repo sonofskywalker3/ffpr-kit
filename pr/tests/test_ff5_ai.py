@@ -98,6 +98,11 @@ class ThePlainGame(unittest.TestCase):
                         self.assertTrue(str(a) in d["attacks"] or a == A.SPECIALTY and m in d["special"] or f"{part}{k}:{a}" in d["own"].get(m, {}),
                                         f"monster {m} {part}{k}: {a:02X}")
 
+    def test_a_monster_that_jumps_comes_down_again(self):
+        """E8, Jump: the PR's row of that name (485) is the way up alone, 909 the whole of it"""
+        d = self.pkg["dialect"]
+        self.assertEqual([d["attacks"][str(0xE8)], d["hits"].get("909"), d["hits"].get("485")], [909, 0xE8, None])
+
 
 @unittest.skipUnless(JUDGE, "needs the English ROM and .NET")
 class AgainstTheRom(unittest.TestCase):

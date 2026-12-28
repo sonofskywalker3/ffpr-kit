@@ -56,6 +56,9 @@ ones decided by hand and why; the porter's report lists them for each port. For 
   or less" as felled. So does the dialect: a held monster at its last point takes its "fallen" reactions, and the ordinary
   ones when it has none that fits. With only 0 HP as a fall, Gilgamesh in battle 465 (Career Day's event 1626) never left
   (2026-12-28). `ends` had missed it, because the harness itself brought the monsters down; it doesn't any more.
+- **A jump that never lands.** The SNES's Jump (E8) has three rows in the PR's table. 485, the one of its name, shows the way up
+  alone and no PR monster uses it: Gilgamesh stayed out of the picture for the rest of his fight. 909, with the same damage,
+  is the whole jump. No other attack goes to a row whose animation the PR's own monsters never use.
 - The game loads the first monsters' scripts inside `InstantiateManager.Create`, so the host reads the rules before it. Read
   after it, the first battle after a start had the remaster's scripts, and Gilgamesh there could never be beaten. The host
   now logs `[snesai] error: ... runs the remaster's script` if that ever comes back, and the batches fail on it.
