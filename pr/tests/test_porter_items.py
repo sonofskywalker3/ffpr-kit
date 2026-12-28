@@ -339,12 +339,24 @@ class GroupIds(unittest.TestCase):
         # an effect whose routine nobody described: no guess, a miss the port's gate reports
         port_misses.REC.reset()
         label, S.spell_label = S.spell_label, lambda rom, i, name=None: name
+        PS.effect_rules.clear()
         try:
-            sp.battle_fields(toot, template, replace(toot, power=60, effect=0x5D))
+            odd = replace(toot, power=60, effect=0x5D)
+            got, power = sp.battle_fields(toot, template, odd)
+            done = dict(template, battle_function_group_id=str(got), standard_value=power)
+            sp.powerless(toot, odd, done)
+            self.assertTrue(any("power 60 with effect $5D" in what for _, what in port_misses.REC.unknown), port_misses.REC.unknown)
+
+            # not when the row gets a program later (Bedevil), or the plugin its amount (Mindblow)
+            port_misses.REC.reset()
+            sp.powerless(toot, odd, dict(done, process_prog="DRAGON"))
+            PS.SpellPorter.rule(odd, amount={"fixed": 500})
+            sp.powerless(toot, odd, done)
+            self.assertFalse(port_misses.REC.unknown)
         finally:
             S.spell_label = label
-        self.assertTrue(any("power 60 with effect $5D" in what for _, what in port_misses.REC.unknown), port_misses.REC.unknown)
-        port_misses.REC.reset()
+            PS.effect_rules.clear()
+            port_misses.REC.reset()
 
     def test_a_power_the_remaster_changed(self):
         # the dog's attacks: SNES 55 and 66, the remaster's rows 35 (function 78) and 46 (function 3); a mod's 60
