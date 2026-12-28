@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.Json;
 using HarmonyLib;
 using Last.Battle;
+using Last.Data.Master;
 using Last.Data.User;
 using Last.Management;
 using Last.Systems;
@@ -24,6 +25,7 @@ namespace PrKit.Ff5
     {
         const string Setting = "weapon_rules";
         const int Guardian = 64, HardenedDagger = 75, Defender = 91, DoubleLance = 102, Masamune = 124, WonderRod = 134;
+        const int BareHand = 59;         // what the game has in an empty hand
 
         static readonly PortRule rule = new PortRule("weapons by their item", Setting);
         static int applied;
@@ -94,7 +96,7 @@ namespace PrKit.Ff5
 
         public static void Wand_Postfix(ref bool __result) => __result = __result && !Plain(WonderRod);
 
-        // --- by what someone wears: it is out of their gear while the game looks ---
+        // --- by what someone wears: their hand is empty while the game looks ---
         public static void FirstTurn_Prefix(out Gear[] __state) =>
             __state = Plain(Masamune) ? PartyState.Members().Select(m => Gear.Without(m, Masamune)).ToArray() : null;
 
@@ -119,6 +121,7 @@ namespace PrKit.Ff5
         }
 
         // Someone's gear, swapped for a copy without some items. (The game's threads read the old one or the new one, never half.)
+        // An empty hand holds the game's own item for one: its damage code reads both hands and fails on a missing one.
         public readonly struct Gear
         {
             readonly OwnedCharacterData who;
@@ -134,13 +137,23 @@ namespace PrKit.Ff5
                 string taken = null;
                 foreach (var worn in all)
                 {
-                    if (worn.Value != null && items.Contains(worn.Value.ContentId)) taken = $"item {worn.Value.ContentId} of character {who.Id} has no special";
-                    else left.Add(worn.Key, worn.Value);
+                    bool own = worn.Value != null && items.Contains(worn.Value.ContentId);
+                    if (own) taken = $"item {worn.Value.ContentId} of character {who.Id} has no special";
+                    left.Add(worn.Key, own ? Bare() : worn.Value);
                 }
                 if (taken == null) return default;
                 who.EquipmentData = left;
                 Applied(taken);
                 return new Gear(who, all);
+            }
+
+            static OwnedItemData bare;
+
+            static OwnedItemData Bare()
+            {
+                if (bare != null) return bare;
+                var content = MasterManager.Instance.GetData<Content>(BareHand);
+                return bare = new OwnedItemData(content, MasterManager.Instance.GetData<Weapon>(content.TypeValue), 0, null);
             }
 
             internal void PutBack()
