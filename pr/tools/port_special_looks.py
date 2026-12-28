@@ -11,8 +11,9 @@ the original game's, on the ability of the special attack. So a mod's monster:
   - with an animation the original specials don't use: what the mod's profile says (`likes`), else it keeps the effect of
     the ability its special was built on, and the log names it.
 
-A profile opts in: S.extended(mod, "special_looks", Specials(rom, monsters=, records=, likes=)); "special_looks_file" names
-the file its plugin gives EffectLooks. Without it nothing here runs. port_specials and port_monster_ext put the effects on
+A profile opts in: `special_looks = {}` for tables where the original game has them (use(); its keys are Specials'
+arguments), or S.extended(mod, "special_looks", Specials(rom, monsters=, records=, likes=)) with an image of its own;
+"special_looks_file" names the file its plugin gives EffectLooks. Without it nothing here runs. port_specials and port_monster_ext put the effects on
 the abilities they write, and give monsters whose hits look different abilities of their own.
 """
 import collections
@@ -123,6 +124,18 @@ def _looks(mod):
     import port_specials
     van, specials = Specials(S.rom_bytes(P.VANILLA_ROM)), port_specials.pr_specials()
     return Looks(mod, van, original(van, specials), P.Table("battle_effect_asset").rows, set(specials))
+
+
+def use(profile, mod):
+    """Register the looks a profile's `special_looks` asks for (Specials' arguments, None: none) on the mod's image, which
+    every reader of its ROM then gets (ff6snes.MEMORY)."""
+    how = getattr(profile, "special_looks", None)
+    if how is None:
+        return
+    data = S.MEMORY.setdefault(os.path.abspath(profile.rom), mod.data)
+    if data is not mod.data:
+        raise ValueError(f"{profile.rom}: another image than the one read")
+    S.extend(data, special_looks=Specials(data, **how))
 
 
 def of(mod):
