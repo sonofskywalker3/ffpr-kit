@@ -63,7 +63,13 @@ namespace PrKit.Events
             ViewBack();
             string json;
             try { json = script.ToJson(); }
-            catch (Exception e) { Log?.Invoke($"error building the PR script: {e.Message}"); script.Clear(); return; }
+            catch (Exception e)
+            {
+                Log?.Invoke($"error building the PR script: {e.Message}");
+                Faults.Add($"a PR script that can't be built: {e.Message}");
+                script.Clear();
+                return;
+            }
             LastScript = script.Dump();
             script.Clear();
             plan = null; planOp = null; partyReady = false;
@@ -639,6 +645,7 @@ namespace PrKit.Events
         SnesEventWait ToMap(SnesEventVm vm, (int PrMap, int Point, int SnesMap) w, string why, bool keep, Action arrived, int view = 0)
         {
             int stage = 0, frame = 0, from = -1;
+            float asked = 0;
             bool off = false;
             return new SnesEventWait(() =>
             {
@@ -666,12 +673,19 @@ namespace PrKit.Events
                         if (keep) WorldReturn.Keep();
                         ep.EventGotoMap(ld, false, false);
                         Log?.Invoke($"warp: SNES map {w.SnesMap} -> PR map {w.PrMap} point {w.Point}");
-                        stage = 1; frame = 0;
+                        stage = 1; frame = 0; asked = Time.realtimeSinceStartup;
                         return false;
                     default:
                         var now = FieldMaps.Active;
                         bool there = now != null && now.Value.MapId == w.PrMap && now.Value.Revision != from;
-                        if (!there || MapScripts.Busy) return frame > 1800;
+                        if (!there || MapScripts.Busy)
+                        {
+                            if (Time.realtimeSinceStartup - asked < LoadTime) return false;
+                            string open = $"PR map {w.PrMap} {(there ? "never got its script done" : "never opened")}: {FieldLoads.Describe()}";
+                            Log?.Invoke($"warp: {open}");
+                            Faults.Add(open.Replace(';', ','));
+                            return true;
+                        }
                         arrived();
                         return true;
                 }
@@ -811,7 +825,7 @@ namespace PrKit.Events
                     {
                         Log?.Invoke($"error: door at ({door.X},{door.Y}) stays shut: {script}");
                         vm.Trace.Add("door", $"stays shut ({door.X},{door.Y})");
-                        ShutDoors.Add($"the door at {door.X},{door.Y} stays shut: something stands on {bar.X},{bar.Y}");
+                        Faults.Add($"the door at {door.X},{door.Y} stays shut: something stands on {bar.X},{bar.Y}");
                     }
                     return true;
                 }
@@ -839,7 +853,8 @@ namespace PrKit.Events
             });
         }
         static readonly HashSet<(int Visit, int X, int Y)> opened = new HashSet<(int, int, int)>();
-        internal static readonly List<string> ShutDoors = new List<string>();     // doors whose script left them shut (a walker case says so)
+        // what went wrong without stopping the event: doors whose script left them shut, scripts that couldn't be built (a walker case says so)
+        internal static readonly List<string> Faults = new List<string>();
 
         // the first room cell of a door (two cells high, `door` its upper one on the SNES map) that something still stands on;
         // the party's own cell isn't: scenes open the door it comes out of
@@ -1044,6 +1059,10 @@ namespace PrKit.Events
 
         // what a battle's own commands before it (Pack.Before: a party of its own) changed for the fight is put back here, as the
         // battle is left and before the field is shown
+        // how long a map or a fight may take to come up, in real seconds: loading takes its time however many frames the game
+        // draws meanwhile, and a map change asked for before the last one is through leaves the field in neither
+        const float LoadTime = 60f;
+
         public static Action FightOver;
 
         // --- battle: the scene so far plays, then EncountBoss with the pack's PR monster party; back on the field
@@ -1059,6 +1078,7 @@ namespace PrKit.Events
             if (pp.Before is { } before) Raw(vm, before, $"SNES battle {pack}");
             int party = pp.Choose(Rng);
             int stage = 0, frame = 0;
+            float asked = 0;
             bool lost = false;
             Spot from = default;
             SnesEventWait w = null;
@@ -1076,11 +1096,11 @@ namespace PrKit.Events
                         var r = Harness.StartBattle(party);
                         if (r.StartsWith("error")) { battleError = r; Log?.Invoke($"battle {party}: {r}"); return frame > 600; }
                         Log?.Invoke($"battle: pack {pack} -> PR party {party}: {r}");
-                        stage = 1; frame = 0;
+                        stage = 1; frame = 0; asked = Time.realtimeSinceStartup;
                         return false;
                     case 1:
                         if (Harness.InBattle) { stage = 2; frame = 0; }
-                        else if (frame > 1800) { Log?.Invoke($"battle {party} didn't start"); return true; }
+                        else if (Time.realtimeSinceStartup - asked > LoadTime) { Log?.Invoke($"battle {party} didn't start"); return true; }
                         return false;
                     case 2:
                         if (Harness.InBattle)
@@ -1088,13 +1108,13 @@ namespace PrKit.Events
                             try
                             {
                                 var end = BattlePlugManager.Instance()?.BattleEndJugment?.GetEndJugment().ToString();
-                                if (end == "Lose") { lost = true; w.Value = 1; }
+                                if (end == "Lose" || LostFights.Lost) { lost = true; w.Value = 1; }
                             }
                             catch (Exception) { }
                             if (TestBattles && frame % 30 == 1) Harness.TestBattleTurn();
                             return false;
                         }
-                        stage = 3; frame = 0;
+                        stage = 3; frame = 0; asked = Time.realtimeSinceStartup;
                         FightOver?.Invoke();
                         return false;
                     default:
@@ -1103,7 +1123,8 @@ namespace PrKit.Events
                         if (there && from.Back(Log) && PositionMarks) vm.Trace.Add("pos", "back " + SnesEventRunner.Positions());
                         // (a lost one has no field to come back to: its event waits behind the Game Over menu, however long that
                         // stays open, and ends with its game, SnesEventRunner.Leave)
-                        if (!there || FieldMaps.Controller == null || FieldMaps.Resuming || MapScripts.Busy) return !lost && frame > 1800;
+                        if (!there || FieldMaps.Controller == null || FieldMaps.Resuming || MapScripts.Busy)
+                            return !lost && Time.realtimeSinceStartup - asked > LoadTime;
                         if (PositionMarks) vm.Trace.Add("pos", "after " + SnesEventRunner.Positions());
                         return true;
                 }

@@ -27,6 +27,8 @@ COMMANDS = {0x00: 1, 0x01: 3, 0x02: 7, 0x03: 8, 0x04: 9, 0x05: 10, 0x06: 11, 0x0
 # a command another one takes the place of for a while, right behind it in the PR's list: Hide - Return, Cover - Cease Cover
 FOLLOWS = {24: 58, 14: 57}
 COMMAND_SLOTS = 6
+DRAWS, FOLLOWED = 46, 41      # functions that bring another ability: one of a random group's, the act behind this one
+PAIR, PAIR_GROUP = 0x10, 3    # the command of a pair, and the random group the game draws its spell from
 
 
 class BattleRows:
@@ -38,6 +40,8 @@ class BattleRows:
         self.follows = dict(FOLLOWS)
         self.commands = dict(COMMANDS)
         self.copies = {}             # {ability made here: the SNES attack it is}
+        self.struck_by = {}          # {ability: the SNES command a monster is told it was struck by} where no command brings it
+        self.drawn = {}              # {random group: abilities drawn while an event switch is set}
 
     def of(self, rows):
         """What the mod's rows(b) gives back, with the PR's ids as text keys: json has no other."""
@@ -190,6 +194,23 @@ class BattleRows:
             t.set(i, "group_id", 9999)
         return group
 
+    def brings(self, ability, *groups):
+        """What an ability turns into: the draws of its random groups (and of these), the act that follows it."""
+        def drawn(group):
+            return [*(int(d["ability_id"]) for d in draws.values() if d["group_id"] == str(group)), *sorted(self.drawn.get(group, ()))]
+        functions, draws, abilities = (self.table(t).rows for t in ("function_group", "ability_random_group", "ability"))
+        found = [a for group in groups for a in drawn(group) if a in abilities]
+        todo = [ability, *found]
+        while todo:
+            r = functions.get(int(abilities.get(todo.pop(), {}).get("battle_function_group_id") or 0), {})
+            for k in range(1, FUNCTIONS + 1):
+                function, value = (int(r.get(c) or 0) for c in (f"function{k}_id", f"function{k}_value1"))
+                for a in [value] if function == FOLLOWED else drawn(value) if function == DRAWS else ():
+                    if a not in found and a in abilities:
+                        found.append(a)
+                        todo.append(a)
+        return found
+
     # --- characters -------------------------------------------------------------------------------
     def command_rows(self, record, status):
         """The PR's commands of a set of the ROM (5 SNES commands, FF ends it) for the character of that status row."""
@@ -317,4 +338,9 @@ class BattleRows:
     def switch(self, about, *choices):
         """Rows and texts that differ by event switches: (switch, {table: {row: {column: value}}}[, {key: text}]), the first
         that is set counts. Call it when the rows are final: the plain side is what they are now."""
+        for choice in choices:
+            for row, columns in choice[1].get("ability_random_group", {}).items():
+                if "ability_id" in columns:
+                    group = int(self.table("ability_random_group").rows[row]["group_id"])
+                    self.drawn.setdefault(group, set()).add(int(columns["ability_id"] or 0))
         self.switches.append(switch_rows.entry(self.mm, about, *choices))

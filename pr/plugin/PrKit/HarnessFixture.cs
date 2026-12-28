@@ -241,7 +241,8 @@ namespace PrKit
             catch (Exception e) { return $"error: {verb}: {(e.InnerException ?? e).Message}"; }
         }
 
-        internal static string Dismount() => VehicleCall("dismount", "GetOffTransportationBackground");
+        // off a vehicle without its animation; FF II-IV have the same call as "... without a change of music" (the game's spelling)
+        internal static string Dismount() => VehicleCall("dismount", "GetOffTransportationBackground", "GetOffTransportationNotChnageBGM");
 
         static string Run(string[] a)
         {

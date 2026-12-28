@@ -64,6 +64,9 @@ static class FightChecks
         Eq(185, SnesFightRules.Fewer(296, 8, 5, 1), "five hits of eight");
         Eq(61, SnesFightRules.Fewer(98, 8, 5, 3), "the same shared by three");
         Eq(98, SnesFightRules.Fewer(98, 8, 8, 3), "nothing evaded");
+        Eq(536, SnesFightRules.Fewer(936, 8, 8, 1, 50), "a monster's spell on a monster: its defence in each hit (the CPU's, the running ROM)");
+        Eq(1, SnesFightRules.Fewer(936, 8, 8, 1, 200), "never less than 1");
+        Eq(8191, SnesFightRules.Fewer(14343, 25, 25, 8), "sixteen bits before it is shared");
         Eq(3, SnesFightRules.SweepMultiplier(7, 8, false), "under eight: half");
         Eq(16, SnesFightRules.SweepMultiplier(8, 8, false), "from eight: twice");
         Eq(14, SnesFightRules.SweepMultiplier(7, 8, true), "the strong: always twice");
@@ -76,5 +79,9 @@ static class FightChecks
         Eq(14999, SnesFightRules.Sweep(255, 198, 0, false, 14999, low), "the limit");
         Eq(99, SnesFightRules.StealChance(99, 60, 20), "steal: never sure");
         Eq(1, SnesFightRules.StealChance(10, 5, 90), "nor hopeless");
+        // the first battle: pictures at 1 (4 wide), 7 (6) and 13 (8)
+        Eq("True True False", string.Join(" ", new[] { (1, 4), (7, 6), (13, 8) }.Select(m => SnesFightRules.InBackRow(m.Item1, m.Item2, 13))), "rows with all three there");
+        Eq("True False", string.Join(" ", new[] { (1, 4), (7, 6) }.Select(m => SnesFightRules.InBackRow(m.Item1, m.Item2, 7))), "rows when the rightmost fell");
+        Eq(false, SnesFightRules.InBackRow(3, 8, 10), "a picture that reaches the front one's edge");
     }
 }

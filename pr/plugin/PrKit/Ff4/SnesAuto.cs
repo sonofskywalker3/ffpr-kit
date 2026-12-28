@@ -34,6 +34,7 @@ namespace PrKit.Ff4
         static readonly Dictionary<int, int> had = new Dictionary<int, int>();         // what the inventory held of a used item
         static readonly Dictionary<int, int> power = new Dictionary<int, int>();       // the fighters' MP
         static Script playing;
+        internal static bool Playing => playing != null;
         static int seen = -100;
         static bool done;
 
