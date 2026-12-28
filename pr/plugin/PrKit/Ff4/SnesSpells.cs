@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using HarmonyLib;
 using Last.Battle;
+using Last.Battle.Function;
 using Last.Data.Master;
 using Last.Defaine;
 using Last.Defaine.Master;
@@ -60,6 +61,7 @@ namespace PrKit.Ff4
                 .Add(typeof(ClacExecuteFF4), "AddConditionExection", prefix: nameof(Takes_Prefix))
                 .Add(calc, "GetRecoveryCondition", postfix: nameof(Raise_Postfix))
                 .Add(calc, "GetFixedResultValueRecoveryStatus", postfix: nameof(Raised_Postfix))
+                .Add(typeof(RecoveryConditionFunction), "UpdateParameter", prefix: nameof(Stays_Prefix))
                 .Apply();
             Statuses = statuses.Success;
             return $"{spells}; {statuses}";
@@ -154,6 +156,13 @@ namespace PrKit.Ff4
                 down.Add(calc.target.Pointer);
             }
             catch (Exception e) { Hooks.WarnOnce("ff4 raise", e); }
+        }
+
+        // the game takes the condition away whatever came of it
+        public static bool Stays_Prefix(RecoveryConditionFunction __instance)
+        {
+            try { return __instance.overrideFunctionToUndead || __instance.GetCalcResult()?.GetHitType() != HitType.Miss; }
+            catch (Exception e) { Hooks.WarnOnce("ff4 raise", e); return true; }
         }
 
         // the HP that go with a raise
