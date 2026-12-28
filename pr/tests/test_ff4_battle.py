@@ -116,7 +116,7 @@ class Vanilla(unittest.TestCase):
 
     def test_helping_spells_can_fail(self):
         FB.fallible(self.port)
-        self.assertEqual([int(self.port.mm.table("ability").rows[self.port.spell_row(s)]["accuracy_rate"]) for s in FB.HELPS], [50, 66, 66, 50, 50, 75])
+        self.assertEqual([int(self.port.mm.table("ability").rows[self.port.spell_row(s)]["accuracy_rate"]) for s in FB.HELPS], [50, 66, 66, 50, 50, 75, 75, 80])
 
     def test_a_battle_put_together_anew(self):
         monsters = self.port.van.monsters()

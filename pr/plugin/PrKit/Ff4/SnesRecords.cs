@@ -48,7 +48,6 @@ namespace PrKit.Ff4
                 .Add(typeof(CalcControllerProvider), "GetFixedRecoveryStatus", postfix: nameof(Heal_Postfix), args: Type.EmptyTypes, priority: Priority.First + 1)
                 .Add(typeof(CalcControllerProvider), "GetFixedBaseValueRecoveryStatus", postfix: nameof(Heal_Postfix), priority: Priority.First + 1)
                 .Add(typeof(CalcControllerProvider), "GetFixedResultValueRecoveryStatus", postfix: nameof(Heal_Postfix), priority: Priority.First + 1)
-                .Add(typeof(CalcControllerProvider), "GetRecoveryCondition", postfix: nameof(Raise_Postfix), priority: Priority.First + 1)
                 .Apply();
             BattleLifecycle.Entered += _ => last.Clear();
             BattleLifecycle.Exited += _ => last.Clear();
@@ -174,20 +173,8 @@ namespace PrKit.Ff4
         public static void Based_Postfix(CalcControllerProvider __instance, ICalcResult __result) => Count(__instance, __result, Part.Number, false);
         public static void Heal_Postfix(CalcControllerProvider __instance, ICalcResult __result) => Count(__instance, __result, Part.Number, true);
 
-        // Life takes one try, as everything does that is no damage. When it fails, the game finds the target still down and heals
-        // nothing; when it takes, the HP that follow are this roll's.
-        public static void Raise_Postfix(CalcControllerProvider __instance, ICalcResult __result)
-        {
-            try
-            {
-                if (__result == null || __result.GetHitType() == HitType.Miss || __instance?.attack == null || __instance.target == null) return;
-                if (RuleOf(__instance) is not SnesSpell r || r.Does != SnesSpellKind.Life || !SnesFight.Statuses(__instance.target).Contains(Dead)) return;
-                if (Roll(__instance, r, Part.Status).Left <= 0) SnesMonsters.Miss(__result);
-            }
-            catch (Exception e) { Hooks.WarnOnce("ff4 life", e); }
-        }
-
-        // whether the statuses of this act take: by the hits its number goes by. null: no rule for it (SnesSpells rolls them)
+        // whether the statuses of this act take, or its raise: by the hits its number goes by. null: no rule for it (SnesSpells
+        // rolls them)
         internal static bool? Takes(CalcControllerProvider calc)
         {
             if (calc?.attack == null || calc.target == null || RuleOf(calc) is not SnesSpell r) return null;
