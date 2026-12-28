@@ -41,6 +41,7 @@ SNES ids, each with the bytes that prove it at its address, so another version o
 Items are SNES item ids, battles the ROM's numbers, creature bits the SNES's (0x80 = the undead); abilities are the PR's (the commands' own rows). gear:
 [item..], or {PR equip slot: [item..]} for a piece that counts in that place alone.
 """
+import re
 from collections import Counter
 
 import ff4_effects as FX
@@ -144,6 +145,18 @@ def rates_loaded(data):
     return tuple(out)
 
 
+def spared(data):
+    """(by blows, by spells): the creature bits of the monsters that nothing kills outright. The original asks for them in two
+    places (03/CB4F, 03/D51A): blows spare the undead and the machines, spells the spirits too."""
+    out = []
+    for asks in (rb"\xad\x08\x39\x10.\xad\x40\x27\x29(.)\xf0.\x9c\x08\x39", rb"\xad\xa3\x28\x10.\xad\x40\x27\x29(.)\xf0"):
+        found = {m[1][0] for m in re.finditer(asks, data, re.S)}
+        if len(found) != 1:
+            raise ValueError("the routine that kills outright isn't the original's")
+        out.append(found.pop())
+    return tuple(out)
+
+
 def evasion(port, copies, sure=SURE):
     """How the monsters evade, and which spells ask for it only once or land once whatever they do. "by_wisdom": rows of white
     magic that are another attack on the SNES, one that goes by wisdom, not will."""
@@ -168,7 +181,9 @@ def spells(port, rows, r, sure, mine, apart=()):
     slots, t = attack_rows(port, rows.copies), port.mm.table("ability")
     casts = {row: (items[i].equip["spellCast"], items[i].spell_power) for i, row in getattr(port, "cast_ids", {}).items() if i in items}
     uses = {row[1]: items[i].use for i, row in port.idm.items.items() if row and row[0] == "item" and i in items and items[i].use and i not in apart}
-    out = SP.table(slots, records, casts, uses, sure, port.mod.layout.exceptions(), r.get("does"))
+    kill = [i for i, e in enumerate(port.mod.img.read("attackElementStatus")) if FX.KO in FX.conditions(e["status"])]
+    safe = sorted(FX.SPECIES[b] for b in FX.SPECIES if b & spared(port.mod.data)[1])
+    out = SP.table(slots, records, casts, uses, sure, port.mod.layout.exceptions(), r.get("does"), (kill, safe))
     number = lambda row, column: int(t.rows[row][column] or 0)      # noqa: E731
     for row, slot in rows.copies.items():
         base, rule = port.spell_row(slot), out["abilities"][str(row)]

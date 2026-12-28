@@ -178,9 +178,13 @@ class Remaster:
     def ailment(self, row, a, f):
         """How often an ailment takes (AddConditionExection): one try, and one of a character's to evade it. A single one always
         goes by the intellect and forgets who stands first."""
+        rule, on = self.rules.get((row.kind, row.id)), a.on
+        if rule and (rule.get("boss") and on.boss and not rule.get("least") or rule.get("harmed") and self.level(row, on)[1]
+                     or on.actor is None and any(on.kinds & b for b, s in FX.SPECIES.items() if s in rule.get("spares", ()))):
+            return 0.0
         if f[2] == 1:
             return 1.0
-        if (row.kind, row.id) in self.rules:
+        if rule:
             return lands(self.rolls(row, a))[1]
         by, on, several = a.by, a.on, f[0] == STATUSES
         stat = by.will if several and by.actor is not None and row.school == WHITE else by.wisdom
@@ -284,8 +288,9 @@ class Remaster:
                 if number and undead and not rule:            # of the undead: the other way round
                     number, own = -number, -own
             elif what in (STATUS, STATUSES):
-                conditions |= {f[1]} if what == STATUS else self.sets.get(f[1], set())
                 takes = self.ailment(row, a, f)
+                if takes:
+                    conditions |= {f[1]} if what == STATUS else self.sets.get(f[1], set())
             elif what == UNIQUE and row.program[0] == RANDOM_AILMENT:
                 one_of = frozenset(self.sets[row.program[1]])
             elif what == UNIQUE and row.program[0] == GETS_UP:

@@ -56,7 +56,8 @@ POINTS = {"": (WEAK, {}, 1),
           "on who takes half of it": (WEAK, dict(strong=EVERY), 1),
           "on who absorbs it": (WEAK, dict(strong=EVERY | 0x40), 1),
           "on who is immune to it": (WEAK, dict(immune=EVERY | 0x80), 1),
-          "on the undead": (WEAK, dict(kinds=UNDEAD), 1)}
+          "on the undead": (WEAK, dict(kinds=UNDEAD), 1),
+          "on the other kinds": (WEAK, dict(kinds=UNDEAD - 1), 1)}          # a dragon, a machine, a spirit .. in one
 EVASIVE = "against evasion"
 EVADES = (WEAK, dict(mdef=(3, 40, 0)), 1)                    # only for how much lands
 NO_ROLLS = Rolls((ODDS, 1), (0, 0), 0, None)
@@ -149,6 +150,8 @@ class Judge:
             else:
                 by_ = Unit(actor=1 if ours else None, more=more, **caster)
                 on = Unit(actor=2 if ours == (whom <= ALLY_OR_FOE) else None, **{**HP, **target, **dead})
+            if on.actor is not None and on.kinds:                     # a character is of no kind
+                continue
             out[what] = Act(case.act["attack"], by_, on, case.act.get("targets", n), case.act.get("command", MAGIC), whom == ITSELF, ram, case.act.get("first", ()))
         return out
 
@@ -209,11 +212,16 @@ class Judge:
         if port[""][1].one_of is not None:
             want, got = ({frozenset(c) for c in v} for v in ([FX.conditions(g & STATES) & known for g in rom[""].gains], [{c} for c in port[""][1].one_of]))
             return says("same") if want == got else says("differs", f"leaves one of {self.sets(want)}, in the port {self.sets(got)}", None, ["conditions"])
-        want, got = told(rom[""]), frozenset(FORMS.get(c, c) for c in port[""][1].conditions) & known
-        killed = {FX.KO} if any(n and n >= HP["hp"] for n in rom[""].numbers) else set()
-        want, got = want - killed, got - killed
-        if want != got:
-            return says("differs", f"leaves conditions {sorted(want)}, in the port {sorted(got)}", None, ["conditions"])
+        off = []
+        for what in [w for w in rom if w != EVASIVE]:
+            killed = {FX.KO} if any(n and n >= HP["hp"] for n in rom[what].numbers) else set()
+            a, b = told(rom[what]) - killed, (frozenset(FORMS.get(c, c) for c in port[what][1].conditions) & known) - killed
+            if not what:
+                want = a
+            if a != b:
+                off.append((what, f"{what or 'a plain target'}: leaves conditions {sorted(a)}, in the port {sorted(b)}"))
+        if off:
+            return says("differs", "; ".join(t for _, t in off[:2]) + (f" and {len(off) - 2} more" if len(off) > 2 else ""), None, ["conditions"] + [w for w, _ in off])
         # a number that comes once, however many hits land, or one for each of them
         one = [rom[""].numbers[1] == rom[EVASIVE].numbers[1], port[""][1].number == port[EVASIVE][1].number]
         for what in ("", "by a strong caster", EVASIVE):

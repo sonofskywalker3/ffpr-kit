@@ -25,6 +25,8 @@ namespace PrKit.Ff4
         public bool Whole;       // not shared out among the targets
         public bool Called;      // a creature: a character's call counts its power twice
         public bool Fills, Full; // one target alone gets all HP back; it gets up with all HP
+        public bool Harmed;      // its ailment comes with the harm: not to who absorbs it
+        public System.Collections.Generic.HashSet<int> Spares;            // the species its ailment never takes (what kills outright)
     }
 
     public struct SnesCaster

@@ -739,6 +739,7 @@ class WholePort(Port):
         for r in self.gd.table("monster_flag_group"):
             flags.setdefault(int(r["group_id"]), set()).add(int(r["monster_flag_id"]))
         bosses, flying, evades = self.always_fail_on_bosses(), self.flying(), FB.rates_loaded(self.mod.data)
+        lives = FB.spared(self.mod.data)[0]     # (nothing kills these kinds outright; the ones that only spells spare are in the spells' rules)
         scan = [s for s in self.spell_specs if self.spell_records[s].props["effect"] == SCAN]
         shy = bool(scan) and all(self.spell_records[s].props["boss"] for s in scan)
         names = 0
@@ -761,7 +762,8 @@ class WholePort(Port):
             look = (old - {self.LIBRA, self.UNDEAD} - ({self.FLOATS} if name else set())) if not name else set()
             want = look | ({self.LIBRA} if boss and shy else set()) | ({self.UNDEAD} if p["creatureType"] & 0x80 else set()) | (
                 {self.FLOATS} if name and m.id in flying else set())
-            immune = FX.conditions(p["statusImmunity"], forms=True) | (bosses if boss else frozenset())
+            immune = FX.conditions(p["statusImmunity"], forms=True) | (bosses if boss else frozenset()) | (
+                {FX.KO} if p["creatureType"] & lives else set())
             drops = [self.content_of_item(i) for i in m.drops]
             if None in drops:
                 raise F4.LayoutError(f"monster {m.id} {m.name!r} drops {m.drops}: an item the mod's table doesn't tell")

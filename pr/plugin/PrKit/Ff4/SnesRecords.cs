@@ -59,7 +59,7 @@ namespace PrKit.Ff4
             Does = SnesSpellRules.Kind(SnesBattle.Text(r, "does")), Power = SnesBattle.Number(r, "power"), Hit = SnesBattle.Number(r, "hit"),
             Tries = SnesBattle.Number(r, "tries"), Hits = SnesBattle.Number(r, "hits"), Will = SnesBattle.Flag(r, "will"), Least = SnesBattle.Flag(r, "least"),
             Boss = SnesBattle.Flag(r, "boss"), Whole = SnesBattle.Flag(r, "whole"), Called = SnesBattle.Flag(r, "called"), Fills = SnesBattle.Flag(r, "fills"),
-            Full = SnesBattle.Flag(r, "full"),
+            Full = SnesBattle.Flag(r, "full"), Harmed = SnesBattle.Flag(r, "harmed"), Spares = SnesBattle.Numbers(r, "spares"),
         };
 
         static SnesSpell RuleOf(CalcControllerProvider calc)
@@ -178,7 +178,10 @@ namespace PrKit.Ff4
         internal static bool? Takes(CalcControllerProvider calc)
         {
             if (calc?.attack == null || calc.target == null || RuleOf(calc) is not SnesSpell r) return null;
-            return Roll(calc, r, Part.Status).Left > 0;
+            if (Roll(calc, r, Part.Status).Left <= 0 || r.Harmed && Element(calc).Absorbs) return false;
+            if (calc.targetCharaData != null || r.Spares.Count == 0 || !r.Spares.Overlaps(SnesFight.Set(calc.target.ConfirmedRaceList()))) return true;
+            SnesBattle.Tell(() => $"spell on {Harness.Who(SnesBattle.UnitOf(calc.target))}: its kind is spared");
+            return false;
         }
     }
 }

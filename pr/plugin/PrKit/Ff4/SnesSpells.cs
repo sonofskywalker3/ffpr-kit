@@ -125,7 +125,15 @@ namespace PrKit.Ff4
         }
 
         public static void Status_Prefix(CalcControllerProvider __instance) => (status, takes) = (__instance, null);
-        public static void Status_Postfix() => status = null;
+
+        // what an item does isn't rolled by the game (Takes_Prefix never hears of it), and still a boss may be safe from it
+        public static void Status_Postfix(ICalcResult __result)
+        {
+            var calc = status;
+            status = null;
+            try { if (calc != null && takes == null && __result != null && __result.GetHitType() != HitType.Miss && SnesRecords.Takes(calc) == false) SnesMonsters.Miss(__result); }
+            catch (Exception e) { Hooks.WarnOnce("ff4 statuses", e); }
+        }
 
         public static bool Takes_Prefix(ref int __result)
         {

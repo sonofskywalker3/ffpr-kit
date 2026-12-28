@@ -91,6 +91,9 @@ class Vanilla(unittest.TestCase):
         self.assertEqual((rules[mist]["least"], abilities[mist]["invalid_boss"]), (True, "0"))      # lands on a boss too
         self.assertEqual(rules[strike]["does"], "strike")
         self.assertNotIn("42", [self.port.mm.table("function_group").rows[int(abilities[strike]["battle_function_group_id"])][f"function{k}_id"] for k in (1, 2, 3)])
+        doom = rules[self.port.spell_row(0x2B)]                    # kills outright, but for the undead, spirits and machines
+        self.assertEqual((FB.spared(self.rom), doom["spares"], doom["boss"]), ((0x82, 0x8A), [3, 4, 8], True))
+        self.assertNotIn("spares", rules[mist])
         potion, stronger = (str(self.port.idm.item(i)[1]) for i in (0xCE, 0xCF))
         self.assertEqual(out["items"][potion], {"does": "heal", "power": 2, "hit": 100, "hits": 8})
         self.assertNotIn(stronger, out["items"])

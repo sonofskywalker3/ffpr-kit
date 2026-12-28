@@ -35,6 +35,7 @@ def one(attack, by=None, on=None, *rest, **more):
     return Act(attack, by or Unit(actor=1, **SKILLED), on or foe(), *rest, **more)
 
 
+KINDS = tuple(1 << k for k in range(8))
 ELEMENTS = ((dict(weak=0x01), 2), (dict(weak=0x81), 4), (dict(strong=0x01), .5), (dict(strong=0x41), -1), (dict(strong=0x02), 1))      # of fire
 ACTS = {"fire": one(FIRE), "fire against magic defence": one(FIRE, on=foe(mdef=(0, 0, 10))), "fire on three": one(FIRE, None, foe(), 3),
         "fire of a master": one(FIRE, Unit(actor=1, wisdom=99, will=0, level=99)), "meteor": one(METEO),
@@ -44,7 +45,7 @@ ACTS = {"fire": one(FIRE), "fire against magic defence": one(FIRE, on=foe(mdef=(
         "cure": one(CURE, on=ally()), "cure on the undead": one(CURE, on=foe(kinds=UNDEAD)), "life": one(LIFE, on=ally(hp=0, states=(7,))),
         "potion": one(CURE1, on=ally(), command=ITEM), "stronger potion": one(CURE2, on=ally(), command=ITEM),
         "a call": one(CHOCOBO - 0x1C), "a monster's call": one(CHOCOBO, Unit(**SKILLED), ally()),             # a caller's list is 1C lower
-        "death": one(FATAL), "death on a boss": one(FATAL, on=foe(boss=True)), "mist on a boss": one(MIST, on=foe(boss=True)),
+        "death": one(FATAL), "death on a boss": one(FATAL, on=foe(boss=True)), **{f"death on kind {k:02X}": one(FATAL, on=foe(kinds=k)) for k in KINDS}, "mist on a boss": one(MIST, on=foe(boss=True)),
         "drain": one(DRAIN), "bomb": one(BOMB, Unit(hp=3000, max_hp=9000, **SKILLED), ally()),
         "salve": one(0, None, ally(), A.OTHERS, command=A.SALVE, ram=((A.BAG, bytes([0, CURE1, 9, 0])),))}
 
@@ -99,6 +100,9 @@ class Formulas(unittest.TestCase):
     def test_death_and_bosses(self):
         self.assertEqual((self.did["death"].target.hp, self.did["death on a boss"].target.hp), (-9000, 0))
         self.deals("mist on a boss", 8, 10, 12)                   # a sure attack: one hit all the same
+
+    def test_whom_nothing_kills_outright(self):
+        self.assertEqual({k for k in KINDS if not self.did[f"death on kind {k:02X}"].target.hp}, {0x02, 0x08, 0x80})      # machines, spirits, the undead
 
     def test_drain_and_own_hp(self):
         self.assertEqual(self.did["drain"].own, tuple(-n for n in self.did["drain"].numbers))

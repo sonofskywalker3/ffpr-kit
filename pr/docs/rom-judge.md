@@ -88,8 +88,9 @@ A port with `"spells"` in its battle rules (`ff4_battle.py`) has each of these c
 
 The audit is `"damage": ff4.damage(rom)`.
 
-Not judged: how often a help or a cure takes, a spell a weapon casts with a power of its own, and blows (Fight, Jump, Aim,
-Kick). `ff4_fight_vectors.py` holds the blows' arithmetic against the ROM.
+Not judged: how often a help or a cure takes, an ailment on somebody who has another one already (the ROM lets a greater one
+keep a lesser one out), a spell a weapon casts with a power of its own, and blows (Fight, Jump, Aim, Kick).
+`ff4_fight_vectors.py` holds the blows' arithmetic against the ROM.
 
 ## Another game
 

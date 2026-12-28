@@ -22,6 +22,8 @@ ROM's own code: this file by the ROM judge (romjudge/attacks_ff4.py), the kit's 
   called   a creature: a character's call counts its power eight times, not four
   fills    one target alone gets all its HP back
   full     it raises with all HP
+  spares   [species ..]: its ailment never takes these kinds of monster (what kills outright)
+  harmed   its ailment comes with the harm: not to who absorbs it
 """
 DAMAGE, HEAL, DRAIN, DRAIN_MP, MP, OWN_HP, MAX_HP, LIFE = "damage", "heal", "drain", "drain_mp", "mp", "own_hp", "max_hp", "life"
 ALL_HP, REST, TENTH, THIRD, STRIKE = "all_hp", "rest", "tenth", "third", "strike"
@@ -35,12 +37,13 @@ GIVES = (REST, TENTH, THIRD)
 WHOLE = (2, 6)                                      # target numbers of attacks that always take all
 STRONGEST_ROLL = 255                                # the most luck adds
 UNHURT = 255                                        # the magic defence of a monster that evades everything
+WITH_HARM = (0x18, 0x19)                            # the effects whose routine leaves out the ailment when the damage heals
 HALVED = 10                                         # what a target that takes half loses of its HP to max_hp, whatever the power
 
 
-def rule(record, slot=None, hits=None, sure=False, exceptions=None, does=None):
+def rule(record, slot=None, hits=None, sure=False, exceptions=None, does=None, spares=((), ())):
     """The rule of an attack's record (slot: its number) or an item's (None). hits: a weapon's cast has so many. does: {effect: what}
-    of the mod's own routines."""
+    of the mod's own routines. spares: (the entries of the table of elements and ailments that kill, the species they don't)."""
     odd = lambda name: slot is not None and slot in (exceptions or {}).get(name, (set(), set()))[0]      # noqa: E731
     effect = record["effect"]
     out = {"does": {**DOES, **(does or {})}.get(effect), "power": record["power"], "hit": record["hit"]}
@@ -53,6 +56,10 @@ def rule(record, slot=None, hits=None, sure=False, exceptions=None, does=None):
                      ("called", slot in CALLED), ("fills", effect == 0x02 and odd("fills_one_target")), ("full", effect == 0x0A and odd("raises_to_full"))):
         if on:
             out[name] = True
+    if effect in WITH_HARM:
+        out["harmed"] = True
+    if record["element"] in spares[0]:
+        out["spares"] = list(spares[1])
     return out
 
 
@@ -122,11 +129,11 @@ def amount(r, by, on, targets, level, hits, die, limit):
     return -n if (absorbed or does in (HEAL, MP)) != turned else n
 
 
-def table(slots, records, casts=None, items=None, sure=(), exceptions=None, does=None):
+def table(slots, records, casts=None, items=None, sure=(), exceptions=None, does=None, spares=((), ())):
     """The port's "spells": {"abilities": {row: rule}, "items": {row: rule}}. slots: {ability row: attack}; casts: {ability row:
-    (attack, hits)}; items: {item row: record}; sure: ranges of the attacks that hit once at least."""
+    (attack, hits)}; items: {item row: record}; sure: ranges of the attacks that hit once at least; spares: as rule()'s."""
     lands = lambda slot: any(slot in r for r in sure)      # noqa: E731
-    out = {row: rule(records[slot], slot, None, lands(slot), exceptions, does) for row, slot in slots.items()}
-    out.update({row: rule(records[slot], slot, hits or 1, lands(slot), exceptions, does) for row, (slot, hits) in (casts or {}).items()})
+    out = {row: rule(records[slot], slot, None, lands(slot), exceptions, does, spares) for row, slot in slots.items()}
+    out.update({row: rule(records[slot], slot, hits or 1, lands(slot), exceptions, does, spares) for row, (slot, hits) in (casts or {}).items()})
     return {"abilities": {str(k): v for k, v in sorted(out.items())},
-            "items": {str(k): rule(r, does=does) for k, r in sorted((items or {}).items())}}
+            "items": {str(k): rule(r, does=does, spares=spares) for k, r in sorted((items or {}).items())}}
