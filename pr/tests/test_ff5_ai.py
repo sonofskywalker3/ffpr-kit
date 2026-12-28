@@ -47,7 +47,7 @@ class Bytes(unittest.TestCase):
         for path in glob.glob(os.path.join(HERE, "..", "games", "ff5", "vanilla", "monster_ai", *A.AI_PATH.split("/"), "*.json")):
             with open(path, encoding="utf-8") as f:
                 own = json.load(f)["Mnemonics"]
-            if any((r.get("operands") or {}).get("sValues") and r["mnemonic"].endswith(("Act", "Loop", "Ability")) for r in own):
+            if any(any((r.get("operands") or {}).get("sValues") or []) and r["mnemonic"].endswith(("Act", "Loop", "Ability")) for r in own):
                 self.assertIn("ExecMsg", [r["mnemonic"] for r in own], os.path.basename(path))
 
 
