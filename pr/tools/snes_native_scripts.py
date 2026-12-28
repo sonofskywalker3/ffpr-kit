@@ -302,7 +302,9 @@ class NativeScripts:
         for m in owned:
             for r in (maps.get(str(m)) or {}).get("rooms", []):
                 objs = self.fe.room_objects(r["name"])
-                script = {p.get("entity_id"): names.get(p.get("script_id") or 0) for _fn, _t, _x, _y, p in objs}
+                script = {}         # (a story layout can have the same object again, without its script)
+                for _fn, _t, _x, _y, p in objs:
+                    script[p.get("entity_id")] = script.get(p.get("entity_id")) or names.get(p.get("script_id") or 0)
                 rows, tied = {}, {t[6] for t in r["triggers"]}
                 # a step trigger no object stands on, next to objects that show its change: the mod moved the trigger
                 # (one spot between two walls that each had their own): they are its objects

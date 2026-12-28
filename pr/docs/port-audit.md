@@ -548,6 +548,13 @@ port's NPC stays hidden. An object beside a step cell that only shows the event'
 column 4 (beside) and takes nothing from the cell. The audit reads the same `Layouts` (`Port.met`), so a trigger tied
 only to objects that never come is `native/unfired`. (Career Day: 190 of 1,312 tied triggers, 21 of them fights.)
 
+A wall of the remaster's in a doorway goes by its story flags too, or by a switch's own script, and a port sets the first
+only where `native_flags` says so. `native/shut` lists the doors where such a wall stands in every story the port can
+show, nothing tied to a trigger takes it away and the SNES map has a way there (Castle Exdeath's front door, Career Day
+2026-12-27). What settles one: the lock's NPC (the room row's `stands`, on maps the mod left alone too), a
+`native_flags` row, or the game's own list of doors that are always open (`ff5_events.OPEN_DOORS`). It can't see a wall
+the room's load script moves into the door (`SetPos`: the Tycoon Meteorite).
+
 What stays `native/unfired` after that is a cell no room of the map draws (a map with no PR room, or a part of it
 the rooms leave out): the alignment's business, not a trigger's. For FF V that is `data/ff5_room_pairs.json`: a pair is
 an SNES map, a PR room and the offset between them, found by the exits, arrivals and doors the two share (`pairs`

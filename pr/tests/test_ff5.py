@@ -1081,7 +1081,8 @@ class OwnedMapsTest(unittest.TestCase):
 
     def test_room_changes(self):
         tiles = {5}
-        EV = self.patched(room_objects=self.objs((1, 5, 5, 2), (2, 9, 9, 3), (3, 12, 9, 3), (4, 5, 6, 4)),
+        EV = self.patched(room_objects=self.objs((1, 5, 5, 2), (2, 9, 9, 3), (3, 12, 9, 3), (4, 5, 6, 4),
+                                                 (1, 5, 5, 0)),      # (the wall again in a story layout, with no script)
                           calls=lambda rom, e: {e}, _body_bytes=lambda rom, a: bytes([0xF3 if a in tiles else 0x70]),
                           walk=lambda b, pos, dl: iter([(0, b[0], 1)]))
 

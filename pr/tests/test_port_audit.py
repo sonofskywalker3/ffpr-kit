@@ -815,6 +815,28 @@ class NeverShown(unittest.TestCase):
         del seed.pkg["init_bits"]                                                   # not told: every one counts
         self.assertIsNone(Events.written_bits(Events(seed)))
 
+    def test_a_door_shut_for_good(self):
+        from audit import native
+        door = lambda x, to: {"type": 3, "x": x, "y": 5, "name": "", "props": {"entity_id": 100 + x, "map_id": to}}      # noqa: E731
+        wall = lambda e, x, **p: {"type": 5, "x": x, "y": 5, "name": "wall", "props": {"entity_id": e, "collision": True, **p}}      # noqa: E731
+        objs = [door(1, 70), door(2, 70), door(3, 70), door(4, 70), door(5, 70), door(6, 71),
+                wall(1, 1), wall(2, 2), wall(3, 3), wall(4, 4), wall(6, 6), {"type": 5, "x": 9, "y": 9, "name": "", "props": {"entity_id": 9, "script_id": 8}}]
+        room = {"name": "R", "dx": 0, "dy": 0, "stands": {"2": [0]}, "triggers": [["tile", 9, 9, 100, -1, -1, 9]]}
+
+        class Seed:
+            pkg = {"maps": {"5": {"rooms": [room]}, "7": {"rooms": [{"id": 70, "name": "S"}]}},
+                   "exits": {"5": [[x, 5, 7] for x in (1, 2, 3, 5, 6)]}}
+            place, script_names = staticmethod(lambda m: f"map {m}"), staticmethod(lambda: {8: "sc_switch"})
+            snes_maps_of = staticmethod(lambda: {"R": [(5, room)]})
+            room_objects = staticmethod(lambda name: objs)
+            room_script = staticmethod(lambda name, script: {"moves": [3]} if script == "sc_switch" else None)
+            moved_by = staticmethod(lambda script: set(script["moves"]))
+            met = staticmethod(lambda name, entity: {True})
+        # 2 goes with an NPC, the tied switch opens 3, the SNES has no way at 4, 5 is open and 6 leads somewhere else
+        self.assertEqual([f["key"] for f in native.shut(Seed)], ["native/shut/m5:R:1,5"])
+        Seed.met = staticmethod(lambda name, entity: {True, False})
+        self.assertEqual(native.shut(Seed), [])
+
 
 class RoomWays(unittest.TestCase):
     """The rooms audit: what the player can get to and has no room, warps that arrive elsewhere, doors that lead elsewhere."""

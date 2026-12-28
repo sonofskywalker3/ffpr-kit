@@ -225,9 +225,7 @@ class Port:
         from room_layouts import Layouts
 
         def script(room):
-            name = self.map_script(room)
-            fn = next((f for f in self.room_files(room) if name and f.lower() == name.lower() + ".json"), None)
-            return self.json_file(*self.room_rel(room), fn) if fn else None
+            return self.room_script(room, self.map_script(room))
         return Layouts(lambda room: [(o["layer"], o["type"], o["x"], o["y"], o["props"]) for o in self.room_objects(room)],
                        script, self.pkg.get("native_flags"))
 
@@ -238,8 +236,17 @@ class Port:
 
     def puppets(self, room):
         """The entities a room's load script moves about by itself (SetPuppet)."""
-        script = self._layouts().script(room) or {}
+        return self.moved_by(self._layouts().script(room) or {})
+
+    @staticmethod
+    def moved_by(script):
+        """The entities a script moves about (SetPuppet)."""
         return {m["operands"]["iValues"][1] for m in script.get("Mnemonics") or [] if m.get("mnemonic") == "SetPuppet"}
+
+    def room_script(self, room, name):
+        """A script of a room's folder by its name, or None."""
+        fn = next((f for f in self.room_files(room) if name and f.lower() == name.lower() + ".json"), None)
+        return self.json_file(*self.room_rel(room), fn) if fn else None
 
     @lru_cache(maxsize=None)
     def rooms(self):
