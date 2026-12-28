@@ -60,6 +60,7 @@ namespace PrKit.Events
     //   battle                     once per fight started
     //   script NAME                each script of the remaster's seen running
     //   stuck <where>              it didn't end in its time: ended by the walker
+    //   ends at the title          the event ended the game: no case after it runs in the same launch
     //   near e<entity>/<type>@x,y [hidden] ...   the objects within 2 cells of `near`
     //   here N owned|unowned       the SNES map the room it ended in stands for, and whether the VM runs its triggers
     public static class SnesEventWalker
@@ -525,13 +526,28 @@ namespace PrKit.Events
         public static void Update()
         {
             if (phase == Phase.Idle || phase == Phase.Done) return;
-            try { Step(); }
+            try
+            {
+                if (frames % 30 == 0 && AtTitle()) return;
+                Step();
+            }
             catch (Exception e)
             {
+                if (AtTitle()) return;                         // (the field's own windows are gone there: asking them throws)
                 result = $"walk error {id} | {e.GetType().Name}: {e.Message} in {phase}";
                 Kit.Warn("[walk] " + e);
                 phase = Phase.Done;
             }
+        }
+
+        // an event that ends the game goes back to the title: done, and the last case of its launch
+        static bool AtTitle()
+        {
+            if (phase < Phase.Act || Harness.Scene() != "title") return false;
+            lines.Add("ends at the title");
+            near = null;
+            Finish();
+            return true;
         }
 
         static void Step()
