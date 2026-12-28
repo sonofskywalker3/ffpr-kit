@@ -46,6 +46,16 @@ class Commands(unittest.TestCase):
         with self.assertRaises(ValueError):                         # the game's script would wait for it for good
             FC.Scenes.absent(part, 42, here)
 
+    def test_the_view_a_scene_opens_in(self):
+        doc = {"Mnemonics": [FC.op("ChangeView", (1, 1)), FC.op("FadeOut"), FC.op("ChangeView", (0, 1)), FC.op("Exit")],
+               "Segments": [{"Label": "Main", "EntryPoint": 0, "Count": 4}]}
+        self.assertEqual(FC.Scenes.view(FC.Part("sc_x"), doc, 0), 0)                    # (its own commands turn it)
+        self.assertEqual(FC.Scenes.view(FC.Part("sc_x"), doc, 1), 1)
+        self.assertEqual(FC.Scenes.view(FC.Part("sc_x", after=True), doc, 0), 1)        # (cut after the first part, which did)
+        self.assertTrue(FC.Scenes.at_vehicle(FC.op("SetPos", (0, 0, 0, 1, FC.VEHICLE - FC.WHALE))))
+        self.assertFalse(FC.Scenes.at_vehicle(FC.op("SetPos", (0, 0, 0, 1, FC.PARTY))))
+        self.assertFalse(FC.Scenes.at_vehicle(FC.op("SetPos", (107, 142, 3))))
+
     def test_what_a_scene_leaves_on(self):
         scenes = FC.Scenes.__new__(FC.Scenes)
         scenes.loops = lambda: {15}
@@ -128,6 +138,20 @@ class VanillaTest(unittest.TestCase):
         self.assertEqual([w[:2] for w in writes[FC.WRECK_COMMAND]], [(FC.ENTERPRISE, 1)])
         self.assertEqual(self.scenes.stays(), [])               # (the chocobos go home)
         self.assertIsNone(self.scenes.renaming())
+
+    def test_where_the_whale_is(self):
+        """The flights begin and end where the whale is, not at the point their map opens on: the vehicles stay for them, and the
+        landing opens in the airships' view."""
+        scripts = self.scripts()
+        for name in ("sn_ship_0003_1", "sn_ship_0004_1"):
+            kinds = {c["mnemonic"] for c in scripts[name]["Mnemonics"]}
+            self.assertNotIn("SwitchVehicleActive", kinds, name)
+            self.assertTrue(any(FC.Scenes.at_vehicle(c) for c in scripts[name]["Mnemonics"]), name)
+        self.assertIn("SwitchVehicleActive", {c["mnemonic"] for c in scripts["sn_e_0015"]["Mnemonics"]})
+        scenes = [s for row in self.rows.values() for r in (row, row.get("else") or {}) for s in r.get("scenes", ())]
+        views = {s["script"]: s.get("view", 0) for s in scenes}
+        for name, view in (("sn_whale_there", 1), ("sn_whale_back", 1), ("sn_whale", 1), ("sn_e_0001_6", 1), ("sn_ship_0003_1", 0)):
+            self.assertEqual(views[name], view, name)
 
     def test_the_way_there(self):
         """A warp to a world: the vehicle it names carries the party, or waits where an event has it get off."""

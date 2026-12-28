@@ -230,7 +230,7 @@ namespace PrKit.Ff4
         {
             var p = who.Parameter;
             foreach (var stat in Raised) More(stat).SetValue(p, 0);
-            p.AddtionalLevel = 0;
+            p.AddtionalLevel = p.BaseLevel;       // (the game's own level is this one alone: a new character's is their record's)
             who.AdditionalExp = 0;
             who.UpdateParameter();
             Refill(who);
@@ -247,7 +247,7 @@ namespace PrKit.Ff4
         {
             var (p, q) = (to.Parameter, from.Parameter);
             foreach (var stat in Raised) More(stat).SetValue(p, (int)Own(stat).GetValue(q) + (int)More(stat).GetValue(q) - (int)Own(stat).GetValue(p));
-            p.AddtionalLevel = q.BaseLevel + q.AddtionalLevel - p.BaseLevel;
+            p.AddtionalLevel = q.AddtionalLevel;
             to.AdditionalExp = from.CurrentExp - (to.CurrentExp - to.AdditionalExp);
             to.UpdateParameter();
             p.CurrentHP = Math.Min(q.CurrentHP, p.ConfirmedMaxHp());
@@ -316,7 +316,7 @@ namespace PrKit.Ff4
         {
             var p = who.Parameter;
             int seat = PartyRecords.Places().IndexOf(who.characterStatusId);
-            return $"{who.Name} (character {who.characterStatusId}, job {who.JobId}) {(seat < 0 ? "away" : $"place {seat}")}, level {p.BaseLevel + p.AddtionalLevel}, exp {who.CurrentExp}, " +
+            return $"{who.Name} (character {who.characterStatusId}, job {who.JobId}) {(seat < 0 ? "away" : $"place {seat}")}, level {p.ConfirmedLevel()}, exp {who.CurrentExp}, " +
                    $"HP {p.CurrentHP}/{p.ConfirmedMaxHp()}, MP {p.CurrentMP}/{p.ConfirmedMaxMp()}, " +
                    $"numbers {string.Join(" ", Raised.Skip(2).Take(5).Select(s => (int)Own(s).GetValue(p) + (int)More(s).GetValue(p)))}, " +
                    $"gear {string.Join(" ", Worn(who).Select(w => $"{(int)w.Slot}:{w.Item.ContentId}"))}, " +

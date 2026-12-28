@@ -166,7 +166,8 @@ def ids(doc):
 
 
 def _entries():
-    """{script name, lower: (PR map id, point)}: where the game's own ChangeMap that names a script opens."""
+    """{script name, lower: (PR map id, point, view)}: where the game's own ChangeMap that names a script opens, and whether in
+    the airships' view (1) or from right above (0)."""
     out = {}
     for f in glob.glob(os.path.join(PD.VANILLA, "map_*", "**", "s*.json"), recursive=True):
         with open(f, encoding="utf-8-sig") as src:
@@ -175,14 +176,14 @@ def _entries():
             for c in json.loads(text)["Mnemonics"]:
                 o = c.get("operands") or {}
                 if c["mnemonic"] == "ChangeMap" and (o.get("sValues") or [""])[0]:
-                    out.setdefault(o["sValues"][0].lower(), (o["iValues"][0], o["iValues"][1]))
+                    out.setdefault(o["sValues"][0].lower(), (*o["iValues"][:2], int(bool(o["iValues"][2]))))
     return out
 
 
 class Scenes:
     def __init__(self, map_port):
         self.mp, self.rom, self.log = map_port, map_port.world.rom, map_port.log
-        self.entries = vcache.cached("scene_entries_v1_" + E.GAME, _entries)
+        self.entries = vcache.cached("scene_entries_v2_" + E.GAME, _entries)
         self.rooms = {pid: name for name, pid in self.mp.ids.items()}
         self.events = [None] + [list(E.walk(self.rom.code, self.rom.events[e], self.rom.dl)) for e in range(1, len(self.rom.events))]
         self.lit, self.first, self.known = {}, {}, {}         # {cut: it ends with the picture on}, {PR map: point}
@@ -235,16 +236,19 @@ class Scenes:
         path, rname = self.script_file(part)
         name = part.name or PREFIX + part.script.split("_", 1)[1]
         room = self.mp.room(rname)
-        pid, point = self.entries.get(part.script.lower(), (self.mp.ids[rname], 1))
-        out = {"map": pid, "point": point, "script": name}
+        pid, point, view = self.entries.get(part.script.lower(), (self.mp.ids[rname], 1, 0))
+        doc = PS.load_path(path)
+        out = {"map": pid, "point": point, "script": name, **({"view": 1} if self.view(part, doc, view) else {})}
         if self.rooms[pid] != rname:
             raise ValueError(f"{part.script} opens on {self.rooms[pid]}, not {rname}")
         self.first.setdefault(pid, point)
         if name in room.scripts:
             return out
-        doc = PS.load_path(path)
         doc["Name"] = name
-        cmds, world = doc["Mnemonics"], rname in WORLDS
+        cmds = doc["Mnemonics"]
+        # the vehicles that wait in the world are out of the picture, unless the scene takes place where one of them is (the
+        # whale's own flights)
+        empty = rname in WORLDS and not any(self.at_vehicle(c) for c in cmds)
         run = [i for i in main_part(doc)]
         there = ids(room.doc("entity_default", False))
         for lay in [*part.layers, *part.loaded, *(c["operands"]["sValues"][0] for c in cmds if c["mnemonic"] == "SetEntities")]:
@@ -277,7 +281,7 @@ class Scenes:
         if self.picture_off(part) and lit:
             end.append(op("FadeOut", (0, 0, 0, 255), r=(0.7,)))
             lit = False
-        if world:
+        if empty:
             end.append(op("SwitchVehicleActive", (0,)))
         end = PS.append(doc, "sn_end", [*end, op("Exit")])
         for i in run:
@@ -286,7 +290,7 @@ class Scenes:
         if part.upto:
             cmds[cut_at + 1] = op("Jump", (end,), label=cmds[cut_at + 1]["label"])
         # the beginning: nobody of ours in the picture
-        begin = [op("SwitchVehicleActive", (1,))] if world else []
+        begin = [op("SwitchVehicleActive", (1,))] if empty else []
         begin += [op("SetEntities", s=[lay]) for lay in loads]
         bodies = [(PARTY, [op("Hide")]), *((e, [op("Hide")]) for e in part.hide)]
         if part.camera:
@@ -305,6 +309,23 @@ class Scenes:
         self.mp.script(room, name, doc)
         self.stats["scenes"] += 1
         return out
+
+    @staticmethod
+    def at_vehicle(cmd):
+        """Whether a command puts somebody where a vehicle is."""
+        v = cmd["operands"]["iValues"]
+        return cmd["mnemonic"] == "SetPos" and v[3] == 1 and VEHICLE - 11 <= v[4] < VEHICLE
+
+    @staticmethod
+    def view(part, doc, opens):
+        """The view a scene's map opens in; for a scene cut from the middle of a script, the one the script has there."""
+        for i in main_part(doc) if part.after else ():
+            cmd = doc["Mnemonics"][i]
+            if cmd["mnemonic"] == "FadeOut":
+                break
+            if cmd["mnemonic"] == "ChangeView":
+                opens = cmd["operands"]["iValues"][0]
+        return opens
 
     @staticmethod
     def picture_off(part):
@@ -733,7 +754,7 @@ class Scenes:
             more["fight"] = int(before.text.split("#$")[1], 16)
         if e == TUNNEL_EVENT and key == OPENS:
             pid = self.mp.ids[GROUND]
-            cuts = [*cuts, {"map": pid, "point": self.first[pid], "script": PREFIX + "rise_{riding}", "lands": E.WORLD_MAP}]
+            cuts = [*cuts, {"map": pid, "point": self.first[pid], "script": PREFIX + "rise_{riding}", "lands": E.WORLD_MAP, "view": 1}]
         return self.scene_row(cuts, vehicles, **more)
 
     def vehicle_ops(self, f):
@@ -768,9 +789,10 @@ class Scenes:
         return row
 
     def whale_row(self, f):
-        """FD 2D: into the whale and up, where it is; 2F: to the other world with it."""
+        """FD 2D: into the whale and up, where it is; 2F: to the other world with it. (In the airships' view from the start, as the
+        remaster has it: from right above the game shows the arrival point until the whale is up.)"""
         ground, moon = self.mp.ids[GROUND], self.mp.ids[MOON]
-        at = lambda pid, script, world: {"map": pid, "point": 1, "script": script, "lands": E.WORLD_MAP + world}     # noqa: E731
+        at = lambda pid, script, world: {"map": pid, "point": 1, "script": script, "lands": E.WORLD_MAP + world, "view": 1}      # noqa: E731
         if f == 0x2D:
             return {"ops": [], "lit": True, "when": [[ON_MOON, 0]], "scenes": [at(ground, "sn_whale", 0)],
                     "else": {"ops": [], "lit": True, "scenes": [at(moon, "sn_whale", 2)]}}
@@ -805,6 +827,8 @@ class Scenes:
                 row["ops"] = [C.pr_op("SetVehicle", [RIDES[v], m - E.WORLD_MAP + 1, *self.cell(m - E.WORLD_MAP, x, y), 2, 3], comment="it lands here")]
             elif not ahead:
                 row["ride"] = RIDES[v]
+                if self.rom.code[pos + 4] & 0x40:           # in the air at once; else the take-off is seen
+                    row["view"] = 1
                 if v == 1:
                     row["left"] = True          # (LoadMapEvent: to where the party left that world from)
         return row

@@ -215,6 +215,8 @@ namespace PrKit.Events
             public bool Skip;           // "skip": one of the scenes before it shows this too
             // "ride": a warp the party comes on this transportation with; "left": to where it left that world from
             public int Ride;
+            // "view": the ViewType that warp's map opens in (1: the party is in the air at once, no take-off seen)
+            public int View;
             public bool Left;
             public int Fight = -1;      // "fight": the command begins with this battle pack's fight
             // this row, or the one that holds instead by the story state (null: none does)
@@ -228,8 +230,9 @@ namespace PrKit.Events
 
         // A scene of a command's: the PR map and the point it opens on (-1: where the party is), and the script that plays it
         // ("{riding}" in its name: the transportation the party rode). Lands: that script leaves the party there, on this SNES
-        // map, and the event goes on from it (-1: the party is where it was).
-        public sealed class Scene { public int Map = -1, Point, Lands = -1; public string Script; }
+        // map, and the event goes on from it (-1: the party is where it was). View: the map opens in the game's ViewType (1:
+        // from an airship; 0: from right above).
+        public sealed class Scene { public int Map = -1, Point, Lands = -1, View; public string Script; }
 
         // A yes/no line with a price (an inn's): "no" ends the event; "yes" with too little gil says Poor and ends it;
         // else Paid is said, the price paid (not when Free: the event charges it itself) and the event goes on
@@ -742,13 +745,14 @@ namespace PrKit.Events
             ops.Skip = Is("skip");
             ops.Left = Is("left");
             if (v.TryGetProperty("ride", out var ride)) ops.Ride = ride.GetInt32();
+            if (v.TryGetProperty("view", out var view)) ops.View = view.GetInt32();
             if (v.TryGetProperty("fight", out var fight)) ops.Fight = fight.GetInt32();
             if (v.TryGetProperty("else", out var other)) ops.Else = ReadOps(other);
             if (v.TryGetProperty("scenes", out var scenes))
                 foreach (var s in scenes.EnumerateArray())
                 {
                     int Of(string key, int none) => s.TryGetProperty(key, out var n) ? n.GetInt32() : none;
-                    ops.Scenes.Add(new Scene { Map = Of("map", -1), Point = Of("point", 1), Lands = Of("lands", -1), Script = s.GetProperty("script").GetString() });
+                    ops.Scenes.Add(new Scene { Map = Of("map", -1), Point = Of("point", 1), Lands = Of("lands", -1), View = Of("view", 0), Script = s.GetProperty("script").GetString() });
                 }
             return ops;
         }

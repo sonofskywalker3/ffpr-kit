@@ -153,7 +153,7 @@ namespace PrKit.Events
                     if (s.Map >= 0 && loaded != part)
                     {
                         loaded = part;
-                        go = ToMap(vm, (s.Map, s.Point, -1), $"the scene {name}", true, () => SnesRoomSong.Entered(-1, true));
+                        go = ToMap(vm, (s.Map, s.Point, -1), $"the scene {name}", true, () => SnesRoomSong.Entered(-1, true), s.View);
                         return false;
                     }
                     string why = MapScripts.Start(name);
