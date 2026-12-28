@@ -286,6 +286,16 @@ static class Program
         c = PrKit.Ff6.BattleCalcRules.Compose(9000, Hit, none, new List<(string, Func<int, double?>)> { ("big", v => 3) }, noO,
             new List<(string, Func<int, (int, int)?>)> { ("none", v => null), ("mp", v => (0, 999)), ("later", v => (0, 5)) });
         Eq(999, c.Value, "the first clamp answer");
+        // a heal inside a hit is negative (a healing weapon, an absorbed element): factors and limits keep its sign
+        List<(string, Func<int, double?>)> By(double f) => new List<(string, Func<int, double?>)> { ("f", v => f) };
+        c = PrKit.Ff6.BattleCalcRules.Compose(-119, Hit, none, By(1.5), noO, noC);
+        Eq((true, -178), (c.Changed, c.Value), "a scaled heal stays a heal");
+        Eq(-1, PrKit.Ff6.BattleCalcRules.Compose(-10, Hit, none, By(0.01), noO, noC).Value, "a landing heal keeps 1");
+        Eq(-9999, PrKit.Ff6.BattleCalcRules.Compose(-9000, Hit, none, By(3), noO, noC).Value, "a heal capped at 9999");
+        Eq(-9999, PrKit.Ff6.BattleCalcRules.Compose(-9000, Hit, none, By(1e9), noO, noC).Value, "a huge heal capped too");
+        Eq(-999, PrKit.Ff6.BattleCalcRules.Compose(-9000, Hit, none, By(3), noO,
+            new List<(string, Func<int, (int, int)?>)> { ("mp", v => (0, 999)) }).Value, "a clamp answer holds for a heal's size");
+        Eq(false, PrKit.Ff6.BattleCalcRules.Compose(-500, Hit, none, noF, noO, noC).Changed, "an untouched heal stands");
         // the override sees the multiplied value; a miss keeps 0; a throwing policy abstains
         int seen = -1;
         var errors = new List<string>();

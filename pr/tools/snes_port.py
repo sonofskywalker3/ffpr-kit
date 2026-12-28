@@ -81,6 +81,7 @@ class SnesPort:
     #   "next_forms": {"monster": the one that takes over from it}                         PrKit/Ff5/FormRewards
     #   "battle_speed": 0-4 (the Config menu's, 0 slowest), for a new game                 PrKit/Events/PortStart
     #   "jobs": "one_each" (FF V: four fighters leave the menu with four jobs)             PrKit/Ff5/OneEachJobs
+    #   "weapon_rules": {"plain": [items], "escapes": {weapon: how many it counts}}        PrKit/Ff5/WeaponRules
     combat_settings = None
 
 
@@ -341,9 +342,49 @@ class SnesPort:
             ex["weapon_prog_list"].sort(key=lambda e: e["weapon_id"])
         elif mine["weapon_prog"] == prog:
             return True
-        mine.update({k: v for k, v in like.items() if k != "weapon_id"})
+        mine.clear()
+        mine.update(like, weapon_id=wid)
         self._extra_note("attack routines")
         return True
+
+    def set_weapon_data(self, wid, **data):
+        """The numbers of a weapon's routine that are the weapon's own (data_a: its hit rate ...)."""
+        self.battle_extra()
+        entry = next((e for e in self._extra["weapon_prog_list"] if e["weapon_id"] == wid), None)
+        if entry is not None and any(entry.get(k) != v for k, v in data.items()):
+            entry.update(data)
+            self._extra_note("weapon numbers")
+
+    def _set_entry(self, key, field, value, entry):
+        """The one entry of a list of the battle data that is about `value` (its `field`): `entry`, or none."""
+        ex = self.battle_extra()
+        kept = [e for e in ex[key] if e.get(field) != value]
+        new = kept + ([{field: value, **entry}] if entry is not None else [])
+        if not WP.same(new, ex[key]):
+            ex[key] = new
+            self._extra_note(key)
+
+    def set_weapon_command(self, cid, ability, percent):
+        """A weapon (its content) whose blow gives way to an ability so many times in a hundred."""
+        self._set_entry("change_ability_by_weapon", "content_id", cid, {"change_ability_id": ability, "ability_per": percent})
+
+    def set_raised_elements(self, cid, attributes):
+        """The elements whose attacks a piece of gear makes stronger."""
+        self._set_entry("attribute_enhancement_weapon", "content_id", cid, {"attribute_ids": attributes} if attributes else None)
+
+    def set_weapon_breaks(self, cid, breaks):
+        """Whether a weapon is gone once it is used in battle (the game's own spelling of the list)."""
+        self._set_entry("use_destory_item_by_weapon", "content_id", cid, {} if breaks else None)
+
+    def set_group_member(self, table, group, column, member, belongs):
+        """A member of one of the game's groups (rows of group_id and `column`), put in or taken out."""
+        t = self.mm.table(table)
+        there = [k for k, r in t.rows.items() if r["group_id"] == str(group) and r[column] == str(member)]
+        if belongs and not there:
+            t.add({"group_id": group, column: member})
+        elif not belongs:
+            for k in there:
+                t.set(k, "group_id", 0)        # (a mod's rows can only change the game's, not take one away)
 
     def species_group(self, species):
         """The species_group id holding exactly these PR species (made when the game has none)."""
