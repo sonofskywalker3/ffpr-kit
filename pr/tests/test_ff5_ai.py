@@ -106,6 +106,13 @@ class AgainstTheRom(unittest.TestCase):
         code, text = ai_ff5.run(each=1, seed=11)
         self.assertEqual(code, 0, text[-3000:])
 
+    def test_a_monster_kept_at_its_last_point_reacts_as_one_that_falls(self):
+        """The remaster keeps some bosses at 1 HP until their script says they go: Gilgamesh (291) could never be beaten
+        while only 0 HP counted as a fall (2026-12-28)."""
+        from romjudge import ai_ff5
+        code, text = ai_ff5.run(each=12, seed=5, monsters=[275, 291, 310, 333], held=True)
+        self.assertEqual(code, 0, text[-3000:])
+
 
 if __name__ == "__main__":
     unittest.main()

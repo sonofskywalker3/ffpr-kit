@@ -249,14 +249,15 @@ class Cases:
         return cases
 
 
-def ask(cases, scripts, controls, aims, path=None):
-    """What the dialect says of the cases: the lines of the test program's answer."""
+def ask(cases, scripts, controls, aims, path=None, held=()):
+    """What the dialect says of the cases: the lines of the test program's answer. held: monsters the PR keeps at their
+    last point (ff5_ai.HELD)."""
     elements = {str(1 << b): 1 << b for b in range(8)}
     dialect = {"script": 255, "nothing": 608, "fight": 1000 + 0x80, "charmed_fight": 1000 + 0x80,
                "monsters": {str(m + 1): m for m in scripts}, "run": [m + 1 for m in scripts],
                "scripts": {str(m): {"t": [[c.hex(), a.hex()] for c, a in t], "r": [[c.hex(), a.hex()] for c, a in r]} for m, (t, r) in scripts.items()},
                "control": controls, "attacks": {str(a): 1000 + a for a in range(256)}, "aim": aims,
-               "special": {str(m): [1000 + 0x81] * 2 for m in scripts}, "own": {}, "stage": {}, "forms": {}, "adds": {}, "leaves": [],
+               "special": {str(m): [1000 + 0x81] * 2 for m in scripts}, "own": {}, "stage": {}, "forms": {}, "adds": {}, "leaves": [], "held": [m + 1 for m in held],
                "lines": {}, "formations": {str(k): v for k, v in cases[1].items()}, "status": FA.STATUS, "elements": elements,
                "people": {str(p + 1): p for p in range(5)}, "hits": {str(a): a for a in range(256)}, "items": {str(i): i for i in range(256)}, "commands": {}}
     fd, name = tempfile.mkstemp(suffix=".json") if path is None else (None, path)
@@ -272,14 +273,28 @@ def ask(cases, scripts, controls, aims, path=None):
             os.unlink(name)
 
 
-def run(path=None, each=4, seed=1, monsters=None, keep=None):
-    """(0 when the dialect does as the ROM, its report)"""
+def run(path=None, each=4, seed=1, monsters=None, keep=None, held=False):
+    """(0 when the dialect does as the ROM, its report). held: only the battles in which a monster reacts to its fall, and
+    the dialect sees it at its last point, where the PR keeps some"""
     c = Cases(path or F5.vanilla_rom_path(), seed)
     wanted = monsters or sorted(m for m, (t, r) in c.scripts.items() if m not in FA.KEPT and not FA.overrun(t + r))
     cases = c.make(wanted, each)
+    if held:
+        cases = [x for x in cases if x["reaction"] and x["rom"][0].get("set", -1) >= 0 and _stand(x)]
+        if not cases:
+            return 1, "no battle in which one reacts to its fall"
     controls = {str(m): list(x.control) for m, x in c.monsters.items()}
     aims = {str(s.id): s.props[F5.MAGIC_INFO[0]] for s in c.game.spells()}
-    return ask((cases, c._f), {m: c.scripts[m] for m in c.scripts}, controls, aims, keep)
+    return ask((cases, c._f), {m: c.scripts[m] for m in c.scripts}, controls, aims, keep, wanted if held else ())
+
+
+def _stand(case):
+    """The monster that reacts to its fall in this battle, put at its last point; False when it hasn't fallen"""
+    me = next(u for u in case["units"] if "monster" in u and u["slot"] == case["self"])
+    if me["alive"]:
+        return False
+    me.update(hp=1, alive=True, status=[0, *me["status"][1:]])
+    return True
 
 
 def main(argv=None):

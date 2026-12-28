@@ -37,7 +37,7 @@ namespace PrKit.Ff5
         readonly Dictionary<int, string[]> lines = new Dictionary<int, string[]>();
         readonly Dictionary<int, (int[] Members, int Shown)> formations = new Dictionary<int, (int[], int)>();
         readonly Dictionary<int, int> status = new Dictionary<int, int>();      // byte * 8 + bit -> PR condition
-        readonly HashSet<int> runs = new HashSet<int>(), leaves = new HashSet<int>();
+        readonly HashSet<int> runs = new HashSet<int>(), leaves = new HashSet<int>(), held = new HashSet<int>();
         int nothing = 608, fight = 381, charmedFight = 721;
 
         public string Game => "ff5";
@@ -60,6 +60,7 @@ namespace PrKit.Ff5
             Fill(d, "hits", hits); Fill(d, "items", items); Fill(d, "commands", commands); Fill(d, "elements", elements); Fill(d, "people", people);
             foreach (int m in Ints(d.GetProperty("run"))) runs.Add(m);
             foreach (int a in Ints(d.GetProperty("leaves"))) leaves.Add(a);
+            if (d.TryGetProperty("held", out var kept)) foreach (int m in Ints(kept)) held.Add(m);
             foreach (var (k, v) in Rows(d, "scripts"))
             {
                 byte[][][] Part(string p) => v.GetProperty(p).EnumerateArray().Select(s => s.EnumerateArray().Select(x => Hex(x.GetString())).ToArray()).ToArray();
@@ -439,7 +440,7 @@ namespace PrKit.Ff5
             if (!Runs(self.PrId) || !scripts.TryGetValue(id, out var script) || script.Reactions.Length == 0) return null;
             Place(b, self);
             if (hit.Command < 0) hit.Command = commands.TryGetValue(hit.Ability, out int c) ? c : -1;
-            bool fallen = !self.Alive;
+            bool fallen = Fallen(self);
             // asleep, paralyzed, confused, berserk, controlled, being caught: no reaction
             if (!fallen && (Status(self, 1, 0x78) || Status(self, 2, 0x40) || Status(self, 3, 0xA1))) return null;
             var why = new List<string>();
@@ -454,9 +455,18 @@ namespace PrKit.Ff5
             return plan;
         }
 
-        // CheckReactionConditions: the reaction set that holds, or -1
-        internal int Reacts(SnesAiBattle b, SnesAiUnit self, SnesAiHit hit, List<string> why) =>
-            Choose(b, self, scripts[Snes(self)].Reactions, hit, !self.Alive, why);
+        // felled: out, or one the PR keeps at its last point until its script says it goes (Gilgamesh, 315)
+        bool Fallen(SnesAiUnit u) => !u.Alive || Held(u);
+        bool Held(SnesAiUnit u) => u.Alive && u.Hp <= 1 && held.Contains(u.PrId);
+
+        // CheckReactionConditions: the reaction set that holds, or -1. The SNES would take away a monster that falls with
+        // no word for it; one the PR keeps at its last point stands on, and reacts as such
+        internal int Reacts(SnesAiBattle b, SnesAiUnit self, SnesAiHit hit, List<string> why)
+        {
+            var sets = scripts[Snes(self)].Reactions;
+            int set = Choose(b, self, sets, hit, Fallen(self), why);
+            return set < 0 && Held(self) ? Choose(b, self, sets, hit, false, why) : set;
+        }
 
         // the step shows other monsters and no ability of the PR's does that for this one
         bool Reveals(SnesAiUnit self, byte[] step)

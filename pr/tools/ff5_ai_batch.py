@@ -10,7 +10,8 @@ batch  PORT: a port folder with a snes_ai.json; DLL: a plugin with the kit's har
        every kind of command and condition their scripts have (or --monster's), each fought under the SNES rules by a weak
        party that nobody lets fall, then finished off so the last words are heard; the first --pr of them once more right
        after, under the remaster's rules, where no SNES script may run (so the rules change between battles both ways).
-ends   the battles whose monsters stand at 0 HP until a script ends the fight, under the SNES rules and to that end.
+ends   the battles whose monsters stand at their last point until a script ends the fight, under the SNES rules and to
+       that end, by a strong party's own blows: nothing else brings a monster down.
 own    each PORT by the rules its own combat.json asks for, nothing forced: under the SNES rules its battles run the SNES
        scripts and the SNES arithmetic answers, under the remaster's neither does anything.
 read   that run's log: every act the scripts planned, and whether the game took it (in its order, at its targets).
@@ -104,18 +105,22 @@ def batch(port, dll, wanted=None, pr=3, name="cd-snes-ai"):
             "runs": [run(name, port, dll, asks)]}
 
 
-# the parties with a monster that stands at 0 HP until its SNES script ends the battle (monster flag 18): 295, 300, 315,
-# Gilgamesh 373 -> 334, 357 and 369
-BY_SCRIPT = (448, 452, 465, 473, 478, 502)
+# the parties with a monster that stands at its last point until its SNES script ends the battle (monster flag 18): 295,
+# 300, 315, Gilgamesh 373 -> 334, 357 and 369
+BY_SCRIPT = (436, 448, 452, 465, 473, 478, 502)
+# four of level 99, a Ragnarok and the best gear each (FF V content ids: 93 Ragnarok, 239 Crystal Armor, 203 Ribbon)
+STRONG = ["fixture job party 1", "fixture level party 99", "fixture give 93 4 239 4 203 4", "fixture optimize party", "fixture heal"]
 
 
 def ends(port, dll, parties=BY_SCRIPT, name="cd-snes-ends"):
-    """such battles to their real end: the party on auto, the monsters kept low, and nobody knocked out by the harness"""
+    """such battles to their real end: the party on auto, and nothing but its blows and the scripts. (Until 2026-12-28 the
+    harness brought the monsters down again and again, and that ended Gilgamesh's fight, which his script never did)"""
     asks = [start()]
+    asks[0]["steps"] = [*asks[0]["steps"], *STRONG]
     for p in parties:
-        asks.append({"id": f"ends-{p}", "from": f"party {p} ends by its own scripts", "pass": SCRIPTS, "fail": FAIL, "keep_going": True,
-                     "steps": ["combat snes", "fixture heal", "snesai clear", f"battle {p}", "until battle phase Play 60", "units", "snesai auto", "sleep 10",
-                               "until (battle phase Win|scene field) 300 every 6 repeat finishfight 1", "snesai status", "snesai last", *BACK]})
+        asks.append({"id": f"ends-{p}", "from": f"party {p} ends by its own scripts", "pass": SCRIPTS, "fail": FAIL, "keep_going": True, "turbo": 4,
+                     "steps": ["combat snes", "fixture heal", "snesai clear", f"battle {p}", "until battle phase Play 60", "units", "snesai auto",
+                               "until (battle phase Win|scene field) 400 every 6 repeat snesai auto", "snesai status", "snesai last", *BACK]})
     return {"name": name, "mod": "none", "about": "FF V's battles that only a script ends, under the SNES rules", "runs": [run(name, port, dll, asks)]}
 
 

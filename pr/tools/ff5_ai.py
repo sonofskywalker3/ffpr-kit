@@ -58,6 +58,7 @@ SPECIAL = {
     352: {"t": {0xD8: (910,), 0xE7: (903, 1006)}, "r": {0xE7: (903, 1007)}},       # Apanda shrinks from Ifrit
     347: {"r": {0xB1: (1081,)}}, 348: {"r": {0xB1: (1081,)}},       # the launchers go
 }
+HELD = 18       # monster_flag_group: no blow takes its last point, and its own script says when it goes
 # {PR monster: {F2's two operands: [the PR abilities that do it, one of them at random as the SNES picks]}}: an entry is
 # one ability or several in a row
 STAGE = {
@@ -371,7 +372,7 @@ def package(mod, van, idm, elements, people=None, items=None):
         "attacks": {str(a): ab for a, ab in sorted(ties.all.items()) if a in used}, "aim": aim,
         "special": special, "own": own,
         "stage": {str(p): {k: [x if isinstance(x, list) else [x] for x in v] for k, v in s.items()} for p, s in STAGE.items()},
-        "forms": learned["forms"], "adds": learned["adds"], "leaves": learned["leaves"],
+        "forms": learned["forms"], "adds": learned["adds"], "leaves": learned["leaves"], "held": learned["held"],
         "lines": {str(k): v for k, v in sorted(LINES.items()) if v},
         "formations": formations(mod, idm),
         "status": STATUS, "elements": elements, "people": {str(k): v for k, v in (people or {}).items()},
@@ -406,7 +407,7 @@ def learn(root=None):
     """data/ff5_ai.json from the PR's extracted data: {"special": {SNES monster: [its own attack's ability, the one of
     its confusion branch]}, "special_like": {the attack's two SNES bytes: the same}, "forms": {ability: PR monster it
     turns its user into}, "adds": {ability: [[PR monster, place]]}, "leaves": abilities that send the others away,
-    "commands": {ability: SNES command}}."""
+    "held": the PR monsters a blow leaves with their last point (monster flag HELD), "commands": {ability: SNES command}}."""
     import ff5_idmap as M5
     root = root or os.path.join(os.path.dirname(HERE), "games", "ff5", "vanilla")
     master = os.path.join(root, "master", "Assets", "GameAssets", "Serial", "Data", "Master")
@@ -450,6 +451,9 @@ def learn(root=None):
                 adds.setdefault(str(a), []).append([x, y])
             elif f == 16 and r["battle_renge_id"] == "17":
                 leaves.append(a)
+    with open(os.path.join(master, "monster_flag_group.csv"), encoding="utf-8") as f:
+        flags = {r["group_id"] for r in csv.DictReader(f) if int(r["monster_flag_id"]) == HELD}
+    held = sorted(m for m, r in monster.items() if r["monster_flag_group_id"] in flags)
     commands_ = {}
     for a, r in ability.items():
         g = functions.get(int(r["battle_function_group_id"]), {})
@@ -462,7 +466,7 @@ def learn(root=None):
     return {"_doc": "tools/ff5_ai.py learn: what FF V PR's own monster scripts and tables say (ff5_ai.py's docstring)",
             "special": {str(k): v for k, v in sorted(special.items())},
             "special_like": {k: list(c.most_common(1)[0][0]) for k, c in sorted(like.items())},
-            "forms": forms, "adds": adds, "leaves": leaves, "commands": commands_}
+            "forms": forms, "adds": adds, "leaves": leaves, "held": held, "commands": commands_}
 
 
 def main(argv=None):
