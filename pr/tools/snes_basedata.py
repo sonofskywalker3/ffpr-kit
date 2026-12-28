@@ -280,9 +280,10 @@ def zero_shared(van, mod, records, norm=None, same=None):
     vanilla record tells a mod record that reads as it did (rezero). norm(key, bytes): what a port compares (the
     shown text), when that isn't the bytes. same(key, van bytes, mod bytes): is the mod's record vanilla's in all but
     a name? Then it is zeroed as an equal one is. What vanilla left behind a mod record's end (a shorter line written
-    over a longer one) is zeroed too, unless another record of the mod's was put there."""
+    over a longer one) is zeroed too, unless another record of the mod's was put there: one that points at the text of a
+    record zeroed so has no text of its own."""
     v, m, kept = bytearray(van), bytearray(mod), {}
-    own, tails = [], []
+    own, tails, gone = [], [], set()
     for k, ((a, e), (c, d)) in records.items():
         if a is None or e <= a:
             continue
@@ -293,11 +294,12 @@ def zero_shared(van, mod, records, norm=None, same=None):
             end = c + (bytes(mod[c:d]) + b"\0").index(0) if van[e - 1] == 0 else d
             if same and same(k, bytes(van[a:e]), bytes(mod[c:d])):
                 tails.append((c, d))
+                gone.add(c)
             else:
                 own.append((c, end))
                 tails.append((end, d))
         v[a:e] = bytes(e - a)
-    for c, d in cut([t for t in tails if t[0] < t[1]], own):
+    for c, d in cut([t for t in tails if t[0] < t[1]], [o for o in own if o[0] not in gone]):
         m[c:d] = bytes(d - c)
     return v, m, kept
 
