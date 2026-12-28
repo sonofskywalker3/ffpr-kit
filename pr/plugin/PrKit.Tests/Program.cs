@@ -30,6 +30,7 @@ static class Program
         Test("weapon sprites: the mod's colors and pixels over the game's", ArtChecks.Weapons);
         Test("rooms in a mod's colors: the file", ArtChecks.Rooms);
         Test("SNES encounter rules: vanilla", EncountersVanilla);
+        Test("SNES esper bonuses", EsperBonuses);
         Test("SNES encounter rules: a mod's own roll and tables", EncountersOwn);
         Test("SNES battle openings: weighted layouts, relics and forced layouts", BattleOpenings);
         Test("monster images: recipe, pixels, thumbnail", MonsterImagesRecipe);
@@ -39,6 +40,7 @@ static class Program
         Test("FF V: what stays on after a job or ability change (ReequipRules)", Ff5ReequipRules);
         Test("world map travel speeds (WorldTravelRules)", WorldTravelFactors);
         Test("SNES Suplex: the monsters it misses", SuplexRules);
+        Test("ability lists kept in order", AbilityOrders);
         Test("SNES party commands: assignments, an emptied party, the shown order", PartyPlans);
         Test("SNES ATB: fill rates, waits, Jump's air time", AtbRules);
         Test("SNES SwdTech: each mod's gauge + wait against the harness", SwdTechRules);
@@ -483,6 +485,16 @@ static class Program
     }
 
     // PrKit/Ff6/SnesSuplexRules.cs (tests/test_snes_rules.py checks the list against the US ROM)
+    static void AbilityOrders()
+    {
+        Eq(true, AbilityOrder.InOrder(new int?[0]), "an empty list is in order");
+        Eq(true, AbilityOrder.InOrder(new int?[] { 142, 155, 159 }), "sorted");
+        Eq(false, AbilityOrder.InOrder(new int?[] { 142, 155, 159, 149 }), "one learned at the end");
+        Eq(false, AbilityOrder.InOrder(new int?[] { 142, null, 159 }), "an empty place: the player's own order");
+        Eq("0,3,1,2", string.Join(",", AbilityOrder.Order(new int?[] { 142, 155, 159, 149 })), "the learned one goes to its place");
+        Eq("1,0,2", string.Join(",", AbilityOrder.Order(new int?[] { 7, 5, 7 })), "the same sort id: as they stood");
+    }
+
     static void SuplexRules()
     {
         var v = PrKit.Ff6.SnesSuplexRules.VanillaNoSuplex;
@@ -498,6 +510,9 @@ static class Program
         Eq(false, PrKit.Ff6.SnesSuplexRules.Misses(suplex, 0, set), "not a monster (a character)");
         Eq(false, PrKit.Ff6.SnesSuplexRules.Misses(suplex, whisper, new HashSet<int>()), "a mod with an empty list");
         Eq(true, PrKit.Ff6.SnesSuplexRules.Misses(200, whisper, set, 200), "a mod's own Suplex ability id");
+        Eq(0, PrKit.Ff6.SnesSuplexRules.GameFlag(whisper, set), "the game's own list: Suplex misses Whisper");
+        Eq(1, PrKit.Ff6.SnesSuplexRules.GameFlag(ghostTrain, set), "... and may hit the Phantom Train");
+        Eq(1, PrKit.Ff6.SnesSuplexRules.GameFlag(whisper, new HashSet<int>()), "... and everyone for a mod with an empty list");
         var copies = PrKit.Ff6.SnesSuplexRules.VanillaNoSuplexCopies;
         Eq(18, copies.Length, "Coliseum copies of can't-suplex monsters");
         if (copies.Any(id => id < 500 || set.Contains(id))) throw new Exception("a copy below 500 or already a regular");
@@ -881,6 +896,35 @@ static class Program
         Eq("AbilityRandomGroup", LiveData.Pascal("ability_random_group"), "ability_random_group");
     }
 
+    // PrKit/Ff6/SnesEsperBonus.cs: the esper that answers for one whose bonus isn't the PR's
+    static void EsperBonuses()
+    {
+        var was = (PrKit.Ff6.SnesEsperBonus.Seed, PrKit.Ff6.SnesEsperBonus.Vanilla);
+        try
+        {
+            var vanilla = new Dictionary<int, int> { [77] = 255, [84] = 11, [82] = 255, [88] = 10, [67] = 255, [73] = 10, [64] = 0 };
+            string Donor(int esper) => PrKit.Ff6.SnesEsperBonus.Donor(esper)?.ToString() ?? "the PR's own";
+            PrKit.Ff6.SnesEsperBonus.Vanilla = () => vanilla;
+            PrKit.Ff6.SnesEsperBonus.Seed = () => null;
+            Eq("the PR's own", Donor(77), "no seed");
+            var seed = new Dictionary<int, int>();
+            PrKit.Ff6.SnesEsperBonus.Seed = () => seed;
+            Eq("(67, 1, 255)", Donor(77), "no bonus on the SNES, Speed +1 in the PR");
+            Eq("(67, 1, 255)", Donor(82), "no bonus on the SNES, Strength +2 in the PR");
+            Eq("(77, 1, 11)", Donor(84), "Speed +1 on the SNES, +2 in the PR");
+            Eq("(82, 1, 10)", Donor(88), "Strength +2 on the SNES, Speed +2 in the PR: as Alexander");
+            Eq("the PR's own", Donor(64), "the same in both");
+            seed[64] = 255; seed[67] = 12; seed[73] = 11; seed[84] = 12; seed[77] = 6; seed[88] = 7;
+            Eq("(67, 1, 255)", Donor(64), "a bonus taken away");
+            Eq("(84, 1, 12)", Donor(67), "Speed +2");
+            Eq("(77, 1, 11)", Donor(73), "Speed +1");
+            Eq("the PR's own", Donor(84), "the seed's is the PR's own");
+            Eq("(64, 10, 6)", Donor(77), "HP +100%");
+            Eq("(67, 1, 7)", Donor(88), "a mod's LV -1");
+        }
+        finally { (PrKit.Ff6.SnesEsperBonus.Seed, PrKit.Ff6.SnesEsperBonus.Vanilla) = was; }
+    }
+
     // PrKit/Ff6/SnesEncounterRules.cs: vanilla's numbers (a mod's headless encounters check expects these means),
     // a step's danger, the relics
     static void EncountersVanilla()
@@ -899,6 +943,16 @@ static class Program
         Eq(0xFF00, after, "the danger stops at $FF00");
         Eq(true, PrKit.Ff6.SnesEncounterRules.Advance(0x100, 0x70, 0, out after), "roll 0 at $01");
         Eq(-2, r.WorldCode(1, 0, 0), "no tables: the mod's own RateCode");
+        var four = new[] { (11, 80), (12, 80), (13, 80), (14, 16), (0, 0) };
+        Eq(256, PrKit.Ff6.SnesEncounterRules.Total(four), "four parties: the random byte");
+        Eq("11 12 14 0", string.Join(" ", new[] { 79, 80, 255, 256 }.Select(x => PrKit.Ff6.SnesEncounterRules.Draw(four, x))), "a roll's party");
+        var sixteen = Enumerable.Range(0, 16).Select(i => (100 + i, i < 12 ? 80 : 16)).ToArray();
+        Eq(1024, PrKit.Ff6.SnesEncounterRules.Total(sixteen), "sixteen parties");
+        Eq(16, Enumerable.Range(0, 1024).Select(x => PrKit.Ff6.SnesEncounterRules.Draw(sixteen, x)).Distinct().Count(), "each of the sixteen comes");
+        var ev = PrKit.Ff6.SnesEncounterRules.Parse(System.Text.Json.JsonDocument.Parse("{\"event_groups\": {\"66\": [66, 2066, 2067], \"67\": [2070]}}").RootElement);
+        Eq("2067 2070 0 0", string.Join(" ", ev.DrawEvent(new[] { 66, 67, 0, 0 }, n => n - 1)), "a scene's two parties, each drawn from its own");
+        Eq(true, ev.DrawEvent(new[] { 5 }, n => 0) == null, "a scene's own battle stays");
+        Eq(true, r.DrawEvent(new[] { 66 }, n => 0) == null, "no event groups");
     }
 
     // a mod's (its ROM, tools/port_encounter_rates.py): the roll 4 + random x 233 / 256, so no battle until

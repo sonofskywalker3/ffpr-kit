@@ -13,6 +13,8 @@ namespace PrKit.Ff6
     // Battle probes over the harness for any FF6 mod (2026-11-25, first for a mod's unclear readme rows): a test sets a
     // battle up and has any fighter act, then reads the result, without menus. A plugin opts in with Register().
     //   (units, unithp, cond, act, equip, finishfight: PrKit.HarnessUnits, registered with these)
+    //   skillhits <ability> [n]        how often the ability would hit each monster by the game's own hit check (n tries, 10;
+    //                                  nothing applied, no animation): who a skill always misses, many monsters in seconds
     //   endfight                       every enemy dies the game's way (the kit's AI host: SnesAiHost.KillAllForTest)
     //   giveespers [all|<content id>..]   magicite into the inventory (memory only; content type 9), e.g. to see
     //                                  a mod's Magicite list in a test
@@ -37,6 +39,7 @@ namespace PrKit.Ff6
             Harness.Register("battleitem", BattleItem, "battleitem open [command]|pick <content>|target <unit>: drive the native Item menu callbacks (open 14: Tools)");
             // the AI host's test kill (a mod's own AI fight tests may have the same): every enemy dies the game's way, so a scripted story
             // fight the kit's enemyhp 1 can't finish (an invincible part, a flee script) still ends (story_bosses.py)
+            Harness.Register("skillhits", SkillHits, "skillhits <ability> [n]: how often it would hit each monster here by the game's own hit check (nothing applied)");
             HarnessHits.Register();   // hits on: each hit's inputs in the log
             HarnessSwdTech.Register();   // swdtech <1-8>: a Bushido technique's charge against the mod's SNES
             Harness.Register("endfight", _ => SnesAiHost.KillAllForTest("endfight"), "endfight: every enemy left dies the game's way");
@@ -54,6 +57,31 @@ namespace PrKit.Ff6
             Harness.Register("giveespers", GiveEspers, "giveespers [all|<content id>..]: magicite into the inventory (memory only)");
             Harness.Register("menucast", MenuCast, "menucast <party 0-3|cN> <ability> <party 0-3|cN|all>: cast a known spell the way the field menu does; HP, MP and conditions before and after");
             Harness.Register("ticks", Ticks, "ticks [clear]: the kit's SNES status clock this run: Regen/Sap/Poison ticks per fighter (count, gaps in s)");
+        }
+
+        static string SkillHits(string[] a)
+        {
+            if (a.Length < 1 || !int.TryParse(a[0], out int id)) return "error: skillhits <ability> [n]";
+            int n = a.Length > 1 && int.TryParse(a[1], out int k) && k > 0 ? Math.Min(k, 100) : 10;
+            var battle = BattlePlugManager.Instance();
+            if (battle == null || !battle.IsBattle()) return "error: not in battle";
+            var ability = MasterManager.Instance?.GetData<Ability>(id);
+            var command = MasterManager.Instance?.GetData<Command>(SnesSuplex.BlitzCommand);
+            var players = battle.GetPlayerUnits();
+            var enemies = battle.GetEnemyUnits();
+            if (ability == null || command == null || players == null || players.Count == 0 || enemies == null) return $"error: no ability {id}, or nobody to use it";
+            var said = new List<string>();
+            var seen = new HashSet<int>();
+            for (int i = 0; i < enemies.Count; i++)
+            {
+                int monster = enemies[i]?.TryCast<BattleEnemyData>()?.GetMonster()?.Id ?? 0;
+                if (monster <= 0 || !seen.Add(monster)) continue;
+                var why = new SortedDictionary<string, int>();
+                int hits = SnesSuplex.Tries(players[0], enemies[i], command, ability, n, why);
+                why.Remove("Non", out int elsewhere);   // (an ability that picks its target at random aimed at another monster)
+                said.Add($"monster {monster} {hits}/{n - elsewhere} ({string.Join(", ", why.Select(x => $"{x.Key} {x.Value}"))})");
+            }
+            return $"skillhits {id}: {(said.Count > 0 ? string.Join(", ", said) : "no monster")}";
         }
 
         // the SNES status clock's record (SnesStatusTicks.Log, kept in test runs): per fighter and kind

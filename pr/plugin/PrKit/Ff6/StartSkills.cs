@@ -282,7 +282,8 @@ namespace PrKit.Ff6
 
         // the list's object into the dictionary when no group there has the ability: every group keyed by the set's
         // command or holding another ability of its family (a character with no such group, or no dictionary yet: a
-        // join in this session, is left alone; the game builds it from the list)
+        // join in this session, is left alone; the game builds it from the list); in its place where a mod keeps a command's
+        // list in order (AbilitySort.KeepOrder)
         static void AddToMenu(OwnedCharacterData c, OwnedAbility owned)
         {
             var dict = c?.AbilityDictionary;
@@ -290,16 +291,19 @@ namespace PrKit.Ff6
             if (dict == null || Entries(c, false, true).Any(a => a.Ability.Id == id)) return;
             var (first, last, command) = Family(id);
             if (last < first) return;
-            foreach (var kv in dict)
+            AbilitySort.KeepingOrder(c, () =>
             {
-                var group = kv.Value;
-                if (group == null) continue;
-                bool mine = command >= 0 && kv.Key != null && kv.Key.Id == command;
-                if (!mine)
-                    foreach (var a in group)
-                        if (a?.Ability != null && a.Ability.Id >= first && a.Ability.Id <= last) { mine = true; break; }
-                if (mine) group.Add(owned);
-            }
+                foreach (var kv in dict)
+                {
+                    var group = kv.Value;
+                    if (group == null) continue;
+                    bool mine = command >= 0 && kv.Key != null && kv.Key.Id == command;
+                    if (!mine)
+                        foreach (var a in group)
+                            if (a?.Ability != null && a.Ability.Id >= first && a.Ability.Id <= last) { mine = true; break; }
+                    if (mine) group.Add(owned);
+                }
+            });
         }
 
         // every holder of `command` learns `abilities` (those not known yet); with no holder they wait (TeachPending)

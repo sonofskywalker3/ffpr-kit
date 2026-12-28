@@ -1697,12 +1697,24 @@ by its graphics pointer, not its pixels) for an input with no graphics.
   every strike's rate for a test (`every-side`: without this rule).
 - **Suplex and the monsters that can't be suplexed** (2026-11-20): `PrKit/Ff6/SnesSuplex.cs` with a per-mod
   `SnesSuplexMod` (its list of PR monster ids, its Suplex ability, `Enabled`): the SNES's monster byte $13 bit 2
-  makes Suplex miss; the PR's Suplex (ability 134, function 2) never misses for it. `BattleFunction2.HitCalc`'s
-  postfix turns the mod's Suplex on a listed monster into a miss; `SelfTest()` runs it through the game's
-  functions in a battle. `SnesSuplexRules.cs` (game-free, PrKit.Tests): `VanillaNoSuplex` (159 PR ids: 146 named
+  makes Suplex miss. The PR has its own list for it, `battle_extra_data.json`'s `monster_meteor_list` (132 monsters,
+  `meteor_flg` 0 = Suplex misses; read by `CalcControllerProvider.GetFightStatus` for ability 134 only): 52 of the
+  SNES's monsters aren't on it and 7 are that the SNES lets Suplex hit. `BattleFunction2.HitCalc`'s prefix gives the
+  game's list the mod's word, and its postfix turns the mod's Suplex on a listed monster into a miss (for those the
+  game's list lacks); `SelfTest()` runs it through the game's functions in a battle. `SnesSuplexRules.cs` (game-free, PrKit.Tests): `VanillaNoSuplex` (159 PR ids: 146 named
   monsters and 13 unnamed slots; `tests/test_snes_rules.py` checks it against the US ROM) and `Misses()`. A mod that
   changes the bit lists its own from its ROM: `[idmap.monster(e.id) for e in ff6snes.enemies(rom) if e.raw[19] & 4]`.
-  WC uses vanilla's list (WC never changes the bit); Beyond Chaos doesn't need it (its suplexwrecks clears the bit).
+  WC uses vanilla's list (WC never changes the bit).
+  A mod whose seed gives other commands the same Suplex names them in `Copies`; one whose seed clears the
+  bit on every monster answers `Everyone` (Beyond Chaos: `suplexwrecks`). `skillhits <ability> [n]` in the harness
+  counts the game's own hit check on each monster of a battle, with the hooks on, and says how each try came out
+  (`Zero` is a blow that landed for no damage; a try that picked another target isn't counted).
+- **Long Blitz inputs** (2026-12-27): the PR's row of input icons (`SpecialAbilityCommandImageController`) holds ten, its own
+  longest input with the confirm press. A longer one threw while the battle windows were set up, and both stayed empty with
+  no order to give. `SnesBlitzInputs` gives the row the icons it lacks, so an input may have any length.
+- **An ability list in a fixed order** (2026-12-27): `AbilitySort.KeepOrder(harmony, command, on)`. The game puts a newly learned
+  ability at the end of the character's list; while `on()` says so, a list the player hasn't rearranged stays in the abilities' sort order
+  (`ability.sort_id`), as the SNES's fixed lists do. A mod whose seed sorts a list writes the sort ids and calls this.
 - **A mod's own ATB: Speed Balance, Quickfill, time held for actions, locked battle settings** (2026-11-21, for
   Brave New World; all off unless a mod turns them on; vanilla's numbers stay the defaults):
   `SnesAtbRules` takes a mod's multipliers and biases (`NormalK/HasteK/SlowK`, `CharBias`, `MonsterBias`,
