@@ -1641,10 +1641,10 @@ class HostCommandsTest(unittest.TestCase):
             # world 0 is the PR's map 1 (offset 0): the ship, then the airship slot drawn as the ship (graphic 21)
             # (the vehicle's other rows leave the map first: the SNES has one of each)
             got = EV.vehicle_ops(0xD2, bytes([0x00, 0x54, 0x4F, 0xB5]), mn)
-            self.assertEqual(got[-1]["operands"]["iValues"][:5], [2, 1, 84, 79, 3])      # (on the first world's own layer)
+            self.assertEqual(got[-1]["operands"]["iValues"][:6], [2, 1, 84, 79, 3, 2])   # (on the first world's own layer)
             self.assertEqual({o["mnemonic"] for o in got[:-1]}, {"LoseVehicle"})
             got = EV.vehicle_ops(0xD2, bytes([0x02, 0x57, 0x69, 0xD5]), mn)
-            self.assertEqual(got[-1]["operands"]["iValues"][:5], [17, 19, 87, 105, 2])
+            self.assertEqual(got[-1]["operands"]["iValues"][:6], [17, 19, 87, 105, 2, 3])
             self.assertIsNone(EV.vehicle_ops(0xD2, bytes([0x40, 1, 1, 0xB5]), mn))   # not a world map
 
 
@@ -1724,6 +1724,14 @@ class SongMapTest(unittest.TestCase):
         self.assertTrue(all(songs[k] == SM.SILENCE for k in SM.AMBIENCE))       # no music under a place's own sound
         for picked, got in ((SM.SONGS, songs), (SM.SOUNDS, sounds)):
             self.assertEqual({k: got.get(k) for k in picked}, picked)   # the data file is the tool's current output
+
+    def test_world_songs(self):
+        import ff5_song_map as SM
+        rom = bytearray(0x5000)
+        self.assertEqual(SM.world_songs(bytes(rom)), {})            # no such code: the PR's own songs stay
+        rom[SM.WORLD_RULE:SM.WORLD_RULE + 20] = bytes.fromhex("a97f203ccac900f002a905186dd60aaabfe445c0")
+        rom[SM.WORLD_SONGS:SM.WORLD_SONGS + 10] = bytes.fromhex("2346231e1e23273f1e1e")
+        self.assertEqual(SM.world_songs(bytes(rom)), {0: [0x7F, 0x23, 0x23], 1: [0x7F, 0x46, 0x27], 2: [0x7F, 0x23, 0x3F]})
 
 
 class NamesTest(unittest.TestCase):

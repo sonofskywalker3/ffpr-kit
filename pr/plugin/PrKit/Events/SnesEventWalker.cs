@@ -80,7 +80,6 @@ namespace PrKit.Events
         enum Phase { Idle, Settle, Warp, Arrive, Act, Walk, Run, Done }
 
         static Phase phase = Phase.Idle;
-        internal static bool Running => phase != Phase.Idle;
         static Picture basePicture, before;
         static string id = "", result = "", target = "", bitsHex;
         static int prMap, point, snesMap, quiet, fights, frames;
@@ -483,6 +482,7 @@ namespace PrKit.Events
         static void Go(Phase p)
         {
             phase = p;
+            SnesEventRouter.WalkerPlays = true;
             SnesEventRouter.HoldActions = p == Phase.Run;
             SnesEventRouter.HoldTarget = p < Phase.Act ? entities : null;
             since = Time.realtimeSinceStartup;

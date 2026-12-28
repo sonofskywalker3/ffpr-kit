@@ -12,6 +12,8 @@ namespace PrKit.Events
     // story flags, which a mod's story doesn't set. So once the room and that script are done the room's song is put
     // right. Rooms the VM doesn't own keep the PR's music, unless an event brought the party there (the scene is the mod's) or a
     // song goes on.
+    // A world map's song goes by one event bit (WorldSongs); the PR's goes by its own story flags too, so it is told the
+    // SNES game's whenever it asks (walking in, leaving a vehicle, after a load).
     // A song that is a place's sound (the package's Ambience: birds at night) is the PR's sound on its ambient channel,
     // with no music under it.
     //
@@ -67,6 +69,20 @@ namespace PrKit.Events
             Hooks.Patch(h, typeof(FieldController), nameof(FieldController.StopBgm), typeof(SnesRoomSong), nameof(StopBgm_Prefix),
                 args: Type.EmptyTypes);
             return h;
+        }
+
+        public static void InstallWorldSongs(Harmony h) =>
+            Hooks.Patch(h, typeof(MapModel), nameof(MapModel.GetBgmId), typeof(SnesRoomSong), null, nameof(GetBgmId_Postfix));
+
+        public static void GetBgmId_Postfix(MapModel __instance, ref int __result)
+        {
+            if (!(SnesEventRunner.Package is { } p) || p.WorldSongs.Count == 0 || SnesEventRunner.State == null) return;
+            foreach (var c in p.Candidates(__instance.GetId()))
+                if (p.WorldSongs.TryGetValue(c.SnesMap, out var w))
+                {
+                    if (p.Songs.TryGetValue(SnesEventRunner.State.Bit(w.Bit) ? w.With : w.Without, out int bgm)) __result = bgm;
+                    return;
+                }
         }
 
         // the field ends the music on its way to a room with another song of its own

@@ -32,6 +32,8 @@ namespace PrKit.Ff5
         const int World1Layer = 3;  // SetVehicle's layer: the one the party walks on there (0 is the one it stands on now: from
                                     // some rooms the airship came to stand where the world map neither shows nor boards it)
 
+        const int Left = 3;         // and its facing: an airship that faces up can't be boarded (its take-off has no such picture)
+
         static int shown = -1;      // the climb script the plain row has now (-1: not looked at yet)
         static bool warned;
         static int looked = -1;     // the room visit whose parked airship was looked at
@@ -119,7 +121,7 @@ namespace PrKit.Ff5
             // when the room loaded, is written over the save's at the next landing)
             int x = (int)Math.Round(plain.Position.x), y = (int)Math.Round(plain.Position.y);
             var swap = new Events.PrScriptBuilder("kit_airship_climbs");
-            swap.Add("SetVehicle", new object[] { Climbing, World1, x, y, World1Layer });
+            swap.Add("SetVehicle", new object[] { Climbing, World1, x, y, World1Layer, Left });
             swap.Add("LoseVehicle", new object[] { Plain });
             Integrator.Instance.Execute(swap.ToJson(), new Last.Battle.EventCallBacks().Cast<ICallbacks>(), true);
             Kit.Info($"[kit] the airship at {x},{y} is the one that climbs");

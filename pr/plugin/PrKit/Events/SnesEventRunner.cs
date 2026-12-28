@@ -169,6 +169,7 @@ namespace PrKit.Events
             FieldTimers.Starters["snesev"] = TimerEvent;
             WorldReturn.Start(h);
             ItemEvents.Enable(h, loaded);      // items whose field use runs an event (package "item_events")
+            SnesRoomSong.InstallWorldSongs(h);
             NativeStoryFlags.Enable(h);        // the remaster's scenario flags for scenes the VM plays (package "native_flags")
             FieldInput.Hold(h, () => Busy || NamingWindow.IsOpen);     // the field takes no input under an event, as the SNES
             MissingActors.Enable(h, loaded);   // a translated scene's extra the room hasn't loaded is left out

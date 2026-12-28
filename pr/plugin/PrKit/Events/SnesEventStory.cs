@@ -50,7 +50,7 @@ namespace PrKit.Events
         static (int X, int Y)? cell, stand;
         static string side, face;
         static float limit, since, started;
-        static int frames, quiet, fights, tries, routed, ridingThen, inScene;
+        static int frames, quiet, fights, tries, routed, ridingThen, inScene, engineErrors;
         static bool inFight, failed;
         static readonly List<string> lines = new List<string>(), scripts = new List<string>();
         static readonly Queue<(int X, int Y, string Key)> stands = new Queue<(int, int, string)>();
@@ -120,6 +120,7 @@ namespace PrKit.Events
             fights = 0; inFight = failed = false; result = "";
             On = true;
             Harness.SkipMessages = true;
+            engineErrors = HarnessUnityErrors.Distinct;
             started = Time.realtimeSinceStartup;
             Go(Phase.Ready);
             return $"play {id}: started";
@@ -144,6 +145,7 @@ namespace PrKit.Events
             var after = SnesEventWalker.Take();
             if (before != null) SnesEventWalker.Differ(before, after, lines);
             for (int i = 0; i < fights; i++) lines.Add("battle");
+            foreach (var e in HarnessUnityErrors.Since(engineErrors)) lines.Add("engine error " + e.Replace(';', ','));
             foreach (var s in scripts) lines.Add("script " + s);
             if (Riding is var r && r != 0) lines.Add($"riding {r}");
             var audio = AudioManager.Instance;

@@ -1067,10 +1067,16 @@ match_object = C.match_object
 WORLD_LAYER = {0: 3, 1: 2, 2: 2, 3: 2, 4: 2}
 
 
-def place_vehicle(v, graphic, m, x, y, mn, *args):
+# SetVehicle's facing (0 up, 1 right, 2 down, 3 left), as the remaster's scenes give it. An airship that faces up can't be
+# boarded: its take-off asks for a picture that isn't there and the boarding stops half way, with the party gone from sight
+# and still on foot. The first world's map has an airship of its own whose facing is used instead, the others have none.
+FACES, FACES_LEFT = 2, (6, 7, 11, 17, 18, 19, 20)
+
+
+def place_vehicle(v, graphic, m, x, y, mn, layer):
     """The PR ops that stand vehicle v (its graphic, None unknown) on a cell of SNES map m, a world map or a room that is
     flown through: any other row it can be off the maps first (the SNES has one of each: the airship the game turned into a
-    ship is another row), then SetVehicle [row, PR map, x, y, *args]. Returns (row, ops), or (None, None)."""
+    ship is another row), then SetVehicle [row, PR map, x, y, layer, facing]. Returns (row, ops), or (None, None)."""
     rows = alignment().get(m)
     row = VEHICLE_ROOMS.get((v, m)) if m >= WORLDS else \
         VEHICLE_GRAPHICS.get((v, graphic)) or VEHICLE_WORLDS.get((v, m)) or VEHICLES.get(v)
@@ -1078,11 +1084,11 @@ def place_vehicle(v, graphic, m, x, y, mn, *args):
         return None, None
     pid, _name, dx, dy, _aligned = rows[0]
     return row, [mn("LoseVehicle", i=[t]) for t in VEHICLE_ROWS[v] if t not in (row, VEHICLE_WAITS.get(row))] + \
-        [mn("SetVehicle", i=[row, pid, x + dx, y + dy, *args])]
+        [mn("SetVehicle", i=[row, pid, x + dx, y + dy, layer, 3 if row in FACES_LEFT else FACES])]
 
 
 def vehicle_ops(op, b, mn):
-    """D2 (show vehicle: world map, x, y, vvvaaagg) -> SetVehicle [PR transportation, PR world map, x, y, layer], the rows
+    """D2 (show vehicle: world map, x, y, vvvaaagg) -> SetVehicle [PR transportation, PR world map, x, y, layer, facing], the rows
     vehicle v could also be off the maps; C2 (hide vehicle v) -> LoseVehicle per row v can be. mn(name, i): a PR script
     command. None for anything else."""
     if op == 0xD2 and len(b) >= 4:
@@ -1100,7 +1106,7 @@ def arrival_ops(op, b, mn):
     v = b[4] >> 5 if op in WARP_OPS and len(b) == 5 else 0
     m = (b[0] | b[1] << 8) & 0x3FF if v in VEHICLES else 0
     # (in a room the column's top bits are the way the party faces)
-    row, ops = place_vehicle(v, None, m, b[2] if m < WORLDS else b[2] & 0x3F, b[3], mn, 0, 2) if v in VEHICLES else (None, None)
+    row, ops = place_vehicle(v, None, m, b[2] if m < WORLDS else b[2] & 0x3F, b[3], mn, 0) if v in VEHICLES else (None, None)
     return ops and [*ops, mn("SysCall", s=[BOARD[row]], comment=f"SNES {op:02X}: arrives on vehicle {v}")]
 
 
@@ -1664,6 +1670,8 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
         extra["actors_left"] = left
     if flags:
         extra["native_flags"] = flags
+    if by_world := SM.world_songs(data):
+        extra["world_songs"] = {str(w): row for w, row in by_world.items()}
     if added_points:
         # the port writes these arrival points into the rooms (added_points)
         extra["added_points"] = {str(pid): [{"room": r, "point": i, "x": x, "y": y, "snes_map": d,

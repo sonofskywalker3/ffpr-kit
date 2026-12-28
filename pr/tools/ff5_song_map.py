@@ -69,7 +69,7 @@ SONGS = {               # SNES song: PR bgm id
     0x45: SILENCE,      # AMBIENCE
 }
 # no PR bgm: 3E (the falling meteorite's roar; the remaster's scenes play no song in its place), 46 (the second world's
-# before flag 7F, where the PR has a song of its own)
+# before flag 7F, where the PR is silent)
 
 # A song that is the sound of a place: silence for the music, and the PR's sound for its ambient channel. 45 is a night's
 # birds and insects: the PR stops the music in the same room (Map_30211) and its scene there plays this one.
@@ -125,6 +125,20 @@ def map_songs(data):
     """{SNES map: song} from the map properties."""
     g = F5.Game(data)
     return {m: r[PROP_SONG] for m, r in enumerate(g.records("map_prop", PROP_SIZE))}
+
+
+# C0/45CC: LDA #bit, JSR (test it), CMP #0, BEQ, LDA #5, CLC, ADC the world, TAX, LDA C0/45E4,x: a song per world, five
+# without the event bit and five with it
+WORLD_RULE, WORLD_SONGS, WORLD_KINDS = 0x45CC, 0x45E4, 5
+
+
+def world_songs(data, worlds=3):
+    """{world map: [event bit, the song without it, the song with it]}: the songs of the world maps (not those of the
+    vehicles, nor of the sea's floor); {} for a ROM with other code there."""
+    at = data[WORLD_RULE:WORLD_RULE + 20]
+    if at[:1] != b"\xa9" or at[2:3] != b"\x20" or at[16:] != b"\xbf" + (0xC00000 + WORLD_SONGS).to_bytes(3, "little"):
+        return {}
+    return {w: [at[1], data[WORLD_SONGS + w] & SONG_MASK, data[WORLD_SONGS + WORLD_KINDS + w] & SONG_MASK] for w in range(worlds)}
 
 
 def event_audio(rom, e, seen=None, out=None):

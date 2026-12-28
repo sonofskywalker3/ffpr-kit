@@ -549,6 +549,7 @@ namespace PrKit
                 "Never for timing checks");
             HarnessHookTime.Register();
             HarnessSounds.Register();
+            HarnessUnityErrors.Register();
 #if FF4_BUILD || FF5_BUILD || FF6_BUILD
             HarnessAtb.Register();
             HarnessFixture.Register();

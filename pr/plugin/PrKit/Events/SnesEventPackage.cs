@@ -220,6 +220,8 @@ namespace PrKit.Events
         public int CodeBase;
         public byte[] Code = Array.Empty<byte>();
         public readonly Dictionary<int, Line> Dialog = new Dictionary<int, Line>();
+        // a world map's song goes by one event bit ("world_songs": SNES map -> the bit, the song without it, with it)
+        public readonly Dictionary<int, (int Bit, int Without, int With)> WorldSongs = new Dictionary<int, (int, int, int)>();
         public readonly Dictionary<int, int> Items = new Dictionary<int, int>(), Songs = new Dictionary<int, int>(),
             Sounds = new Dictionary<int, int>(), Ambience = new Dictionary<int, int>(), Characters = new Dictionary<int, int>();
         public readonly Dictionary<int, Pack> Packs = new Dictionary<int, Pack>();
@@ -390,6 +392,9 @@ namespace PrKit.Events
                 }
             Ints(e, "items", p.Items);
             Ints(e, "songs", p.Songs);
+            if (e.TryGetProperty("world_songs", out var ws))
+                foreach (var x in ws.EnumerateObject())
+                    p.WorldSongs[int.Parse(x.Name)] = (x.Value[0].GetInt32(), x.Value[1].GetInt32(), x.Value[2].GetInt32());
             Ints(e, "ambience", p.Ambience);      // a song that is a place's sound: the PR SE its ambient channel plays
             Ints(e, "sounds", p.Sounds);
             Ints(e, "characters", p.Characters);

@@ -44,6 +44,7 @@ namespace PrKit.Events
         // the walker's switch (SnesEventWalker): its case has started what it is about, and whatever else the party it put
         // there and its key presses touch is no part of the case: dropped, and so is what the cell would run after it
         internal static bool HoldActions;
+        internal static bool WalkerPlays;           // (this game runs the walker's cases)
         internal static int[] HoldTarget;           // (the case's own objects until its turn: a key pressed on the way in can be one's answer)
         internal static bool HoldNext = true;       // (false: what the cell runs after the case's event is part of the case too)
         // talk events an event changed in this room visit: (SNES map, SNES object) -> event address (actor_event)
@@ -114,7 +115,7 @@ namespace PrKit.Events
         static void Underfoot()
         {
             var cell = SnesEventRunner.PlayerCell();
-            if (SnesEventRunner.Busy || SnesEventWalker.Running || cell != arrivalDue || !SnesEventRunner.Dialect.CellAfterEvent) { arrivalDue = null; return; }
+            if (SnesEventRunner.Busy || WalkerPlays || cell != arrivalDue || !SnesEventRunner.Dialect.CellAfterEvent) { arrivalDue = null; return; }
             if (MapScripts.Busy || FieldMaps.MainGameState != SubSceneManagerMainGame.State.Player) return;
             arrivalDue = null;
             try
