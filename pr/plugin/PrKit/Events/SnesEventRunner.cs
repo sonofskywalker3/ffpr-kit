@@ -502,10 +502,11 @@ namespace PrKit.Events
         {
             Harness.Register("snesev", Command,
                 "snesev load <dialect.json> <package.json> | bits <hex> | bit <hex bit> [0|1] | answer <n ...> | run <address|event:number> [SNES map] | status | trace | " +
-                "route on|off [own <SNES map ...>] | talk <object id>|e<entity id> | objects | routed | here | from <SNES map> <x> <y> | stop | cores | renderers | state | host | positions [on|off] | items | useitem [content]: the kit's SNES event VM (paths from BepInEx/); " +
+                "route on|off [own <SNES map ...>] | talk <object id>|e<entity id> | objects | routed | here | from <SNES map> <x> <y> | stop | cores | renderers | state | host | positions [on|off] | place <x> <y> | items | useitem [content]: the kit's SNES event VM (paths from BepInEx/); " +
                 "run answers when the event starts, status says done or running (and where a PR script waits); route: the trigger router in the package's owned " +
                 "rooms (own adds rooms); here: which SNES map the room on the field stands for and why; from: the next room is chosen as if the party left that SNES cell for it; stop: end the VM's event and its PR script; cores: the interpreter's running cores; renderers: what the field draws, in sorting order, and its cameras; " +
                 "positions: where the field's actors stand (tilemap cells); on: each waited object queue's end and the event's end go into the trace; " +
+                "place: the party (with what it rides) on a cell of the map; " +
                 "items: the package's item events (ItemEvents) and the last use; useitem: what the field item menu does for an item that runs a script (one taken, its script run), " +
                 "default the package's first item event; " +
                 "walk base | start ID MAP POINT SNESMAP e<entity>|enter [bits=HEX] [secs=N] [near=X,Y] | status | stop: the port audit's walker, " +
@@ -621,10 +622,19 @@ namespace PrKit.Events
                         return "cores: " + InterpreterCores.Describe(false);
                     case "renderers":
                         return "renderers: " + RoomBackdrops.Renderers();
+                    case "loads":
+                        return "loads: " + FieldLoads.Describe();
                     case "state":
                         return State == null ? "state: none" : "state " + State.Serialize();
                     case "walkable":
                         return a.Length < 3 ? "error: snesev walkable <x> <y> [radius]" : WalkGrid(int.Parse(a[1]), int.Parse(a[2]), a.Length > 3 ? int.Parse(a[3]) : 3);
+                    case "place":
+                        {
+                            var fc = FieldMaps.Controller;
+                            if (a.Length < 3 || fc?.player == null || Busy) return "error: snesev place <x> <y>: on the field, no event running";
+                            Place(fc, int.Parse(a[1]), int.Parse(a[2]));
+                            return "positions " + Positions();
+                        }
                     case "steps":
                         return a.Length < 3 ? "error: snesev steps <x> <y>" : Steps(int.Parse(a[1]), int.Parse(a[2]));
                     case "floor":

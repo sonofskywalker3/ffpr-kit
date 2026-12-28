@@ -8,6 +8,7 @@ import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -45,6 +46,37 @@ class WhatStays(unittest.TestCase):
         self.assertEqual([x["mnemonic"] for x in out["Mnemonics"]], ["Nop", "SetFlag", "Exit"])
         self.assertEqual(out["Segments"][0]["Count"], 3)
         self.assertEqual(FP.visits(None), [])
+
+
+class OneUse(unittest.TestCase):
+    """A figure that is a thing in a story layer and somebody of the mod's: the game loads it once, as the first of the two."""
+    def port(self, folder, scripts=None):
+        class Room:
+            name, group, cleared, source = "Map_1_2", "map_1", True, folder
+        Room.folder, Room.scripts = "Map_1", scripts or {}
+        table = types.SimpleNamespace(rows={7: {"asset_name": "mo_a"}, 8: {"asset_name": "mo_b"}})
+        port = types.SimpleNamespace(files={"Map_1_2": Room}, wrote=[], doc={"map": [{"name": "Map_1_2", "entity": [{"name": "ev_e_1"}, {"name": "ev_e_2"}]}]})
+        port.mm = types.SimpleNamespace(table=lambda _n: table, asset=lambda group, path, doc: port.wrote.append((group, path)))
+        port.package = lambda room: port.doc
+        return port
+
+    def test_the_layer_goes(self):
+        def layer(kind, look):
+            o = {"properties": [{"name": "object_type", "type": "int", "value": kind}, {"name": "asset_id", "type": "int", "value": look}]}
+            return {"layers": [{"type": "objectgroup", "name": "BottomObject", "objects": [o]}]}
+        with tempfile.TemporaryDirectory() as d:
+            for name, doc in (("ev_e_1", layer(FP.SPOT, 7)), ("ev_e_2", layer(FP.PERSON, 7))):
+                with open(os.path.join(d, name + ".json"), "w", encoding="utf-8") as f:
+                    json.dump(doc, f)
+            port = self.port(d)
+            self.assertEqual(FP.one_use(port, {8}), [])
+            self.assertEqual(port.wrote, [])
+            self.assertEqual(FP.one_use(port, {7, 8}), [("Map_1_2", "ev_e_1")])
+            self.assertEqual([e["name"] for e in port.doc["map"][0]["entity"]], ["ev_e_2"])
+            self.assertEqual(len(port.wrote), 1)
+            scene = {"Mnemonics": [{"operands": {"sValues": ["ev_e_1"]}}]}
+            with self.assertRaises(ValueError):
+                FP.one_use(self.port(d, {"sn_x": scene}), {7})
 
 
 class Palettes(unittest.TestCase):

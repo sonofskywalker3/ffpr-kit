@@ -185,7 +185,7 @@ namespace PrKit.Events
                 var here = mine.FindAll(a => there.ContainsKey(a.Entity));
                 if (shown) on++; else off++;
                 if (here.Count != (shown ? 1 : 0)) { wrong.Add($"npc {npc.Index}: {here.Count} here, its switch is {(shown ? "on" : "off")}"); continue; }
-                if (!shown) continue;
+                if (!shown || here[0].Off) continue;
                 var e = there[here[0].Entity];
                 var cell = SnesEventRunner.CellOf(fc, e.transform.position);
                 if (here[0].Ground < 0 ? cell != (here[0].X, here[0].Y) : !p.Grounds[here[0].Ground].Has(cell.X, cell.Y))
