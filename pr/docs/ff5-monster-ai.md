@@ -48,8 +48,12 @@ ones decided by hand and why; the porter's report lists them for each port. For 
 - **In the game**: `ff5_ai_batch.py batch PORT DLL OUT.json` picks the fewest battles in which every command and condition
   is used, plays them under both rules, and `read LOG` compares what the scripts chose with what the monsters did.
   `own DLL OUT.json PORT ...` forces nothing: each port plays by the rules its own `combat.json` asks for.
+  `ends PORT DLL OUT.json` plays the battles whose monsters stand at 0 HP until their script ends the fight, to that end.
 - A monster that speaks needs the stand-in script's `ExecMsg` row: without it the game's `SyncAI` never waits after an act
   that has lines, and the game stands still (Gilgamesh, battle 473, 2026-12-28).
+- The game loads the first monsters' scripts inside `InstantiateManager.Create`, so the host reads the rules before it. Read
+  after it, the first battle after a start had the remaster's scripts, and Gilgamesh there could never be beaten. The host
+  now logs `[snesai] error: ... runs the remaster's script` if that ever comes back, and the batches fail on it.
 
 Known limits:
 

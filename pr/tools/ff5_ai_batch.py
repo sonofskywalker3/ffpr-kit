@@ -104,9 +104,9 @@ def batch(port, dll, wanted=None, pr=3, name="cd-snes-ai"):
             "runs": [run(name, port, dll, asks)]}
 
 
-# the parties with a monster that stands at 0 HP until a script ends its battle (monster flag 18): 217, 295, 300, 315,
+# the parties with a monster that stands at 0 HP until its SNES script ends the battle (monster flag 18): 295, 300, 315,
 # Gilgamesh 373 -> 334, 357 and 369
-BY_SCRIPT = (406, 448, 452, 465, 473, 478, 502)
+BY_SCRIPT = (448, 452, 465, 473, 478, 502)
 
 
 def ends(port, dll, parties=BY_SCRIPT, name="cd-snes-ends"):
