@@ -13,6 +13,8 @@ records with the ROM's arithmetic (PrKit/Ff5/SnesBlowFf5.cs). This packs the mod
     armor       PR content: a piece of armor's record (12 bytes)
     items       PR content: a usable item's record (8 bytes)
     monsters    PR monster: what it cannot evade, its named blow's byte, its multiplier, its creature types
+    jobs        PR job: the skills it has by itself (2 bytes of bits: Barehanded, Shirahadori ...)
+    skills      PR content of a skill somebody equips: the same bits
 
 All bytes in hex. docs/ff5-battle-rules.md says what they are for.
 """
@@ -36,6 +38,8 @@ BLOWS = {"blows": "MONSTER1", "named": "MONSTER2"}                    # the rema
 SAME = ("process_prog", "data_a", "data_b", "data_c", "attribute_id", "attribute_group_id", "accuracy_rate")       # a copy of a spell, by its row
 KINDS = {"weapon": ("weapons", F5.ATTACK_INFO), "armor": ("armor", F5.ATTACK_INFO), "item": ("items", F5.MAGIC_INFO)}
 BARE_HANDS = 1                             # the weapon record of an empty hand
+SKILLS = (0x11638C, 33, 2)                 # what an equipped skill gives (PassiveAbilityProp), the ROM's skills 80 and up
+FIRST_SKILL = 317                          # ... and the PR's content of skill 80
 
 
 def _hex(b):
@@ -52,6 +56,13 @@ def specials(game):
     """{PR ability: record} of the attacks that aren't spells"""
     at, _n, size = SPECIALS
     return {pid + k: _hex(game.data[at + (i + k) * size:at + (i + k + 1) * size]) for pid, i, n in SPECIAL_RUNS for k in range(n)}
+
+
+def skills(game):
+    """{PR content: bits} of the skills that give something in a battle"""
+    at, n, size = SKILLS
+    each = ((FIRST_SKILL + i, game.data[at + i * size:at + (i + 1) * size]) for i in range(n))
+    return {str(c): _hex(b) for c, b in each if any(b)}
 
 
 def likenesses(rows, known):
@@ -111,7 +122,8 @@ def package(mod, van, idm, gd, extra, made=None, contents=None, special=()):
             monsters.setdefault(str(pid), [m.props["cant_evade"], m.special[0], m.props["attack_mult"], m.props["creature_type"]])
     return {"_doc": "tools/ff5_battle.py: the mod's battle records, for the SNES rules", "commands": commands(mod),
             "abilities": {str(k): v for k, v in sorted(abilities.items())}, "monster fight": raw[MONSTER_FIGHT], "named blow": raw[NAMED_BLOW],
-            "blows": sorted(blows["blows"]), "named": sorted(blows["named"] | set(special)), **out, "monsters": monsters}
+            "blows": sorted(blows["blows"]), "named": sorted(blows["named"] | set(special)), **out, "monsters": monsters,
+            "jobs": {str(idm.job(j["id"])): _hex(j["passives"]) for j in mod.jobs() if any(j["passives"])}, "skills": skills(mod)}
 
 
 def write(folder, doc):

@@ -50,6 +50,22 @@ class Records(unittest.TestCase):
         self.assertEqual((c["8"][4:8], c["13"][4:8]), ("0010", "1080"))      # doubles its blow; in the air, never misses
         self.assertEqual((c["1089"], c["821"], c["607"], c["1090"]), (c["23"], c["8"], c["13"], c["1"]))
 
+    def test_a_job_has_the_skills_it_teaches(self):
+        """The contents of FIRST_SKILL on are the ROM's skills: what a job can do by itself is among those the remaster's job teaches"""
+        import ff5_idmap
+        from prkit import data
+        idm, skills = ff5_idmap.load(), FB.skills(GAME)
+        teaches = {}
+        for r in data.GameData("ff5").table("learning").rows.values():
+            teaches.setdefault(int(r["job_id"]), set()).add(r["content_id"])
+        for j in GAME.jobs():
+            for i, byte in enumerate(j["passives"]):
+                got = 0
+                for c in teaches.get(idm.job(j["id"]), ()):
+                    got |= bytes.fromhex(skills.get(c, "0000"))[i]
+                self.assertEqual(byte & ~got, 0, (j["name"], j["passives"]))
+        self.assertEqual((skills["333"], skills["339"]), ("0040", "4000"))       # Barehanded, Shirahadori
+
     def test_copies_read_like_their_spell(self):
         known = {124, 126, 135, 141}
         like = FB.likenesses(self.rows, known)

@@ -70,6 +70,13 @@ namespace PrKit.Ff5
             return o;
         }
 
+        // the job's own skills, the remaster's list of them (contents 317-349)
+        static IEnumerable<int> Skills(Last.Data.User.OwnedCharacterData own)
+        {
+            if (own?.OwnedAbilityList == null) yield break;
+            foreach (var a in own.OwnedAbilityList) if (a?.Content?.Id is >= 317 and <= 349) yield return a.Content.Id;
+        }
+
         static string Unit(string tag, BattleUnitData u)
         {
             var p = u.BattleUnitDataInfo.Parameter;
@@ -80,7 +87,7 @@ namespace PrKit.Ff5
             return JsonSerializer.Serialize(new
             {
                 unit = tag, id = pd != null ? own?.Id ?? 0 : u.TryCast<BattleEnemyData>()?.GetMonster()?.Id ?? 0, person = own?.characterStatusId ?? 0,
-                job = own?.JobId ?? 0, worn, skills = Of(own?.EquipmentAbilitys), back = pd?.corps?.Id == Last.Defaine.User.CorpsId.Back,
+                job = own?.JobId ?? 0, worn, skills = Of(own?.EquipmentAbilitys).Concat(Skills(own)).ToArray(), back = pd?.corps?.Id == Last.Defaine.User.CorpsId.Back,
                 level = p.ConfirmedLevel(), hp = p.CurrentHP, max_hp = p.ConfirmedMaxHp(), mp = p.CurrentMP, strength = p.ConfirmedPower(), agility = p.ConfirmedAgility(),
                 vitality = p.ConfirmedVitality(), magic = p.ConfirmedMagic(), attack = p.ConfirmedAttack(), defense = p.ConfirmedDefense(), evade = p.ConfirmedEvasionRate(),
                 mdef = p.ConfirmedAbilityDefense(), mevade = p.ConfirmedAbilityEvasionRate(), accuracy = p.ConfirmedAccuracyRate(), weight = p.ConfirmedWeight(),

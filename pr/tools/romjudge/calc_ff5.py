@@ -26,13 +26,14 @@ from audit.walker import REQFILE  # noqa: E402
 import ff5snes as F5  # noqa: E402
 from romjudge import ff5 as ROM  # noqa: E402
 
+FREELANCER, MONK, SAMURAI, EMPTY = 1, 3, 13, 59          # the remaster's jobs, and its row of an empty hand
 GUARD_OFF, TANGO = 254, 554               # PR abilities: a spell of type 51, a dance that only gives a state
 TIMES = 48
 # the conditions put on both fighters, two in each battle
 STATES = (410, 19, 412, 401, 402, 9, 34, 14)          # Berserk, Protect, Shell, Mini, Toad, Blind, Zombie, Image
 # the remaster's commands that strike with a weapon -> the ROM's: Fight, Focus and Jump (what they do when their wait is over), Mug,
 # Aim, Rapid Fire
-STRIKES = {1: 0x05, 9: 0x4E, 13: 0x0C, 14: 0x4F, 23: 0x16, 24: 0x17}
+STRIKES = {1: 0x05, 8: 0x07, 9: 0x4E, 13: 0x0C, 14: 0x4F, 23: 0x16, 24: 0x17}
 CREATURES = {"undead": 0x01, "toad": 0x02, "creature": 0x04, "avian": 0x08, "dragon": 0x10, "heavy": 0x20, "desert": 0x40, "human": 0x80}
 
 
@@ -112,6 +113,13 @@ def batch(port, rom, dll, name="cd-calc", rules="pr"):
         steps = [f"equip c{i + 1} {content[held[w]]} 1" for i, w in enumerate(hands)] + ["fixture heal", *begin(p), "calc log on"]
         asks.append({"id": f"real{undead:d}", "from": f"everybody's acts on {why}", "steps": [*steps, *real(content[held[5]], idm, undead), "calc log off", "snesrules", "endfight", *BATCH.BACK],
                      "pass": [r"\[calc\] hit"], "fail": BATCH.FAIL, "keep_going": True})
+    # the jobs' own skills: a Monk's bare hands and Kick, a Samurai's caught swords
+    p, _m, why = spots[0]
+    asks.append({"id": "jobs", "from": f"a Monk and a Samurai on {why}", "steps": [
+        f"fixture job c1 {MONK}", f"fixture job c2 {SAMURAI}", f"equip c1 {EMPTY} 1", f"equip c1 {EMPTY} 2", "fixture heal", *begin(p), "calc log on",
+        f"calc p0 e0 {TIMES} r", f"calc p0 e0 {TIMES} r:8", f"calc e0 p1 {TIMES} 381", "act p0 1 0 e0 turn", "sleep 4", "calc units", "act p0 8 0 alle turn", "sleep 4", "calc units",
+        "calc log off", "snesrules", "endfight", *BATCH.BACK, f"fixture job c1 {FREELANCER}", f"fixture job c2 {FREELANCER}"],
+                 "pass": [r"calc: \d+ asked, 0 failed"], "fail": BATCH.FAIL, "keep_going": True})
     with open(os.path.join(port, "snes_battle.json"), encoding="utf-8") as f:
         items = sorted(map(int, json.load(f)["items"]))
     fours = [held[i:i + 4] for i in range(0, len(held), 4)]
@@ -179,6 +187,7 @@ PARTY_EXACT = {"level": "level", "hp": "hp", "max_hp": "max_hp", "mp": "mp", "st
                "defense": "defense", "evade": "evade", "mdef": "mdef", "mevade": "mevade"}
 MONSTER_EXACT = {k: v for k, v in PARTY_EXACT.items() if k not in ("strength", "agility", "vitality")} | {"attack": "attack"}
 NOT_HELD = 0x80
+GRASP, CAUGHT = 0x40, {0x01, 0x02}                                            # Shirahadori's bit, and the types it catches one in four of
 DEAD, WILD = 5, {34, 410, 12}                                                # conditions: the zombie, the berserk and the confused
 OWN_DICE = {0x09, 0x3C}                                                      # types whose lowest and highest number isn't on the judge's two dice
 
@@ -192,11 +201,20 @@ def status_bytes(conditions):
     return dict(out)
 
 
-def rom_unit(u, idm, content):
+def passives(u, game, idm):
+    """The two bytes of skills of a party member: the job's own and the listed ones"""
+    skills = ff5_battle.skills(game)
+    mine = [j["passives"] for j in game.jobs() if idm.job(j["id"]) == u["job"]] + [bytes.fromhex(skills[str(s)]) for s in u["skills"] if str(s) in skills]
+    return [functools.reduce(int.__or__, (m[i] for m in mine), 0) for i in (0, 1)]
+
+
+def rom_unit(u, game, idm, content):
     """The judge's Unit of a `calc units` line."""
     exact = {n: min(u[k], 0xFFFF if n in ROM.WIDE else 0xFF) for k, n in (PARTY_EXACT if u["unit"][0] == "p" else MONSTER_EXACT).items() if k in u}
     states = {**dict.fromkeys(("status1", "status2", "status3"), 0), **status_bytes(u["conditions"])}
     exact.update(states)
+    if u["unit"][0] == "p":
+        exact["passives1"], exact["passives2"] = passives(u, game, idm)
     if u["unit"][0] == "e":
         return ROM.Unit(monster=MONSTERS(idm)[u["id"]], exact=tuple(exact.items()))
     held = {int(slot): content.get(c, 0) for slot, c in u["worn"].items()}
@@ -234,14 +252,14 @@ def said(answer, undead=False):
 
 def compare(path, rom):
     """[(units, question, attack, Outcome without the chances, with them)] of a log against a ROM"""
-    game, idm, content = ROM.Game(rom), M5.load(), content_of()
+    game, plain, idm, content = ROM.Game(rom), load(rom), M5.load(), content_of()
     spell_of = dict(ff5_battle.PHOENIX)
     for s in range(256):
         spell_of.setdefault(idm.spell(s), s)
     asked, attacks = [], []
     for units, q in questions(path):
         what = q["what"]
-        by, on = (rom_unit(units[q[k]], idm, content) for k in ("by", "on"))
+        by, on = (rom_unit(units[q[k]], plain, idm, content) for k in ("by", "on"))
         if what == "l" or any(k.startswith("error") or k == "none" for k in q["got"]):
             continue                                                       # (none: the remaster's own calculator threw)
         if any(DEAD in units[q[k]]["conditions"] for k in ("by", "on")) or what == "381" and WILD & set(units[q["by"]]["conditions"]):
@@ -268,7 +286,7 @@ def hit_chance(o):
     return min(to_hit, 100) / 100 * (1 - min(evade, 99) / 100)
 
 
-def differences(units, q, kind, never, always):
+def differences(units, q, a, kind, never, always):
     """[(what, text)] where an answer of the game's isn't what the ROM does"""
     target = units[q["on"]]
     undead = 6 in target["races"] or 34 in target["conditions"]
@@ -283,6 +301,8 @@ def differences(units, q, kind, never, always):
     p = None if q["what"] == "r:13" and kind == 0x06 else hit_chance(never)           # (a spell's weapon rolls nothing: that is the theft's roll)
     miss = all(s.missed or not s.words for r in never.runs for s in r.strikes) and not any(k[1] not in ("mp",) for r in never.runs for k in r.changes)
     want = 0 if miss else 1 if p is None else p
+    if kind in CAUGHT and a.on.exact and dict(a.on.exact).get("passives1", 0) & GRASP:
+        want *= 0.75
     silent = miss and not any(s.missed for r in never.runs for s in r.strikes)          # (it struck and there was nothing to change: no miss)
     none = sum(n for k, n in q["got"].items() if k.startswith(f"{ZERO}:"))             # (a 0: a hit on the ROM, or nobody it could hurt)
     if not silent and all(abs(h / times - want) > 0.05 + 2.6 * math.sqrt(max(want * (1 - want), 0.01) / times) for h in (hits, hits + none)):
@@ -353,7 +373,7 @@ def main(argv=None):
             name, kind = ("Fight", 1) if attack.command == ROM.FIGHT else (items[attack.spell].name, items[attack.spell].props.get("atk_type", 0) & 0x7F) if attack.command == ROM.ITEM else names[attack.spell]
         if kind in LEFT and q["what"][0] != "r":
             continue
-        found = differences(units, q, kind, never, always)
+        found = differences(units, q, attack, kind, never, always)
         seen[bool(found)] += 1
         states = lambda k: "+".join(map(str, units[q[k]]["conditions"]))  # noqa: E731
         who = " ".join(f"{q[k]}{'(' + states(k) + ')' if states(k) else ''}" for k in ("by", "on"))

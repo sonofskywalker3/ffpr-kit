@@ -39,7 +39,6 @@ namespace PrKit.Ff5
         // do when their wait is over; Mug, Mineuchi, Aim, Rapid Fire and a bow's own of it
         static readonly HashSet<int> strikes = new HashSet<int> { Fight, 1090, 556, 8, 821, 13, 607, 12, 18, 22, 23, 1089 }, fights = new HashSet<int> { Fight, 1090, 556 };
         const int BareHand = 59;                      // what the game has in an empty hand
-        const int Shirahadori = 339, Barehanded = 333, TwoHanded = 334, Pharmacology = 336;
 
         // the remaster's conditions, the ROM's bits, and the row of conditions for a bit a blow may set (none for Dead: that is HP
         // here). Images aren't among them: the remaster lets a blow through one when it uses the answer, and takes the image away
@@ -273,15 +272,11 @@ namespace PrKit.Ff5
         static void Member(byte[] f, OwnedCharacterData own, BattleUnitData unit, out int place)
         {
             place = Place(BattlePlugManager.Instance().GetPlayerUnits(), unit);
-            var skills = own.EquipmentAbilitys;
-            if (skills != null)
-                foreach (int s in skills)
-                {
-                    if (s == Shirahadori) f[B.Passives1] |= 0x40;
-                    else if (s == Barehanded) f[B.Passives2] |= 0x40;
-                    else if (s == TwoHanded) f[B.Passives2] |= 0x20;
-                    else if (s == Pharmacology) f[B.Passives2] |= 0x10;
-                }
+            // skills: the job's own, the equipped ones, and what the remaster lists as somebody's (a Freelancer's from mastered jobs)
+            void Has(byte[] skill) { if (skill != null) { f[B.Passives1] |= skill[0]; f[B.Passives2] |= skill[1]; } }
+            Has(records.Job(own.JobId));
+            if (own.EquipmentAbilitys != null) foreach (int s in own.EquipmentAbilitys) Has(records.Skill(s));
+            if (own.OwnedAbilityList != null) foreach (var s in own.OwnedAbilityList) Has(records.Skill(s?.Content?.Id ?? 0));
             int right = Held(own, EquipSlotType.Slot1), leftHand = Held(own, EquipSlotType.Slot2);
             void Hand(int item, int weaponAt, int shieldAt, int attackAt)
             {
@@ -407,11 +402,12 @@ namespace PrKit.Ff5
         // --- the port's records ----------------------------------------------------------------------------------------
         sealed class Records
         {
-            readonly Dictionary<int, byte[]> abilities, commands, weapons, armor, items, monsters;
+            readonly Dictionary<int, byte[]> abilities, commands, weapons, armor, items, monsters, jobs, skills;
 
             Records(JsonElement d)
             {
                 abilities = Hex(d, "abilities"); commands = Hex(d, "commands"); weapons = Hex(d, "weapons"); armor = Hex(d, "armor"); items = Hex(d, "items");
+                jobs = Hex(d, "jobs"); skills = Hex(d, "skills");
                 foreach (var (list, blow) in new[] { ("blows", "monster fight"), ("named", "named blow") })
                 {
                     var record = Convert.FromHexString(d.GetProperty(blow).GetString());
@@ -430,6 +426,8 @@ namespace PrKit.Ff5
             }
 
             internal byte[] Ability(int id) => abilities.GetValueOrDefault(id);
+            internal byte[] Job(int id) => jobs.GetValueOrDefault(id);
+            internal byte[] Skill(int content) => skills.GetValueOrDefault(content);
             internal byte[] Command(int ability) => commands.GetValueOrDefault(ability);
             internal byte[] Weapon(int content) => weapons.GetValueOrDefault(content);
             internal byte[] Armor(int content) => armor.GetValueOrDefault(content);
