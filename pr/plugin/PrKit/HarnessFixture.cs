@@ -430,19 +430,19 @@ namespace PrKit
                 }
                 case "hurt":
                 {
-                    // hurt [HP]: everyone owned, the reserve too, down to this HP (1): what an inn or a full heal then has to do
-                    if (a.Length < 3)
+                    // no one named: everyone owned, the reserve too, down to this HP (1): what an inn or a full heal then has to do
+                    int left = 1;
+                    if (a.Length <= 1 || a.Length == 2 && int.TryParse(a[1], out left))
                     {
-                        int left = a.Length > 1 ? int.Parse(a[1]) : 1;
                         foreach (var c in Owned())
                             if (c.Parameter != null) c.Parameter.CurrentHP = Math.Min(c.Parameter.CurrentHP, left);
                         return Describe();
                     }
-                    // hurt ID|party HP MP [CONDITION..]: a field member's HP and MP set, and conditions added by their row in the condition table (KO: 5), for
+                    // a field member's HP and MP set, and conditions added by their row in the condition table (KO: 5), for
                     // the field menu's heals and revives; the list printed holds condition types, as cure's does
-                    var who = a.Length > 1 ? Pick(a[1]) : null;
+                    var who = Pick(a[1]);
                     if (who == null || who.Count == 0 || a.Length < 4 || !int.TryParse(a[2], out int hp) || !int.TryParse(a[3], out int mp))
-                        return "error: fixture hurt [HP] | fixture hurt ID|party HP MP [CONDITION ...]";
+                        return "error: fixture hurt [HP], or hurt ID|party HP MP [CONDITION ...]";
                     var asked = a.Skip(4).Where(x => int.TryParse(x, out _)).Select(int.Parse).ToList();
                     return "fixture hurt: " + string.Join("; ", who.Select(c =>
                     {
