@@ -104,11 +104,12 @@ WAYS = 6                          # menus a scene may ask: the first choice each
 
 
 def scene(party, room, script):
-    """The steps of a fight reached through its own scene."""
-    return ["story undo", f"warp {room} 1", rf"until scene field; map {room};{FREE}.*field state Player 40", "freefield",
-            "partyheal", "answer" + " 0" * WAYS, f"script {script}", "until scene battle 90 every 0.8 repeat press action",
-            "until battle phase Play 60", "units", r"until (end judgment Win|scene field; map) 120 every 2 repeat enemyhp 1",
-            rf"until scene field; map [1-9]\d*;{FREE}.*field state Player 120 every 0.8 repeat press action", "state", "answer"]
+    """The steps of a fight reached through its own scene. The room may lack people the scene moves (the story's state
+    isn't set up), and a walk of a missing one never ends: `skipmoves all`."""
+    return ["story undo", "story join 2 5", "skipmoves all", f"warp {room} 1", rf"until scene field; map {room};{FREE}.*field state Player 40", "freefield",
+            "partyheal", "answer" + " 0" * WAYS, f"script {script}", "until scene battle 60 every 0.8 repeat press action",
+            "until battle phase Play 60", "units", r"until (end judgment Win|scene field; map) 90 every 2 repeat enemyhp 1",
+            rf"until scene field; map [1-9]\d*;{FREE}.*field state Player 60 every 0.8 repeat press action", "state", "answer"]
 
 
 def batch(mod, fights, chunks, scenes=False, setup=None):
@@ -122,14 +123,15 @@ def batch(mod, fights, chunks, scenes=False, setup=None):
         # can't end, e.g. a mod's first Ultros, who ends his fight by fleeing; the next request's tofield recovers)
         reqs = []
         for k, (party, mp, sc) in enumerate(part):
-            steps = (list(setup or SETUP.get(mod, ["tofield"])) if k == 0 else ["tofield"]) + [KEEP.get(mod, "aikeep on")]
+            again = ["endscript", "tofield"] if scenes else ["tofield"]     # (the last scene may hang: its core holds the next one)
+            steps = (list(setup or SETUP.get(mod, ["tofield"])) if k == 0 else again) + [KEEP.get(mod, "aikeep on")]
             if scenes:
                 steps += scene(party, mp, sc)
                 name, want = f"{mod}-scene-{party}-{sc[3:]}", [f"script {sc} started", r"enemies \[monster ", r"menus: "]
             else:
                 steps += [f"battle {party}", "until scene battle 60", "sleep 12"] + FINISH
                 name, want = f"{mod}-story-{party}", [f"battle {party} started"]
-            reqs.append({"id": name, "from": "kit story_bosses.py", "keep_going": True, "steps": steps, "pass": want,
+            reqs.append({"id": name, "from": "kit story_bosses.py", "keep_going": not scenes, "steps": steps, "pass": want,
                          "fail": "Exception|\\[Error", "note": f"{sc} on map {mp}"})
         runs.append({"name": f"story-bosses-{i + 1}", "kind": "kit" if mod == "bc" else "harness", "graphics": False,
                      "minutes": 4 + 3 * len(part), "requests": reqs})
