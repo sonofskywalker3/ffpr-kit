@@ -14,8 +14,9 @@ static class Program
 {
     static int failures, passes;
 
-    static int Main()
+    static int Main(string[] args)
     {
+        if (args.Length == 2 && args[0] == "snesai") return SnesAiFf5Checks.Judge(args[1]);      // tools/romjudge/ai_ff5.py
         Test("game from process name", GameNames);
         Test("request file parsing", Requests);
         Test("request file is taken once", RequestTakenOnce);

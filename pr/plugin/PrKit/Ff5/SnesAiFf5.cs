@@ -82,8 +82,8 @@ namespace PrKit.Ff5
         public bool Runs(int prMonster) => runs.Contains(prMonster);
 
         // ---- a battle --------------------------------------------------------------------------------------------
-        sealed class Mon { public int Set, At, First; }
-        sealed class State
+        internal sealed class Mon { public int Set, At, First; }
+        internal sealed class State
         {
             public readonly byte[] Vars = new byte[4], Flags = new byte[16];
             public readonly Dictionary<SnesAiUnit, Mon> Mons = new Dictionary<SnesAiUnit, Mon>();
@@ -92,8 +92,8 @@ namespace PrKit.Ff5
             public int Revealed = -1;       // the monster F2 last brought in (target 27)
         }
 
-        static State S(SnesAiBattle b) => b.Get<State>("ff5");
-        static Mon M(SnesAiBattle b, SnesAiUnit u)
+        internal static State S(SnesAiBattle b) => b.Get<State>("ff5");
+        internal static Mon M(SnesAiBattle b, SnesAiUnit u)
         {
             var s = S(b);
             if (!s.Mons.TryGetValue(u, out var m)) s.Mons[u] = m = new Mon { First = u.PrId };
@@ -125,8 +125,10 @@ namespace PrKit.Ff5
         SnesAiUnit At(SnesAiBattle b, int place) =>
             b.Monsters.Where(u => Place(b, u) == place).OrderByDescending(u => u.Present && u.Alive).FirstOrDefault();
 
-        // MonstersVisible: the slots of the monsters still standing, slot 0 in bit 7
-        int Visible(SnesAiBattle b) => b.Monsters.Where(u => u.Present && u.Alive).Aggregate(0, (m, u) => m | 0x80 >> Place(b, u));
+        // MonstersVisible: the slots of the monsters still standing, slot 0 in bit 7. One that falls is there until its
+        // reaction is over (CheckMonsterDeath comes after), so a monster always counts itself.
+        int Visible(SnesAiBattle b, SnesAiUnit self) => Up(b, self).Aggregate(0, (m, u) => m | 0x80 >> Place(b, u));
+        IEnumerable<SnesAiUnit> Up(SnesAiBattle b, SnesAiUnit self) => b.Monsters.Where(u => Standing(u) || u == self);
 
         bool Status(SnesAiUnit u, int bits, int mask)
         {
@@ -215,10 +217,10 @@ namespace PrKit.Ff5
                 case 0x03: return p2 < 4 && S(b).Vars[p2] == p3;
                 case 0x04:
                     {
-                        var up = b.Monsters.Where(Standing).ToList();
+                        var up = Up(b, self).ToList();
                         return p2 == 0 ? up.Count == 1 : up.All(u => Snes(u) == Snes(self));
                     }
-                case 0x05: return Is(Visible(b) == p3);
+                case 0x05: return Is(Visible(b, self) == p3);
                 case 0x06: return hit != null && By(Element(hit));
                 case 0x07: return hit != null && By(0);         // the attack's category: no script asks for one
                 case 0x08: return hit != null && Is(Attack(hit) == p2);
@@ -316,8 +318,8 @@ namespace PrKit.Ff5
                             case 0xF3:
                                 {
                                     var (units, all) = Targets(b, self, p1, actor);
-                                    target = units.Count == 0 ? null : all ? units : new List<SnesAiUnit> { units[b.Rng.Next(units.Count)] };
-                                    if (target == null) why.Add($"target {p1:X2}: none");
+                                    if (units.Count == 0) why.Add($"target {p1:X2}: none");      // the one before stands
+                                    else target = all ? units : new List<SnesAiUnit> { units[b.Rng.Next(units.Count)] };
                                     break;
                                 }
                             case 0xF4: if (p1 < 4) { s.Vars[p1] = (byte)p2; why.Add($"var{p1}={p2}"); } break;
@@ -373,7 +375,7 @@ namespace PrKit.Ff5
         // F2: the monsters its operands show, by the PR ability that stages it
         void Show(SnesAiBattle b, SnesAiUnit self, int p1, int p2, Action<int, List<SnesAiUnit>> add, List<string> why)
         {
-            int now = Visible(b), me = Place(b, self);
+            int now = Visible(b, self), me = Place(b, self);
             if (!stage.TryGetValue(self.PrId, out var mine) || !mine.TryGetValue($"{p1:x2}{p2:x2}", out var ways))
             {
                 why.Add($"F2 {p1:X2} {p2:X2}: nothing to show");
@@ -441,7 +443,7 @@ namespace PrKit.Ff5
             // asleep, paralyzed, confused, berserk, controlled, being caught: no reaction
             if (!fallen && (Status(self, 1, 0x78) || Status(self, 2, 0x40) || Status(self, 3, 0xA1))) return null;
             var why = new List<string>();
-            int set = Choose(b, self, script.Reactions, hit, fallen, why);
+            int set = Reacts(b, self, hit, why);
             if (set < 0) return null;
             var plan = new SnesAiPlan();
             var (step, _) = Step(script.Reactions[set][1], 0);
@@ -451,6 +453,10 @@ namespace PrKit.Ff5
             plan.Trace = $"monster {id} {(fallen ? "falls" : "reacts")}: {BitConverter.ToString(step)} | {string.Join(" ", why)}";
             return plan;
         }
+
+        // CheckReactionConditions: the reaction set that holds, or -1
+        internal int Reacts(SnesAiBattle b, SnesAiUnit self, SnesAiHit hit, List<string> why) =>
+            Choose(b, self, scripts[Snes(self)].Reactions, hit, !self.Alive, why);
 
         // the step shows other monsters and no ability of the PR's does that for this one
         bool Reveals(SnesAiUnit self, byte[] step)

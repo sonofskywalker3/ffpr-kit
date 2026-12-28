@@ -68,7 +68,7 @@ namespace PrKit.Ai
         public int Party;                                // PR monster party id
         public int PrMap;                                // the field map the battle started from (PR map id)
         public readonly List<SnesAiUnit> Units = new List<SnesAiUnit>();
-        public readonly Random Rng = new Random();
+        public Random Rng = new Random();
         public readonly Dictionary<string, object> State = new Dictionary<string, object>();   // the dialect's own, per battle
         public int Turns, Counters;
         public IEnumerable<SnesAiUnit> PartyUnits => Units.Where(u => u.Party);
