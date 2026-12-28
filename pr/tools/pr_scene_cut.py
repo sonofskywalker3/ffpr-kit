@@ -16,6 +16,9 @@ one SetPos to where they end (in cells of the room, or from where it stood), and
 puppet that goes nowhere is dropped. Only a walk to a row or a column (MoveTo) that says nothing of the other stays a
 walk, at a run.
 
+Nobody is darkened (HideMob: all but the named ones turn black in 0.7 s) or brought back slowly (RestoreMob): without the
+waits between them the darkening would end last, and the party's leader stayed a black shadow on every map after it.
+
 A menu (Select) takes a given answer: the Select becomes a Nop and the MessageSelection branches right
 after it become a Jump (the first whose comparison holds for that answer: ＝, ≠, ＜...) or Nops; when none holds the
 script falls through, as the game does when no branch matches.
@@ -43,6 +46,7 @@ SHOW = frozenset({
     "RideVehicleNPC",                                                           # an NPC's ride (animation)
     "PlaySE", "StopSE", "SyncSE",                                               # sounds
     "Shake", "Flash", "ColorFade", "ScreenEffect", "FadeOut", "ShowMapTitle", "Blank", "Water",   # screen
+    "HideMob",                                                                  # everybody but these turns into a shadow
 })
 
 
@@ -171,6 +175,8 @@ def cut(sc, answer=0):
         if k in stays:
             ms[k] = stays[k]
             continue
+        if mn == "RestoreMob":                          # at once, as the maps' own scripts call it
+            ms[k] = S.op(mn, label=o.get("label", ""), kind=o["type"])
         if mn not in SHOW:
             continue
         ms[k] = _nop(o)

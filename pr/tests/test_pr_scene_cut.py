@@ -188,6 +188,16 @@ class Cut(unittest.TestCase):
             self.assertEqual(run(sc), want, answer)
             self.assertFalse([o for o in sc["Mnemonics"] if o["mnemonic"] in C.SHOW])     # (nobody in it goes anywhere)
 
+    def test_nobody_stays_a_shadow(self):
+        """HideMob takes time and RestoreMob came after a wait: with the wait gone the darkening ended last."""
+        ops = [S.label("Main"), S.op("HideMob", i=[61], r=[0.7]), S.op("Wait", r=[0.7]), S.op("Msg", s=["K1"]),
+               S.op("RestoreMob", r=[0.7]), S.op("Exit")]
+        S._resolve(ops, 0)
+        sc = {"Mnemonics": ops, "Segments": [{"Label": "Main", "EntryPoint": 0, "Count": len(ops)}], "Name": "t"}
+        C.cut(sc)
+        self.assertEqual([(o["mnemonic"], any(o["operands"]["rValues"])) for o in sc["Mnemonics"] if o["mnemonic"] != "Nop"],
+                         [("RestoreMob", False), ("Exit", False)])
+
     def test_indices_labels_and_segments_stay(self):
         sc = menu_script()
         before = [(o["label"], o["mnemonic"] in C.SHOW) for o in sc["Mnemonics"]]
