@@ -2,7 +2,8 @@
 bag stay). Read from the code itself:
 
   rules: {"scene": FD's number, "code": "bank/address" of the routine that does it, "talk": "bank/address" of the jump the mod put
-         at the end of a talk: its code begins the story when an event switch is on}
+         at the end of a talk: its code begins the story when an event switch is on, "stays": "bank/address" where the scene looks
+         at the event switch that keeps it on the last picture for good (the story ends there: the port goes to the title)}
 
   written()   what the routine writes to the RAM where the story is: chests, event and NPC switches, vehicles, a spell list
   rows()      the event package's rows for that command: the remaster's end roll (ff4_cinematics) first, then the same here.
@@ -49,6 +50,14 @@ def begins(data, address):
     return (word(BEGINS.search(data, to, to + 0x20)[1]) - SWITCHES[0]) * 8 + 7
 
 
+def stays(data, address):
+    """The event switch with which the scene never ends."""
+    at = E.lorom(int(address.replace("/", ""), 16))
+    if data[at] != 0xAD or data[at + 3] != 0x30:                                    # LDA switches / BMI: their bit 7
+        raise ValueError(f"New Game+: no look at a switch at {address}")
+    return (word(data[at + 1:at + 3]) - SWITCHES[0]) * 8 + 7
+
+
 def block(ram, place):
     first, size = place
     return bytes(ram[first + k] for k in range(size)) if first in ram else None
@@ -87,6 +96,9 @@ def rows(rom, ops, rules, party=None, teach=None, own_bits=(), vehicles=()):
                 raise ValueError("New Game+: its routine changes who Cecil is, and nobody says how")
             change = E._op("SysCall", s=[party.turn()], comment="Cecil begins as he began")
             row = {**row, "when": [[turns[0], 0]], "ops": have.get("ops", []) + [change] + more, "else": row}
+        if rules.get("stays"):
+            title = E._op("GoToTitle", comment="The End")
+            row = {**have, "when": [[stays(rom.data, rules["stays"]), 1]], "ops": have.get("ops", []) + [title], "else": row}
         ops[str(pos)] = row
         done += 1
     return done

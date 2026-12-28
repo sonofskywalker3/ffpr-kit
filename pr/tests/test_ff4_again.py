@@ -37,6 +37,13 @@ class NewGamePlus(unittest.TestCase):
         with self.assertRaises(ValueError):
             A.begins(rom(), "00/9001")
 
+    def test_the_switch_it_stays_with(self):
+        d = bytearray(rom())
+        d[0x13 * 0x8000 + 0x2480:0x13 * 0x8000 + 0x2485] = bytes.fromhex("ADF814 3008")
+        self.assertEqual(A.stays(bytes(d), "13/A480"), 0xC7)
+        with self.assertRaises(ValueError):
+            A.stays(bytes(d), "13/A481")
+
 
 if __name__ == "__main__":
     unittest.main()

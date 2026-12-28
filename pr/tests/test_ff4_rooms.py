@@ -17,6 +17,7 @@ import json
 import os
 import sys
 import tempfile
+import types
 import unittest
 
 import numpy as np
@@ -54,6 +55,39 @@ def room_of(lv):
             {"name": "object_type", "value": RW.TO_LAYER}, {"name": "layer", "value": number[to]}]}
         for i, ((x, y), to) in enumerate(sorted(lv.switch[n].items()))]} for n in ("Bottom", "Ground")]
     return RW.Room({"layers": [grid("Bottom"), grid("Ground")]}, {"layers": objects})
+
+
+class LiftedTest(unittest.TestCase):
+    """A way through a wall: the picture stays, a whole tile of it lies over the walker's head."""
+
+    def test_lifted(self):
+        model = types.SimpleNamespace(_open=lambda stack, _solid: {1} if all(ref in ("half", "crown") for ref in stack) else set())
+        for stack, want in ((("wall", 0, 0, 0, 0), ("wall", 0, 0, "wall", 0)), (("floor", 0, "wall", 0, "crown"), ("wall", 0, 0, "wall", "crown")),
+                            (("floor", 0, 0, "wall", 0), None), (("wall", 0, "half", 0, "crown"), None), (("half", 0, 0, 0, 0), None)):
+            self.assertEqual(FR.RoomModel.lifted(model, stack), want or stack)
+
+
+class BlackTest(unittest.TestCase):
+    """Where the SNES shows black, and a mod's pattern in it."""
+
+    def test_redrawn(self):
+        import numpy as np
+        rock = np.full((16, 16, 4), 255, np.uint8)
+        rock[:8, :, :3] = 16                    # (its upper half is the void)
+        pattern, other = rock.copy(), rock.copy()
+        pattern[:8, ::2, :3] = 200
+        other[8:, :, :3] = 100
+        self.assertTrue(FR.redrawn(rock, rock) and FR.redrawn(pattern, rock))
+        self.assertFalse(FR.redrawn(other, rock))
+        self.assertFalse(FR.redrawn(rock, np.zeros_like(rock)))     # (a clear tile has no darkness to fill)
+
+    def test_dark(self):
+        none, rock, shelf = (0, 0), (0, "rock"), (0, "shelf")
+        model = lambda **black: types.SimpleNamespace(  # noqa: E731
+            LAYERS=none, darkness=None, twin=lambda ref: ref, twins_ok=lambda stack: True, flat=lambda ref: ref == "rock",
+            blacks=lambda: collections.Counter({{"none": none, "rock": rock, "shelf": shelf}[k]: n for k, n in black.items()}))
+        for black, want in (({"none": 5, "rock": 3}, none), ({"none": 3, "rock": 3, "shelf": 4}, rock), ({"shelf": 9}, none), ({}, none)):
+            self.assertEqual(FR.RoomModel.dark(model(**black)), want)
 
 
 class LevelsTest(unittest.TestCase):
