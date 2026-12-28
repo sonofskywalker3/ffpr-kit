@@ -50,6 +50,7 @@ namespace PrKit.Ff5
             SysCalls.Register(h, Command, (args, _) => { Answer(args); return 0; });
             Events.SnesEventPrHost.BeforeScript = Scene;
             Events.SnesEventPrHost.AfterEvent = SceneOver;
+            Events.SnesEventPrHost.Walker = () => PartyRecords.Places().Find(who => who != 0);
             SaveSidecars.Add(h, "party", () => Events.SnesEventRunner.State == null ? null : Write(), Read, Fresh);
         }
 

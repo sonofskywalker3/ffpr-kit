@@ -154,6 +154,8 @@ namespace PrKit.Events
             // effect, or a trigger's whose own code writes them before its event)
             public readonly List<(int Bit, bool Set)[]> Sets = new List<(int, bool)[]>();
             public int[] NpcList = Array.Empty<int>();
+            // one of its cases asks for the button ("button"): the player answers it, the cell alone doesn't
+            public bool Button;
         }
         // a quantity the host reads, an operator ("==": any of the values, ">=", "<": the first) and the values
         public sealed class Compare
@@ -265,7 +267,8 @@ namespace PrKit.Events
         public sealed class Pack
         {
             public int Formation, Party = -1, RareParty = -1, Odds;
-            public int Choose(Random rng) => Odds > 0 && RareParty > 0 && rng.Next(256) < Odds ? RareParty : Party;
+            public static bool? Second;     // a test's choice (harness `fights second`): always or never the rarer one; null: the draw
+            public int Choose(Random rng) => Odds > 0 && RareParty > 0 && (Second ?? rng.Next(256) < Odds) ? RareParty : Party;
         }
 
         public string Name = "", Game = "";
@@ -657,6 +660,7 @@ namespace PrKit.Events
                         foreach (var v in nl.EnumerateArray()) l.Add(v.GetInt32());
                         en.NpcList = l.ToArray();
                     }
+                    en.Button = x.Value.TryGetProperty("button", out var bt) && bt.ValueKind == JsonValueKind.True;
                     p.Entries[int.Parse(x.Name)] = en;
                 }
             if (e.TryGetProperty("step_riding", out var sr) && sr.ValueKind == JsonValueKind.Object)
