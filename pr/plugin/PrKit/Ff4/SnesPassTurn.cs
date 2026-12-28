@@ -18,6 +18,7 @@ namespace PrKit.Ff4
     {
         static int command, ability;
         static bool spent;               // a press lasts some frames, and the next fighter's window can be open by then
+        static int seen;                 // the frame the window last ran: a key down since before it opened isn't a press in it
 
         public static string Apply(Harmony h)
         {
@@ -31,14 +32,19 @@ namespace PrKit.Ff4
         {
             try
             {
-                if (spent && MenuKeys.Held(Key.Menu)) return;
-                spent = false;
-                if (!MenuKeys.Pressed(Key.Menu)) return;
+                bool open = UnityEngine.Time.frameCount - seen <= 5, down = MenuKeys.Held(Key.Menu);
+                seen = UnityEngine.Time.frameCount;
+                if (!open || !down) { spent = down; return; }
+                if (spent) return;
+                spent = true;
                 var who = BattleUIManager.Instance?.GetSelectedTarget();
                 var menu = UnityEngine.Object.FindObjectOfType<BattleMenuController>();
-                if (who == null || menu == null || menu.IsPause || menu.IsSpecialHelpPause || menu.IsAuto) return;
-                if (PrKit.Master.Get<Command>(command) is not Command c || PrKit.Master.Get<Ability>(ability) is not Ability a) return;
-                spent = true;
+                var (c, a) = (PrKit.Master.Get<Command>(command), PrKit.Master.Get<Ability>(ability));
+                if (who == null || menu == null || menu.IsPause || menu.IsSpecialHelpPause || menu.IsAuto || c == null || a == null)
+                {
+                    SnesBattle.Tell(() => $"no turn passed: {Harness.Who(who)}, menu {(menu == null ? "none" : $"pause {menu.IsPause} help {menu.IsSpecialHelpPause} auto {menu.IsAuto}")}, command {c?.Id}, ability {a?.Id}");
+                    return;
+                }
                 var self = new Il2CppReferenceArray<BattleUnitData>(1);
                 self[0] = who;
                 var abilities = new Il2CppSystem.Collections.Generic.List<Ability>();
