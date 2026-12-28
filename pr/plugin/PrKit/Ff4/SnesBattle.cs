@@ -16,6 +16,7 @@ namespace PrKit.Ff4
     //   fight             the SNES's own arithmetic for a weapon's hit (SnesFight)
     //   blows             {monster: {"elements", "conditions"}}: what a monster's plain blow carries; "weak", "very_weak": elements a
     //                     blow finds it weak to though its row resists them (SnesFight)
+    //   opposites         the elements that armor against one lays its wearer open to (SnesWards)
     //   sweeps            {ability: {...}}: the attacks on every monster at once
     //   monsters, mixed   how the monsters evade blows and spells; battles whose monsters are put together anew (SnesMonsters)
     //   spells            what spells, attacks, casts and items do, by their records (SnesRecords)
@@ -55,6 +56,7 @@ namespace PrKit.Ff4
                 Part("hit limit", () => SnesHitLimit.Apply(Number("hit_limit")));
                 Part("fight", () => SnesFight.Apply(h, data));
                 Part("spells", () => SnesSpells.Apply(h));
+                Part("wards", () => SnesWards.Apply(h));
                 Part("monsters", () => SnesMonsters.Apply(h));
                 Part("records", () => SnesRecords.Apply(h));
                 Part("swings", () => SnesSwings.Apply(h));

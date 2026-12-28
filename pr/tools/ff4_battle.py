@@ -203,6 +203,16 @@ def spells(port, rows, r, sure, mine, apart=()):
 
 
 WHITE_END = 0x19                                        # the attacks before it go by the caster's will, all others by the wisdom (03/CEB7)
+
+
+def opposites(port):
+    """The elements armor plays against each other, as the remaster's attributes: who is kept from one is weak to the other."""
+    masks = port.mod.data.find(bytes.fromhex("29124A85AAA5A929090A05AA60"))       # 03/9DA8: 12 a bit down, 09 a bit up
+    if masks < 0:
+        raise ValueError("the routine that finds the opposite elements isn't the original's")
+    return [[min(FX.elements(a)), min(FX.elements(b))] for a, b in ((0x01, 0x02), (0x08, 0x10))]
+
+
 HELPS = (0x04, 0x05, 0x06, 0x08, 0x09, 0x0A, 0x13, 0x14)    # Blink, Armor, Shell, Fast, Berserk, Wall, both Lifes: a hit rate of 100 in the remaster
 
 
@@ -406,6 +416,7 @@ def settings(port, rules):
         result["ff4_battle"]["spells"] = out
     if rules.get("evasion"):
         fallible(port)
+        result["ff4_battle"]["opposites"] = opposites(port)
         result["ff4_battle"].update(evasion(port, rows.copies, rules.get("sure_attacks", SURE)))
     port.copies = dict(rows.copies)
     if rules.get("blows"):

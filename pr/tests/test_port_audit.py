@@ -570,6 +570,8 @@ class Walker(Gate):
                          ({251: 1}, {0x1A2: 1}, 1, 131, ["sc_e_0070"]))
         self.assertEqual(walker.judge(None, {"kind": "live", "events": []}, got["c0007"], {}, set())[0], "confirmed")
         self.assertEqual(walker.judge(None, {"kind": "live", "events": []}, ["absent", "seconds 1.0"], {}, set())[0], "harmless")
+        # a door whose script left something standing in it
+        self.assertIn("stays shut", walker.game_shape(["routed map 385: step", "stuck the door at 14,3 stays shut: something stands on 23,11"])["stuck"])
         # a trigger nothing of the port's answered isn't shown to work, even when its event would leave nothing
         self.assertEqual(walker.judge(None, {"kind": "routed", "events": [7], "snes_map": 1}, ["absent"], {7: {}}, set())[0], "confirmed")
 
