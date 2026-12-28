@@ -630,12 +630,13 @@ namespace PrKit.Events
                 Later(vm, ins, w);
                 return row.Scenes.Count > 0 ? Play(vm, ins, row) : null;
             }
-            return ToMap(vm, w, $"SNES {ins.Name} {ins.Addr:X6}", ins.Arg("parent") == 0, () => { Arrive(vm, ins, w); Onstage(vm); });
+            return ToMap(vm, w, $"SNES {ins.Name} {ins.Addr:X6}", ins.Arg("parent") == 0, () => { Arrive(vm, ins, w); Onstage(vm); },
+                OwnRow(vm, ins)?.View ?? 0);
         }
 
         // the PR map change to a package's arrival, once what gathered has played; then arrived() in the new room.
-        // keep: Teleport's world spot stays the one noted before
-        SnesEventWait ToMap(SnesEventVm vm, (int PrMap, int Point, int SnesMap) w, string why, bool keep, Action arrived)
+        // keep: Teleport's world spot stays the one noted before; view: the ViewType the map opens in
+        SnesEventWait ToMap(SnesEventVm vm, (int PrMap, int Point, int SnesMap) w, string why, bool keep, Action arrived, int view = 0)
         {
             int stage = 0, frame = 0, from = -1;
             bool off = false;
@@ -660,7 +661,7 @@ namespace PrKit.Events
                         if (ep == null) return frame > 600;
                         from = FieldMaps.Active?.Revision ?? -1;
                         var ld = new LoadData();
-                        ld.NextMapData(w.PrMap, w.Point, ViewType.Normal);
+                        ld.NextMapData(w.PrMap, w.Point, (ViewType)view);
                         SnesRoomSong.Leaving(w.SnesMap);
                         if (keep) WorldReturn.Keep();
                         ep.EventGotoMap(ld, false, false);
