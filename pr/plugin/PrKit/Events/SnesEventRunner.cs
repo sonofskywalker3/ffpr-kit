@@ -327,11 +327,12 @@ namespace PrKit.Events
 
         // the VM's event bits, words and battle bits in the mod's save: written beside each slot, read back with it, fresh
         // for a new game
+        public const string Sidecar = "snesev";
         public static void Persist(HarmonyLib.Harmony h)
         {
             if (persisted) return;
             persisted = true;
-            SaveSidecars.Add(h, "snesev", () => State?.Serialize(),
+            SaveSidecars.Add(h, Sidecar, () => State?.Serialize(),
                 text =>
                 {
                     WorldReturn.Loaded();

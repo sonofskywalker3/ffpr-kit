@@ -668,7 +668,8 @@ class MapPort:
     def doors(self, m):
         """Every way out of a map as the remaster's doors: its own object there sent where the mod sends it, else a new one. A
         door of the remaster's on no way the mod has goes, unless the original had none there either; one that stands for an
-        event of the original's goes with it."""
+        event of the original's goes with it, and so does one into a room no map of the mod is shown as."""
+        shown = {r[0] for rows in self.place.values() for r in rows}
         sources = [s for (mm, s) in self.copy_for if mm == m] or [None]
         events = {t[:2] for t in self.old.triggers.get(m, ()) if t[2] == "event"} - {t[:2] for t in self.world.triggers.get(m, ())}
         was = {}
@@ -717,7 +718,7 @@ class MapPort:
                 for o in [o for _lay, o, _p, _c in before if id(o) not in used]:
                     at = self.around(m, cell_of(o)[0] - dx, cell_of(o)[1] - dy)
                     tied = any(id(o) in map(id, objs) for objs in theirs.values())
-                    if tied or at in was or at in events:
+                    if tied or at in was or at in events or props(o).get("map_id") not in shown:
                         room.remove(o)
                         self.stats["doors gone"] += 1
                     else:

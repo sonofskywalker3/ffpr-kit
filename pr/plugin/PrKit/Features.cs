@@ -248,6 +248,7 @@ namespace PrKit
                 CommandLists.Start();
                 BattleTally.Start();
                 AnyGear.Start(Harmony);
+                ScanEntries.Start(Harmony);
                 WideNumbers.Start(Harmony);
                 LostFights.Start(Harmony);
             }
