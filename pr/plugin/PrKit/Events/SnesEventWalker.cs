@@ -101,7 +101,7 @@ namespace PrKit.Events
         static bool inFight, stuckSaid, ownFights, steppedOff;
         public static bool OwnFights => ownFights && phase != Phase.Idle && phase != Phase.Done;
         static int dead, heldFights;
-        static float fightSince, namingSince;
+        static float fightSince, namingSince, failing;
         const float NamingPatience = 15f;       // seconds a case's own steps have to type a name
 
         // a battle that knocking the monsters out doesn't end: its battle script holds it (a fight the story decides,
@@ -530,10 +530,15 @@ namespace PrKit.Events
             {
                 if (frames % 30 == 0 && AtTitle()) return;
                 Step();
+                failing = 0;
             }
             catch (Exception e)
             {
-                if (AtTitle()) return;                         // (the field's own windows are gone there: asking them throws)
+                // an event that ends the game takes the field's own windows with it: asking them throws until the title is there
+                if (AtTitle()) return;
+                if (failing == 0) failing = Time.realtimeSinceStartup;
+                if (phase >= Phase.Act && Time.realtimeSinceStartup - failing < 20f) return;
+                failing = 0;
                 result = $"walk error {id} | {e.GetType().Name}: {e.Message} in {phase}";
                 Kit.Warn("[walk] " + e);
                 phase = Phase.Done;

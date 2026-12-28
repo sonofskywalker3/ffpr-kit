@@ -900,6 +900,8 @@ class MapPort:
             for k, part in enumerate(parts):
                 body[1 + k]["operands"]["iValues"][2] = len(main) + len(body)
                 body += [command("Nop", label=f"open_{k}"), *part, command("Exit")]
+            for c in body:
+                c["type"] = 2                                   # what a puppet does: as a main command PlayAnim does nothing
             doc = script_doc(script, main, body)
             doc["SystemFlag"].update(KeepPlayerPuppet=1, KeepBadStatusVisual=1)
             self.script(room, script, doc, row=True)
