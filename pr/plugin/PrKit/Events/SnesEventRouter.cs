@@ -738,7 +738,7 @@ namespace PrKit.Events
             arrivalDue = SnesEventRunner.PlayerCell();
             Settle();
             var h = Here();
-            if (h != null) SnesRoomSong.Entered(h.Value.SnesMap, false);
+            if (Current() is { } room) SnesRoomSong.Entered(room.SnesMap, false);
             else SnesRoomSong.Left();
             if (h == null || h.Value.Room.Entrance <= 0) return;
             int ev = h.Value.Room.Entrance;

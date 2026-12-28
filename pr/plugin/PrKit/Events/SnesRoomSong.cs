@@ -10,7 +10,8 @@ namespace PrKit.Events
     // Room.Song) and leaves it alone when it already plays; with the dialect's KeepSongBit set the song that plays goes on.
     // The PR picks a room's music otherwise: the room's row, and for some rooms a load script that goes by the PR's own
     // story flags, which a mod's story doesn't set. So once the room and that script are done the room's song is put
-    // right. Rooms the VM doesn't own keep the PR's music, unless an event brought the party there: the scene is the mod's.
+    // right. Rooms the VM doesn't own keep the PR's music, unless an event brought the party there (the scene is the mod's) or a
+    // song goes on.
     // A song that is a place's sound (the package's Ambience: birds at night) is the PR's sound on its ambient channel,
     // with no music under it.
     //
@@ -104,7 +105,10 @@ namespace PrKit.Events
         {
             coming = -1;
             var p = SnesEventRunner.Package;
-            if (p == null || !byEvent && !p.Owned.Contains(snesMap)) { Left(); return; }
+            // (a song that goes on does so through the rooms the VM doesn't own too: the escape from Karnak Castle)
+            bool mine = p != null && (byEvent || p.Owned.Contains(snesMap)
+                || GoesOn && current > 0 && p.Maps.TryGetValue(snesMap, out var room) && room.Song >= 0);
+            if (!mine) { Left(); return; }
             if (!GoesOn)
             {
                 current = SongOf(snesMap, out int place);
