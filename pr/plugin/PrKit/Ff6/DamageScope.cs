@@ -42,8 +42,9 @@ namespace PrKit.Ff6
             Hooks.Patch(h, typeof(UnityEngine.Mathf), "Clamp", typeof(DamageScope),
                 prefix: nameof(Clamp_Prefix), args: new[] { typeof(int), typeof(int), typeof(int) });
             Harness.Register("damagescope", _ => $"damagescope: last uncapped {LastUncapped}, roll fixed {LastRollFixed}, " +
-                                                  $"fixed rule {(FixedRoll != null ? "on" : "off")}",
-                "damagescope: the last damage execution's value before the 9999 clamp and whether its variance roll was fixed");
+                                                  $"fixed rule {(FixedRoll != null ? "on" : "off")}; the game's clamp to 0..10 of -5, 5, 15: " +
+                                                  $"{UnityEngine.Mathf.Clamp(-5, 0, 10)} {UnityEngine.Mathf.Clamp(5, 0, 10)} {UnityEngine.Mathf.Clamp(15, 0, 10)}",
+                "damagescope: the last damage execution's value before the 9999 clamp, whether its variance roll was fixed, and the hooked clamp's answers (0 5 10)");
         }
 
         static void Enter(OwnedCharacterData target)
@@ -78,9 +79,14 @@ namespace PrKit.Ff6
             return false;
         }
 
-        public static void Clamp_Prefix(int value, int min, int max)
+        // It clamps itself and never lets the game's own code run: that is 19 bytes with a short jump (value < min) at
+        // byte 2, which the detour sends into the padding, so any clamp below its minimum closed the game (2026-12-28:
+        // a New Game's first map load, FieldController.MapInitialize; Hooks.ShortNativeCode).
+        public static bool Clamp_Prefix(int value, int min, int max, ref int __result)
         {
             if (depth != 0 && min == -9999 && max == 9999) LastUncapped = value;
+            __result = value < min ? min : value > max ? max : value;
+            return false;
         }
     }
 }
