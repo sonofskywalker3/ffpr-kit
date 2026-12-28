@@ -34,7 +34,7 @@ from . import fights, walker
 SECONDS = 420           # real seconds a stop may take in all, its battles counted
 SLOTS = 20              # the save list's slots, used in turn: a leg's save is there until twenty legs later
 DONE = re.compile(r"\[play\] play (done|failed) (\S+) \| (.*?)\s*$")
-ERROR = re.compile(r"\[Error|Exception")
+ERROR = re.compile(r"\[Error|^(?!.*Il2CppInterop\]).*Exception")    # (the loader names methods it leaves alone)
 AWAY = re.compile(r"at (\d+) (-?\d+),(-?\d+)$")
 FAIL = r"play failed|error: (snesev|play|fights|save|fixture)"
 # the run's own ways: events' battles keep their HP, nobody ends one, the party stays on its feet, no random battles
