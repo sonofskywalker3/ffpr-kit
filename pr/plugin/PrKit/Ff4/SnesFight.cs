@@ -170,7 +170,7 @@ namespace PrKit.Ff4
             return c == null ? (null, null) : (In(1), In(2));
         }
 
-        static bool HoldsBow(OwnedCharacterData c) =>
+        internal static bool HoldsBow(OwnedCharacterData c) =>
             c != null && ((Worn(c, 1)?.IsBow == true && Worn(c, 2)?.IsArrow == true) || (Worn(c, 1)?.IsArrow == true && Worn(c, 2)?.IsBow == true));
 
         public static void Fight_Postfix(CalcControllerProvider __instance, ICalcResult __result)

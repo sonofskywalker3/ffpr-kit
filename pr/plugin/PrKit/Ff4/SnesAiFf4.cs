@@ -31,7 +31,7 @@ namespace PrKit.Ff4
         readonly Dictionary<int, int> abilities = new Dictionary<int, int>();   // SNES attack -> PR ability
         readonly Dictionary<int, int> commands = new Dictionary<int, int>();    // SNES command byte -> PR ability
         readonly Dictionary<int, string> lines = new Dictionary<int, string>(); // battle dialog -> message key
-        readonly Dictionary<int, int> charIds = new Dictionary<int, int>();     // PR character status -> SNES character id
+        readonly Dictionary<int, int> charIds = new Dictionary<int, int>();     // SNES member number (the same person has several) -> PR character status
         readonly HashSet<int> runs = new HashSet<int>(), moonMaps = new HashSet<int>(), scenes = new HashSet<int>();
         int sceneOver = -1;
         readonly int[][] status = new int[4][];                                  // status byte, bit -> PR condition (-1)
@@ -141,7 +141,7 @@ namespace PrKit.Ff4
         }
 
         int SnesId(SnesAiUnit u) => monsters.TryGetValue(u.PrId, out var m) ? m.Snes : -1;
-        int CharId(SnesAiUnit u) => charIds.TryGetValue(u.PrId, out var c) ? c : -1;
+        SnesAiUnit Member(List<SnesAiUnit> chars, int number) => charIds.TryGetValue(number, out int id) ? chars.FirstOrDefault(u => u.PrId == id) : null;
 
         bool Status(SnesAiUnit u, int b, int mask)
         {
@@ -182,7 +182,7 @@ namespace PrKit.Ff4
             if (c <= 0x15)
             {
                 if ((code & 0x80) != 0) return new List<SnesAiUnit>();
-                var x = Chars(b).FirstOrDefault(u => CharId(u) == code);
+                var x = Member(Chars(b), code);
                 return x == null ? new List<SnesAiUnit>() : new List<SnesAiUnit> { x };
             }
             switch (c)
@@ -362,7 +362,7 @@ namespace PrKit.Ff4
             }
         }
 
-        // F9: GetAITarget (null: the turn is skipped)
+        // F9: GetAITarget (null: nothing is done instead)
         List<SnesAiUnit> AiTarget(SnesAiBattle b, SnesAiUnit self, int p)
         {
             var chars = Chars(b);
@@ -371,7 +371,7 @@ namespace PrKit.Ff4
             List<SnesAiUnit> One(SnesAiUnit u) => u == null ? null : new List<SnesAiUnit> { u };
             List<SnesAiUnit> NonEmpty(List<SnesAiUnit> l) => l.Count == 0 ? null : l;
             if (p == 0) return null;
-            if (p <= 0x15) return One(chars.FirstOrDefault(u => CharId(u) == p));
+            if (p <= 0x15) return One(Member(chars, p));
             switch (p)
             {
                 case 0x16: return One(self);
@@ -397,7 +397,7 @@ namespace PrKit.Ff4
         }
 
         // a chunk of action bytes -> the plan (ops applied now, as the SNES does at choose time)
-        // false: its target is missing, so the whole turn is off
+        // false: its target is missing, so nothing is done in its place (a counter is off altogether)
         bool Play(SnesAiBattle b, SnesAiUnit self, byte[] chunk, SnesAiPlan plan, List<string> why, bool counter)
         {
             int cmd = -1, attack = -1;
@@ -424,7 +424,7 @@ namespace PrKit.Ff4
                 {
                     target = AiTarget(b, self, p);
                     mask = p == 0x17 ? Foes : p == 0x18 ? Foes - 1 : p == 0x28 ? Party : 0;
-                    if (target == null || target.Count == 0) { skipped = true; why.Add($"target {p:X2}: none, turn skipped"); break; }
+                    if (target == null || target.Count == 0) { skipped = true; why.Add($"target {p:X2}: none, nothing instead"); break; }
                 }
                 else if (x == 0xF1 || x == 0xF2)
                 {
@@ -546,11 +546,7 @@ namespace PrKit.Ff4
             else if (mark == 0xFF) me.Ptr = 0;
             else if (mark == 0xFB) me.ChainRest = me.Ptr = stop + 1;
             else After(act, stop + 1, me);          // FC: the last act of the turn
-            if (!Play(b, self, chunk, plan, why, false) && me.ChainRest >= 0)
-            {
-                After(act, me.ChainRest, me);
-                me.ChainRest = -1;
-            }
+            Play(b, self, chunk, plan, why, false);   // a missing target costs this act only: the chain goes on (03/BB89 leaves its counter $3877 alone)
             if (me.ChainRest < 0 && chunk.LastOrDefault(x => x < 0xC0) is byte last && last > 0 && back.TryGetValue(last, out int usual)) me.Back = usual;
             plan.Again = me.ChainRest >= 0 || me.Back > 0;
             S(b).Chain = plan.Again ? self : null;

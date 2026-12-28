@@ -29,6 +29,18 @@ static class FightChecks
         if (!EqualityComparer<T>.Default.Equals(want, got)) throw new Exception($"{what}: {got}, expected {want}");
     }
 
+    // what the ROM's own routine (03/99xx) gave a character of that level and strength with that gear
+    public static void Arms()
+    {
+        Eq(137, SnesArmsRules.Fists(45, 57, 33), "bare fists");
+        Eq(255, SnesArmsRules.Two(100, 105, 68, 88), "two swords, over the most");
+        Eq(111, SnesArmsRules.Two(25, 30, 53, 62), "two blades: each quarter is cut down first");
+        Eq(41, SnesArmsRules.Bow(60, 10, 47, SnesArmsRules.Handy(1, false)), "a right-handed archer with the bow in the right hand");
+        Eq(51, SnesArmsRules.Bow(60, 10, 47, SnesArmsRules.Handy(1, true)), "in the left hand");
+        Eq(41, SnesArmsRules.Bow(60, 10, 47, SnesArmsRules.Handy(3, true)), "who uses either hand");
+        Eq(26, SnesArmsRules.One(1, 59, 44), "one weapon");
+    }
+
     public static void Moved()
     {
         foreach (int by in new[] { 16, -7 })

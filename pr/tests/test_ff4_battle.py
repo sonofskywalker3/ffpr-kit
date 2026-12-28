@@ -123,6 +123,12 @@ class Vanilla(unittest.TestCase):
         with self.assertRaises(ValueError):
             FB.opposites(self.port)
 
+    def test_fists_add_what_the_rom_adds(self):
+        self.assertEqual(FB.arms(self.port), {"fists": [11], "fist_bonus": 2})
+        self.port.mod.data = self.rom[:0x19C9F] + bytes(9) + self.rom[0x19CA8:]
+        with self.assertRaises(ValueError):
+            FB.arms(self.port)
+
     def test_helping_spells_can_fail(self):
         FB.fallible(self.port)
         self.assertEqual([int(self.port.mm.table("ability").rows[self.port.spell_row(s)]["accuracy_rate"]) for s in FB.HELPS], [50, 66, 66, 50, 50, 75, 75, 80])
@@ -149,6 +155,9 @@ class Vanilla(unittest.TestCase):
         self.assertEqual({int(k) for k in d["species"]}, set(species))
         bosses = {str(self.port.monster_row(m.id)) for m in self.port.van.monsters() if m.props["boss"]}
         self.assertFalse(bosses & set(d["flees"]))
+        # whom a script means by a character's number: Kain is 2, 15 and 20, the paladin 11, Rosa 6 and 16, Edge 18
+        who = ff4_ai.members(self.port)
+        self.assertEqual([who[n] for n in (1, 11, 2, 15, 20, 6, 16, 18)], [1, 13, 2, 2, 2, 3, 3, 11])
 
     def test_monsters_that_come_later(self):
         from ff4_battle_forms import forms

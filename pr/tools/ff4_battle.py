@@ -214,6 +214,26 @@ def opposites(port):
     return [[min(FX.elements(a)), min(FX.elements(b))] for a, b in ((0x01, 0x02), (0x08, 0x10))]
 
 
+def arms(port):
+    """Who fights with his fists, and what they add to twice the level and a quarter of the strength (03/9B0D, 03/9C9F)."""
+    code = port.mod.data
+    asks = code[0x19B0B:0x19B0F]                       # and #$0f, cmp #class
+    if asks[:3] != bytes.fromhex("290FC9"):
+        raise ValueError("the routine that finds the fist fighter isn't the original's")
+    sums = code[0x19C9F:0x19CA8]
+    if sums[:4] == bytes.fromhex("AD65390A") and sums[7] == 0x69:       # lda level, asl, clc, adc strength/4, adc #n
+        bonus = sums[8]
+    elif sums[0] == sums[5] == 0x22:                   # jsl twice the level; clc; jsl adc strength/4, bcc, .., adc #n
+        at = lambda b: (b[2] & 0x7F) << 15 | (int.from_bytes(b[:2], "little") & 0x7FFF)
+        level, more = at(sums[1:4]), at(sums[6:9])
+        if code[level:level + 4] != bytes.fromhex("AD65390A") or code[more:more + 2] != bytes.fromhex("65AA") or code[more + 7] != 0x69:
+            raise ValueError("the fist fighter's attack isn't twice his level, a quarter of his strength and a number")
+        bonus = code[more + 8]
+    else:
+        raise ValueError("the fist fighter's attack isn't the original's sum")
+    return {"fists": [port.job_bits()[asks[3]]], "fist_bonus": bonus}
+
+
 HELPS = (0x04, 0x05, 0x06, 0x08, 0x09, 0x0A, 0x13, 0x14)    # Blink, Armor, Shell, Fast, Berserk, Wall, both Lifes: a hit rate of 100 in the remaster
 
 
@@ -424,6 +444,7 @@ def settings(port, rules):
     if rules.get("evasion"):
         fallible(port)
         result["ff4_battle"]["opposites"] = opposites(port)
+        result["ff4_battle"]["arms"] = arms(port)
         result["ff4_battle"].update(evasion(port, rows.copies, rules.get("sure_attacks", SURE)))
     port.copies = dict(rows.copies)
     if rules.get("blows"):

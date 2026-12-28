@@ -80,7 +80,7 @@ namespace PrKit.Ff4
         }
 
         // CalcDmg: attack and up to half of it more, the two factors, a critical's bonus, less the defence, times the hits,
-        // shared by the targets; at least 1 where a factor isn't 0
+        // shared by the targets; at least 1, however immune (03/CA4C)
         public static int Damage(int attack, int bonus, int defense, int element, int type, int hits, int targets, int limit, Func<int, int, int> roll)
         {
             long hit = attack + roll(0, Math.Min(attack / 2, 255));

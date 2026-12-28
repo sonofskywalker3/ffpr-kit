@@ -25,6 +25,7 @@ ALL_ALLIES, ALL_FOES = 2, 4                  # ranges whose damage isn't shared 
 ITEM_HITS = 8
 BLIND = 1                                    # its bit in the SNES's status bytes
 NOTHING = (19, 0)                            # functions that do nothing
+CERTAIN = 100                                # an ability's rate: no roll
 DRAWS = 46                                   # brings another ability: one of a random group's
 RECOVERY, MAGIC, STATUS, STATUSES, CURE, CURES, ABSORB, ESCAPE, UNIQUE = 1, 3, 9, 10, 11, 12, 13, 16, 23
 OF_BASE, FILLS, ONE_DIGIT, OWN_STATUS, BY_NUMBER, OF_STAT = 33, 34, 36, 38, 49, 42
@@ -182,8 +183,8 @@ class Remaster:
         if rule and (rule.get("boss") and on.boss and not rule.get("least") or rule.get("harmed") and self.level(row, on)[1]
                      or on.actor is None and any(on.kinds & b for b, s in FX.SPECIES.items() if s in rule.get("spares", ()))):
             return 0.0
-        if f[2] == 1:
-            return 1.0
+        if f[2] == 1 and (row.kind == "item" or row.hit >= CERTAIN):
+            return 1.0                          # nothing is rolled for it (SnesSpells.Fixed_Postfix rolls for the others)
         if rule:
             return lands(self.rolls(row, a))[1]
         by, on, several = a.by, a.on, f[0] == STATUSES

@@ -5,8 +5,10 @@ using System.Linq;
 using System.Text.Json;
 using HarmonyLib;
 using Last.Battle;
+using Last.Battle.Function;
 using Last.Data;
 using Last.Defaine;
+using Last.Management;
 using Last.Systems;
 
 namespace PrKit.Ff4
@@ -21,6 +23,7 @@ namespace PrKit.Ff4
     // for the one stands for the others.
     public static class SnesRecords
     {
+        const int OwnShare = 4;
         const int Dead = (int)ConditionType.UnableFight, Undead = 4;                              // of condition.csv and of the species
         const int Weak = 1, HalfOf = 2, Absorbs = 4, VeryWeak = 0x191, Immune = 0x192;            // what a target does with an element
 
@@ -48,6 +51,7 @@ namespace PrKit.Ff4
                 .Add(typeof(CalcControllerProvider), "GetFixedRecoveryStatus", postfix: nameof(Heal_Postfix), args: Type.EmptyTypes, priority: Priority.First + 1)
                 .Add(typeof(CalcControllerProvider), "GetFixedBaseValueRecoveryStatus", postfix: nameof(Heal_Postfix), priority: Priority.First + 1)
                 .Add(typeof(CalcControllerProvider), "GetFixedResultValueRecoveryStatus", postfix: nameof(Heal_Postfix), priority: Priority.First + 1)
+                .Add(typeof(ResultValueFixedHPRecoveryFunction), "Calc", postfix: nameof(Filled_Postfix))
                 .Apply();
             BattleLifecycle.Entered += _ => last.Clear();
             BattleLifecycle.Exited += _ => last.Clear();
@@ -71,7 +75,6 @@ namespace PrKit.Ff4
         // whether this act's number, or its status, is counted here: nobody else changes it then
         internal static bool Counts(CalcControllerProvider calc) => RuleOf(calc) is SnesSpell r && r.Does != SnesSpellKind.None;
         internal static bool Rolls(CalcControllerProvider calc) => RuleOf(calc) != null;
-        internal static bool Raises(CalcControllerProvider calc) => RuleOf(calc)?.Does == SnesSpellKind.Life;
 
         // ---- the two sides -------------------------------------------------------------------------------------------
         // (the calculator's targetCharaData is never filled in FF IV: the unit tells whether a target is of the party)
@@ -174,6 +177,13 @@ namespace PrKit.Ff4
 
         public static void Based_Postfix(CalcControllerProvider __instance, ICalcResult __result) => Count(__instance, __result, Part.Number, false);
         public static void Heal_Postfix(CalcControllerProvider __instance, ICalcResult __result) => Count(__instance, __result, Part.Number, true);
+
+        // a share of the HP, a raise's too, that the function writes into the result itself (its second value is 4)
+        public static void Filled_Postfix(FunctionBase __instance)
+        {
+            if (__instance?.Value2 == OwnShare)
+                Count(BattleControllerManagement.Instance()?.currentProvider?.TryCast<CalcControllerProvider>(), __instance.GetCalcResult(), Part.Number, true);
+        }
 
         // whether the statuses of this act take, or its raise: by the hits its number goes by. null: no rule for it (SnesSpells
         // rolls them)
