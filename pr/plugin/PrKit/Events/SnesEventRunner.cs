@@ -396,7 +396,12 @@ namespace PrKit.Events
         // a timer ran out: its event on the VM, in the SNES map the room stands for now
         static string TimerEvent(string arg)
         {
-            if (!int.TryParse(arg, out int addr)) return $"bad event {arg}";
+            int addr;
+            if (arg.StartsWith("event:"))       // (Ask: by its number)
+            {
+                if (!int.TryParse(arg.Substring(6), out int number) || !Package.Events.TryGetValue(number, out addr)) return $"bad event {arg}";
+            }
+            else if (!int.TryParse(arg, out addr)) return $"bad event {arg}";
             var here = SnesEventRouter.Current();
             var r = Run(addr, here?.SnesMap ?? -1, here?.Pr);
             return r.StartsWith("error") ? r : null;
