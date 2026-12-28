@@ -286,7 +286,7 @@ namespace PrKit.Ff4
             by.Multiplier = Forced("Multiplier", by.Multiplier);
             by.CritRate = Forced("CritRate", by.CritRate);
             int element = Element(hero, right, left, a, t);
-            int type = Type(calc, hero, right, left, a, species);
+            int type = Type(SnesActs.Hero(SnesBattle.UnitOf(t)), hero, right, left, a, species);
             var blow = SnesFightRules.Fight(by, on, element, type, limit, SnesBattle.Dice);
             int damage = blow.Damage;
             if (hero != null) SnesActs.Struck(t, blow.Missed, damage);
@@ -377,10 +377,10 @@ namespace PrKit.Ff4
                  : levels.Overlaps(Immune) ? SnesFightRules.None : levels.Overlaps(Strong) ? SnesFightRules.Half : SnesFightRules.Plain;
         }
 
-        // a weapon against a species (four times), a monster of a species against the armor that wards it off (half)
-        static int Type(CalcControllerProvider calc, OwnedCharacterData hero, Weapon right, Weapon left, CharacterParameterBase a, HashSet<int> species)
+        // a weapon against a species (four times), a monster of a species against the armor that wards it off (half); ally: the target's own
+        // character (the calculator's targetCharaData is never filled in FF IV)
+        static int Type(OwnedCharacterData ally, OwnedCharacterData hero, Weapon right, Weapon left, CharacterParameterBase a, HashSet<int> species)
         {
-            var ally = calc.targetCharaData;
             if (hero != null)
             {
                 if (ally != null) return SnesFightRules.Plain;
