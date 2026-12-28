@@ -896,14 +896,18 @@ class MapPort:
             parts = [[command("Hide")] for _ in who] + [[command("PlayAnim")]]
             body = [command("Nop", label="open"), *(command("SetPuppet", [k, i, 0]) for k, i in enumerate([*who, p["entity_id"]])),
                     command("ExecPuppet"), command("Return")]
-            main = [command("Nop", label="Main"), command("PlaySE", [E.DOOR_SE, 1, 2]), command("Call", [4]), command("Exit")]
+            # As the remaster's, or the door stays shut in the picture (tried in the game one by one): the sound's third value 0, a
+            # command between the call and the exit, and a local variable. That command is the remaster's: map variable 1 is 1.
+            calc = command("Calc", [1, 1], texts=["MapLocalVariable", "←"])
+            main = [command("Nop", label="Main"), command("PlaySE", [E.DOOR_SE, 1, 0]), command("Call", [5]), calc, command("Exit")]
             for k, part in enumerate(parts):
                 body[1 + k]["operands"]["iValues"][2] = len(main) + len(body)
                 body += [command("Nop", label=f"open_{k}"), *part, command("Exit")]
             for c in body:
-                c["type"] = 2                                   # what a puppet does: as a main command PlayAnim does nothing
+                c["type"] = 2                                   # what a puppet does
             doc = script_doc(script, main, body)
             doc["SystemFlag"].update(KeepPlayerPuppet=1, KeepBadStatusVisual=1)
+            doc.update(ScriptLocal=["0"], ScriptLocalValue=[0])
             self.script(room, script, doc, row=True)
             moves(room.doc("tilemap", False), {(x + i, y + k) for i in range(int(o["width"]) // CELL) for k in range(int(o["height"]) // CELL)},
                   swings(self.R, room.group), room)
