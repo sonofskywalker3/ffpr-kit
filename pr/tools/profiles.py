@@ -50,12 +50,18 @@ class Profile:
     # one's ROM as vanilla's, its Siren got Mind Blast's program, and one ability filled its sketches. "specials" stand
     # apart from both (byte 31, C2/3302): without them a monster whose slot has no special in the PR only Fights
     rom_battle_bits = False
+    # the hits of its monsters' special attacks look as the mod's own numbers (CF/37C0) and records (EC/E6E8) say:
+    # port_special_looks.Specials' arguments, {} for both where the original game has them. None: an ability's own
+    special_looks = None
     # what the mod's own battle code does for a spell's special effect byte where it rewrote vanilla's routine: {effect:
     # description} in snes_spell_effects' words ({} when it only moved or kept them all). With "spell_effects" in
     # rom_battle_bits every spell's functions, amounts, statuses, hits and targets then come from its record read this
     # way, and snes_spell_effects.plugin_rules has what the PR has no function for (the plugin's PrKit.Ff6.SpellEffects).
     # None: the vanilla meaning of the bytes, taken piece by piece from the templates (port_spells.effect_fields)
     effect_routines = None
+    # True: the mod's plugin data has port_spells.plugin_rules() under "spell_effects" and its plugin applies them
+    # (PrKit.Ff6.SpellEffects): what a spell does that no row can hold. Without it such a spell is a miss of the port's
+    spell_effect_rules = False
     # the spell slots whose fractions of HP take the target's current HP, when the mod's code has a list and the rest
     # take its max HP; None: all current, as vanilla (read with effect_routines)
     current_hp_fractions = None

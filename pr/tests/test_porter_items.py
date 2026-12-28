@@ -321,6 +321,58 @@ class GroupIds(unittest.TestCase):
         self.assertEqual(PS.fsig(sp.fg, group), [list(PS.PHYSICAL_DAMAGE_FUNC), [9, 23, 0, 0]])
         self.assertEqual(power, "50")
 
+    def test_damage_beside_a_status_effect(self):
+        # vanilla's Overcast and Evil Toot only set statuses; a mod gave them power and kept the effect (2026-12-27)
+        from dataclasses import replace
+        from types import SimpleNamespace
+        import port_misses
+        sp = self.porter({10: {"id": "10"}}, {5: {"id": "5", "group_id": "3"}})
+        sp.profile, sp.rom_bits, sp.mod = SimpleNamespace(fixed_spell_heals={}), set(), None
+        group = sp.function_group([[10, 82, 0, 0]])
+        toot = S.Spell(id=211, name="Evil Toot", targets=0, elements=0, flags1=0, flags2=0, flags3=0, mp=0, power=0, flags4=0,
+                       accuracy=0, effect=0x3B, status=(64, 0, 0, 0))
+        template = {"battle_function_group_id": str(group), "standard_value": "0", "process_prog": "None"}
+        note = replace(toot, power=60)
+        got, power = sp.battle_fields(toot, template, note)
+        self.assertEqual((PS.fsig(sp.fg, got)[0], power), (list(PS.MAGIC_DAMAGE_FUNC), "60"))
+
+        # an effect whose routine nobody described: no guess, a miss the port's gate reports
+        port_misses.REC.reset()
+        label, S.spell_label = S.spell_label, lambda rom, i, name=None: name
+        PS.effect_rules.clear()
+        try:
+            odd = replace(toot, power=60, effect=0x5D)
+            got, power = sp.battle_fields(toot, template, odd)
+            done = dict(template, battle_function_group_id=str(got), standard_value=power)
+            sp.powerless(toot, odd, done)
+            self.assertTrue(any("power 60 with effect $5D" in what for _, what in port_misses.REC.unknown), port_misses.REC.unknown)
+
+            # not when the row gets a program later (Bedevil), or the plugin its amount (Mindblow)
+            port_misses.REC.reset()
+            sp.powerless(toot, odd, dict(done, process_prog="DRAGON"))
+            PS.SpellPorter.rule(odd, amount={"fixed": 500})
+            sp.powerless(toot, odd, done)
+            self.assertFalse(port_misses.REC.unknown)
+        finally:
+            S.spell_label = label
+            PS.effect_rules.clear()
+            port_misses.REC.reset()
+
+    def test_a_power_the_remaster_changed(self):
+        # the dog's attacks: SNES 55 and 66, the remaster's rows 35 (function 78) and 46 (function 3); a mod's 60
+        from dataclasses import replace
+        from types import SimpleNamespace
+        sp = self.porter({10: {"id": "10"}}, {5: {"id": "5", "group_id": "3"}})
+        sp.profile = SimpleNamespace(fixed_spell_heals={})
+        for theirs, sv, func in ((55, "35", [PS.GROUND_DAMAGE, 1, 0, 0]), (66, "46", [3, 1, 0, 0])):
+            group = sp.function_group([func])
+            bite = S.Spell(id=252, name="Takedown", targets=0, elements=0, flags1=0, flags2=0, flags3=0, mp=0, power=theirs,
+                           flags4=0, accuracy=0, effect=0x25, status=(0, 0, 0, 0))
+            template = {"battle_function_group_id": str(group), "standard_value": sv, "process_prog": "None"}
+            self.assertEqual(sp.battle_fields(bite, template, bite), (group, sv))      # the mod left it: the remaster's
+            got, power = sp.battle_fields(bite, template, replace(bite, power=60))
+            self.assertEqual((PS.fsig(sp.fg, got), power), ([list(PS.MAGIC_DAMAGE_FUNC)], "60"))
+
     def test_condition_group_after_another_porters_rows(self):
         sp = self.porter({10: {"id": "10"}}, {5: {"id": "5", "group_id": "3"}})
         self.assertEqual(sp.new_condition_group([14]), 4)                     # no clash: as before (group 4, row 6)

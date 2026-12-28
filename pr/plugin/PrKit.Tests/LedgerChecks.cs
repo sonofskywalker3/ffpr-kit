@@ -78,7 +78,7 @@ static class LedgerChecks
             Kind = "hit", Time = empty.Time, Frame = 900, Battle = 2, Party = 37, Source = "function",
             AtkSide = "P", AtkId = 1, Atk = "Terra, the \"Esper\"", Command = 2, Ability = 81, Power = 21, Accuracy = 100, Hits = 1,
             TgtSide = "E", TgtId = 12, TgtSlot = 0, Tgt = "Guard", Result = "crit", HitType = "Critical", Value = -340, ValueKind = "hp",
-            HpBefore = 500, HpAfter = 160, HpMax = 500, StAdded = "Poison Sleep", Flags = "counter",
+            HpBefore = 500, HpAfter = 160, HpMax = 500, StAdded = "Poison Sleep", Flags = "counter", AtkStats = "lv=30 magic=40", TgtStats = "lv=9 st=Shell+Slow",
         };
         hit.Note("mod_factor", "1.5");
         hit.Note("native", "227");
@@ -95,6 +95,7 @@ static class LedgerChecks
         Eq("160", Cell("tgt_hp_after"), "HP after");
         Eq("Poison Sleep", Cell("st_added"), "statuses added");
         Eq("crit", Cell("result"), "the result");
+        Eq("lv=30 magic=40|lv=9 st=Shell+Slow", Cell("atk_stats") + "|" + Cell("tgt_stats"), "both units' stats");
         Eq("1.5", parsed[fixedColumns], "the declared column's note");
         Eq("", parsed[fixedColumns + 1], "a declared column this row has no note for");
         Eq("native=227; why=a, b", parsed[fixedColumns + 2], "the other notes share the notes cell");
