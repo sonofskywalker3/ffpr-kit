@@ -21,7 +21,7 @@ import prdata as P  # noqa: E402
 import profiles  # noqa: E402
 
 HAVE_DATA = os.path.exists(P.VANILLA_ROM) and os.path.exists(os.path.join(P.MASTER, "ability.csv"))
-BIO_BLAST, FLASH, MEGAHIT, FIRE = 125, 126, 130, 0
+BIO_BLAST, FLASH, MEGAHIT, STORM, FIRE = 125, 126, 130, 84, 0
 IDS = {BIO_BLAST: 9125, FLASH: 9126}
 
 
@@ -77,8 +77,8 @@ class ToolAttacks(unittest.TestCase):
         dance = messages[content["164"]["mes_id_description"]].split(" / ")
         self.assertEqual((len(dance), dance[1]), (4, "Bioblaster"))
 
-    def test_megahit_is_shock_and_no_icon_codes_in_the_text(self):
-        mod, tables, messages = self.port({**IDS, MEGAHIT: 9130})
+    def test_megahit_is_shock_storm_its_own_and_no_icon_codes_in_the_text(self):
+        mod, tables, messages = self.port({**IDS, MEGAHIT: 9130, STORM: 9084})
         self.assertEqual(self.group(tables, port_dances.NATIVE + 2)[0][0], "9130")
         same = ("standard_value", "attribute_id", "renge_id", "battle_effect_asset_id", "battle_function_group_id")
         shock, own = tables["ability"][9130], P.Table("ability")[19]
@@ -88,6 +88,11 @@ class ToolAttacks(unittest.TestCase):
         texts = [messages[content[str(164 + k)]["mes_id_description"]] for k in range(8)]
         self.assertEqual(texts[2].split(" / ")[:2], ["Shock", "Fire"])
         self.assertNotEqual(content["9130"]["mes_id_name"], content["19"]["mes_id_name"])   # a mod may rename the command
+        # Umaro's orb keeps ability 199, the Rages with Storm have the new one
+        storm, orb = tables["ability"][9084], P.Table("ability")[199]
+        self.assertEqual([storm[c] for c in same], [orb[c] for c in same])
+        cast = [r["ability_id"] for r in tables["ability_random_group"]]
+        self.assertEqual((cast.count("199"), cast.count("9084")), (0, 2))
         self.assertFalse([t for t in texts if "<" in t or " /  /" in t or t.endswith("/ ")])
 
     def test_without_ids_the_game_keeps_its_own_step(self):
