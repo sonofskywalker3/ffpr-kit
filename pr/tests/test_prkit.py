@@ -124,6 +124,36 @@ class Registry(unittest.TestCase):
         self.assertEqual(os.path.normcase(g.vanilla), os.path.normcase(os.path.join(PR, "vanilla")))
 
 
+class MessageGroup(unittest.TestCase):
+    """Text is read, written and checked in the group the extract has: Steam's or the Microsoft Store's."""
+
+    def test_text_follows_the_extract(self):
+        for group, folder in [("message", "Message"), ("message_xbox", "MessageXbox")]:
+            with self.subTest(group), tempfile.TemporaryDirectory() as tmp:
+                where = f"Assets/GameAssets/Serial/Data/{folder}"
+                touch(os.path.join(tmp, "vanilla", group, *where.split("/"), "system_en.txt"), "MSG_A\tHello\n")
+                touch(os.path.join(tmp, "vanilla", "master", *data.MASTER_PATH.split("/"), "item.csv"), "id\n1\n")
+                gd = data.GameData("ff1", vanilla=os.path.join(tmp, "vanilla"))
+                self.assertEqual(gd.messages("system"), {"MSG_A": "Hello"})
+                out = os.path.join(tmp, "MyMod")
+                mod = magicite.MagiciteMod(out, gd)
+                mod.text()["MSG_A"] = "Hi"
+                self.assertEqual(mod.write(), {group: 1})
+                self.assertEqual(magicite.validate(out), ([], []))
+                with open(os.path.join(out, group, *where.split("/"), "system_en.txt"), "a", encoding="utf-8") as f:
+                    f.write("no tab here\n")
+                self.assertIn("no tab", "\n".join(magicite.validate(out)[0]))
+
+    def test_bundle_group_names(self):
+        try:
+            import extract
+        except ImportError:
+            self.skipTest("UnityPy isn't installed")
+        self.assertEqual(extract.group_name("x/master_assets_all_" + "0" * 32 + ".bundle"), "master")
+        self.assertEqual(extract.group_name("x/message_xbox_assets_all.bundle"), "message_xbox")
+        self.assertEqual(extract.group_name("x/scene_title_scenes_all.bundle"), "scene_title_scenes_all")
+
+
 @unittest.skipUnless(FF6_DATA.extracted, "FF6's data isn't extracted (kit.py extract ff6)")
 class GameDataAndMagicite(unittest.TestCase):
     def test_tables_text_addresses(self):

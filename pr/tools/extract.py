@@ -4,7 +4,9 @@ asset bundles into Magicite's folder layout:
     <out>/<group>/<container path>          e.g. master/Assets/GameAssets/Serial/Data/Master/item.csv
     <out>/<group>/keys/Export.json          {"keys": [...], "values": [...]} like Magicite's export
 
-<group> is the bundle name before "_assets_all_" (Magicite's group name).
+<group> is the bundle name before "_assets_all_" (Magicite's group name). The Microsoft Store copy's
+names stop at "_assets_all", without Steam's hash, and its text can start with a byte-order mark, which
+is left out (a table's first column would get it in its name).
 
   .venv/Scripts/python tools/extract.py [--game <FF6 PR folder>] [--out vanilla]
   .venv/Scripts/python tools/extract.py --game-id ff5      any Pixel Remaster (tools/prkit/games.py
@@ -21,10 +23,14 @@ import UnityPy
 
 DEFAULT_GAME = r"D:/SteamLibrary/steamapps/common/FINAL FANTASY VI PR"
 BUNDLES = "FINAL FANTASY VI_Data/StreamingAssets/aa/StandaloneWindows64"
+STORE_BUNDLE = "_assets_all.bundle"
+BOM = b"\xef\xbb\xbf"
 
 
 def group_name(bundle_path):
     name = os.path.basename(bundle_path)
+    if name.endswith(STORE_BUNDLE):
+        return name.removesuffix(STORE_BUNDLE)
     return name.split("_assets_all_")[0] if "_assets_all_" in name else os.path.splitext(name)[0]
 
 
@@ -68,6 +74,8 @@ def main():
             data = obj.read()
             raw = data.m_Script
             raw = raw.encode("utf-8", "surrogateescape") if isinstance(raw, str) else bytes(raw)
+            if path.endswith(STORE_BUNDLE):
+                raw = raw.removeprefix(BOM)
             dest = os.path.join(args.out, group, *container.split("/"))
             os.makedirs(os.path.dirname(dest), exist_ok=True)
             with open(dest, "wb") as f:

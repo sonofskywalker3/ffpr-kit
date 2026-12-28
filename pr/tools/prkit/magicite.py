@@ -25,7 +25,7 @@ import json
 import os
 import shutil
 
-from .data import MASTER_PATH, MESSAGE_PATH, Table
+from .data import MASTER_PATH, MESSAGE_PATH, STORE_MESSAGE_PATH, Table
 
 TEXT_EXT = (".csv", ".txt", ".json", ".bytes")
 
@@ -110,8 +110,9 @@ class MagiciteMod:
             if not lines:
                 continue
             body = "".join(f"{k}\t{lines[k]}\r\n" for k in sorted(lines))
-            _write(os.path.join(self.out, "message", *MESSAGE_PATH.split("/"), fname + ".txt"), body.encode("utf-8"))
-            listed.setdefault("message", []).append((fname, f"{MESSAGE_PATH}/{fname}"))
+            group, where = self.data.message_group, self.data.message_path   # (the Store copy's differ)
+            _write(os.path.join(self.out, group, *where.split("/"), fname + ".txt"), body.encode("utf-8"))
+            listed.setdefault(group, []).append((fname, f"{where}/{fname}"))
         for (group, container), (key, content) in sorted(self.assets.items()):
             _write(os.path.join(self.out, group, *container.split("/")), content)
             listed.setdefault(group, []).append((key, os.path.splitext(container)[0]))
@@ -198,7 +199,7 @@ def validate(folder, game_data=None, ignore=()):
             path = os.path.join(gdir, *rel.split("/"))
             if rel.endswith(".csv") and stem.startswith(MASTER_PATH + "/"):
                 _check_csv(game_data, group, key, path, problems, notes)
-            elif rel.endswith(".txt") and stem.startswith(MESSAGE_PATH + "/"):
+            elif rel.endswith(".txt") and stem.startswith((MESSAGE_PATH + "/", STORE_MESSAGE_PATH + "/")):
                 with open(path, encoding="utf-8", errors="replace") as f:
                     for n, line in enumerate(f, 1):
                         if line.strip() and "\t" not in line:

@@ -7,7 +7,9 @@
     names = d.messages("system")              # {"MSG_...": "text"}
 
 Every PR keeps the same layout (Magicite's): master/Assets/GameAssets/Serial/Data/Master/<table>.csv
-and message/Assets/GameAssets/Serial/Data/Message/<file>_<lang>.txt ("key<TAB>text" lines).
+and message/Assets/GameAssets/Serial/Data/Message/<file>_<lang>.txt ("key<TAB>text" lines). A Microsoft
+Store copy has its text in message_xbox/.../MessageXbox instead: GameData.message_group and message_path
+say which one the extract has.
 tools/prdata.py is FF6's older copy of the same reader (kept apart: a mod's generator bundle ships it).
 """
 import csv
@@ -19,6 +21,8 @@ from . import games
 
 MASTER_PATH = "Assets/GameAssets/Serial/Data/Master"
 MESSAGE_PATH = "Assets/GameAssets/Serial/Data/Message"
+STORE_MESSAGE_GROUP = "message_xbox"
+STORE_MESSAGE_PATH = "Assets/GameAssets/Serial/Data/MessageXbox"
 
 
 class Table:
@@ -84,7 +88,10 @@ class GameData:
         self.game = game if isinstance(game, games.Game) else games.get(game)
         self.root = vanilla or self.game.vanilla
         self.master_dir = os.path.join(self.root, "master", *MASTER_PATH.split("/"))
-        self.message_dir = os.path.join(self.root, "message", *MESSAGE_PATH.split("/"))
+        store = (os.path.isdir(os.path.join(self.root, STORE_MESSAGE_GROUP))
+                 and not os.path.isdir(os.path.join(self.root, "message")))
+        self.message_group, self.message_path = (STORE_MESSAGE_GROUP, STORE_MESSAGE_PATH) if store else ("message", MESSAGE_PATH)
+        self.message_dir = os.path.join(self.root, self.message_group, *self.message_path.split("/"))
         self._tables = {}
         self._assets = None
 
