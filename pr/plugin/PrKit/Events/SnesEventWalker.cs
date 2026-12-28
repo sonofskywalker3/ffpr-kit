@@ -382,14 +382,6 @@ namespace PrKit.Events
             }
         }
 
-        // the party on a tilemap cell (the map files' cells), as a warp leaves it
-        internal static void Place(Last.Map.FieldController fc, int x, int y)
-        {
-            var o = SnesEventRunner.Origin(fc);
-            var w = fc.ConvertCellPositionToWorldPosition(new Vector3(x - o.X, y - o.Y, 0));
-            fc.player.transform.position = new Vector3(w.x, w.y, fc.player.transform.position.z);
-        }
-
         static bool Shows(FieldEntity e) => e.gameObject == null || e.gameObject.activeInHierarchy;
 
         // the tilemap cell an object of the field stands on
@@ -407,7 +399,7 @@ namespace PrKit.Events
                 var (key, dx, dy) = sides[walkSide++];
                 if (AskedKey is { } asked && asked != key) continue;
                 if (!SnesEventRunner.Walkable(fc, fc.player, to.X + dx, to.Y + dy)) continue;
-                Place(fc, to.X + dx, to.Y + dy);
+                SnesEventRunner.Place(fc, to.X + dx, to.Y + dy);
                 walkKey = key;
                 return true;
             }
@@ -419,7 +411,7 @@ namespace PrKit.Events
         static FieldEntity stepObject;
         static void Put(Last.Map.FieldController fc, int x, int y)
         {
-            Place(fc, x, y);
+            SnesEventRunner.Place(fc, x, y);
             bool routed = SnesEventRouter.Stepped("placed") ||
                           stepObject != null && !SnesEventRouter.Action_Prefix(stepObject) && SnesEventRunner.Busy;
             lines.Add(routed ? "routed " + SnesEventRouter.LastRoute.Replace(';', ',') : "own nothing answers (placed)");

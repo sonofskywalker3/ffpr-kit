@@ -274,6 +274,14 @@ namespace PrKit.Events
             return sb.ToString().Trim();
         }
 
+        // the party on a tilemap cell (the map files' cells), as a warp leaves it
+        internal static void Place(Last.Map.FieldController fc, int x, int y)
+        {
+            var o = Origin(fc);
+            var w = fc.ConvertCellPositionToWorldPosition(new UnityEngine.Vector3(x - o.X, y - o.Y, 0));
+            fc.player.transform.position = new UnityEngine.Vector3(w.x, w.y, fc.player.transform.position.z);
+        }
+
         // the map range's corner: the game's cells + this = the tilemap's (the map files' and SetPos's)
         internal static (int X, int Y) Origin(Last.Map.FieldController fc)
         {
@@ -554,7 +562,7 @@ namespace PrKit.Events
                         {
                             var fc = FieldMaps.Controller;
                             if (a.Length < 3 || fc?.player == null || Busy) return "error: snesev place <x> <y>: on the field, no event running";
-                            SnesEventWalker.Place(fc, int.Parse(a[1]), int.Parse(a[2]));
+                            Place(fc, int.Parse(a[1]), int.Parse(a[2]));
                             return "positions " + Positions();
                         }
                     case "positions":
