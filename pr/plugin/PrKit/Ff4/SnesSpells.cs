@@ -128,7 +128,7 @@ namespace PrKit.Ff4
             {
                 int type = calc.ability.TypeId;
                 bool command = calc.userCharaData != null && type >= (int)AbilityType.Dark && type != (int)AbilityType.PairSkill;
-                if (command && !SnesMonsters.IsHero(calc.target)) return true;
+                if (type == (int)AbilityType.Fight || command && !SnesMonsters.IsHero(calc.target)) return true;
                 takes ??= command || Takes(calc);
                 __result = (int)(takes == true ? HitType.Hit : HitType.Miss);
                 return false;
