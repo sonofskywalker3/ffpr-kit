@@ -274,6 +274,7 @@ goes round) is ended. The package's row for the command names them, and `PrKit/E
 | `skip` | a scene before shows this command too |
 | `fight` | the command begins with this fight |
 | `ride`, `left` | the party comes with this vehicle; to where it left that world |
+| `view` | of a scene or of a warp with `ride`: 1 opens the map in the airships' view, so the party is in the air at once; without it the game shows the map's arrival point and the take-off first |
 
 The party's room is loaded again when the next command needs it, with everyone where the event had them. Commands that play in the
 party's room use effects of the remaster's that the port parks there out of sight (`Scenes.effects`). The ship's passages, which the

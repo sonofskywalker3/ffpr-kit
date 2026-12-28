@@ -241,6 +241,8 @@ namespace PrKit
             catch (Exception e) { return $"error: {verb}: {(e.InnerException ?? e).Message}"; }
         }
 
+        internal static string Dismount() => VehicleCall("dismount", "GetOffTransportationBackground");
+
         static string Run(string[] a)
         {
             if (a.Length > 0 && a[0] == "saves") return a.Length == 2 ? ModSaves.TakeSaves(a[1]) : "error: fixture saves LIST";
@@ -397,7 +399,7 @@ namespace PrKit
                 {
                     // off a chocobo or ship as an event's "get off the vehicle (no animation or music)" does; looked up by
                     // name: not every game has it
-                    return VehicleCall("dismount", "GetOffTransportationBackground");
+                    return Dismount();
                 }
                 case "mount":
                 {

@@ -97,7 +97,7 @@ namespace PrKit.Events
         static List<int> party, down = new List<int>();
         static int leader;
         static bool keep;
-        static bool inFight, stuckSaid, ownFights;
+        static bool inFight, stuckSaid, ownFights, steppedOff;
         public static bool OwnFights => ownFights && phase != Phase.Idle && phase != Phase.Done;
         static int dead, heldFights;
         static float fightSince, namingSince;
@@ -375,7 +375,7 @@ namespace PrKit.Events
                             }
                         }
                         lines.Clear(); scripts.Clear();
-                        fights = 0; inFight = false; stuckSaid = false; result = ""; dead = 0;
+                        fights = 0; inFight = false; stuckSaid = steppedOff = false; result = ""; dead = 0;
                         Harness.SkipMessages = true;
                         started = Time.realtimeSinceStartup;
                         Go(Phase.Settle);
@@ -575,6 +575,15 @@ namespace PrKit.Events
                         if (waited > 1f && frames % 30 == 0) End();
                         if (waited < (Dead(busy) ? 3f : 30f)) return;
                         if (!Dead(busy)) lines.Add("unsettled " + busy);      // (a dead scene state: the warp below ends it)
+                    }
+                    // it left the party on a vehicle: off it first, as an event's own warp does (from FF IV's airships a room
+                    // never finishes opening, and no case after that one would run)
+                    if (!steppedOff && SnesEventRunner.Host?.Quantity(null, "riding") is int ridden && ridden > 0
+                        && SnesEventRunner.Package?.RideOff.ContainsKey(ridden) == true)
+                    {
+                        steppedOff = true;
+                        lines.Add($"off vehicle {ridden}: {HarnessFixture.Dismount()}");
+                        return;
                     }
                     Restore();
                     before = target == "enter" ? Take() : null;
