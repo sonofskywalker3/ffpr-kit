@@ -182,10 +182,11 @@ namespace PrKit.Ff4
         public static void Heal_Postfix(CalcControllerProvider __instance, ICalcResult __result) => Count(__instance, __result, Part.Number, true);
 
         // a share of the HP, a raise's too, that the function writes into the result itself (its second value is 4)
+        // (calcResult: GetCalcResult only gives out a copy)
         public static void Filled_Postfix(FunctionBase __instance)
         {
             if (__instance?.Value2 == OwnShare)
-                Count(BattleControllerManagement.Instance()?.currentProvider?.TryCast<CalcControllerProvider>(), __instance.GetCalcResult(), Part.Number, true);
+                Count(BattleControllerManagement.Instance()?.currentProvider?.TryCast<CalcControllerProvider>(), __instance.calcResult, Part.Number, true);
         }
 
         // whether the statuses of this act take, or its raise: by the hits its number goes by. null: no rule for it (SnesSpells
