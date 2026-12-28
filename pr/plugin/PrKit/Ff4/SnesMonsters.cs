@@ -109,7 +109,7 @@ namespace PrKit.Ff4
             int landed = Math.Max(1, result.GetHitCount()), left = landed, evaded = 0, less = 0;
             if (Of(calc.target) is Monster m)
             {
-                left = Left(calc, m, landed, out evaded);
+                left = Left(calc, landed, out evaded);
                 if (calc.userCharaData == null && SnesSpells.Plain) less = calc.target.ConfirmedAbilityDefense();    // from a monster too
             }
             if (evaded > 0 || (result.GetHitCount() > 0 && (less > 0 || (long)Math.Abs(value) * Shares(calc) > SnesFightRules.MostTogether)))
@@ -132,19 +132,15 @@ namespace PrKit.Ff4
             if (most != value) result.SetValue(most);
         }
 
-        // a status: the game only says that it took, so the hits behind it are rolled again, one of them sure
+        // an item's status on a monster: the game only says that it took, so the hits behind it are rolled again, one of them sure
         public static void Status_Postfix(CalcControllerProvider __instance, ICalcResult __result)
         {
             try
             {
                 if (__result == null || SnesForms.Untouched(__instance, __result) || __result.GetHitType() == HitType.Miss || Of(__instance.target) is not Monster m || m.MagicTimes == 0) return;
-                var a = __instance.attack;
-                if (a == null) return;
-                bool item = __instance.item != null, monster = __instance.userCharaData == null;
-                int stat = monster ? a.ConfirmedMagic() : __instance.ability?.TypeId == 1 ? a.ConfirmedSpirit() : a.ConfirmedIntelligence();
-                int rate = Math.Min(255, (__instance.ability?.AccuracyRate ?? Always) + stat / 2);
-                int landed = item ? 8 : oneTry.Contains(__instance.ability?.Id ?? 0) ? 1 : Math.Max(1, SnesFightRules.Hits(rate, stat / 4 + 1, SnesBattle.Dice));
-                int left = Left(__instance, m, landed, out int evaded);
+                if (__instance.attack == null || (__instance.item == null && SnesSpells.Statuses)) return;          // a spell's are rolled there, evasion and all
+                const int landed = 8;                                                // an item tries so often
+                int left = Left(__instance, landed, out int evaded);
                 SnesBattle.Tell(() => $"{Harness.Who(SnesBattle.UnitOf(__instance.target))} evades {evaded} of {landed} (status, ability {__instance.ability?.Id ?? 0}){(left == 0 ? ": a miss" : "")}");
                 if (left == 0) Miss(__result);
             }
@@ -157,22 +153,30 @@ namespace PrKit.Ff4
             result.SetValue(0);
         }
 
-        // the hits of a spell that are left (03/D0A9-D152)
-        static int Left(CalcControllerProvider calc, Monster m, int landed, out int evaded)
+        // The hits of a spell that are left (03/D0A9-D152). The party evades nothing of its own.
+        internal static int Left(CalcControllerProvider calc, int landed, out int evaded)
         {
+            evaded = 0;
             var t = calc.target;
-            int ability = calc.ability?.Id ?? 0, times = m.MagicTimes, rate = m.MagicRate;
-            if (m.Boss && bossOnce.Contains(ability)) { evaded = landed - 1; return 1; }
+            var m = Of(t);
+            bool hero = m == null && IsHero(t);
+            if (m == null && (!hero || calc.userCharaData != null)) return landed;
+            int ability = calc.ability?.Id ?? 0, times = m?.MagicTimes ?? t.ConfirmedMagicDefenseCount(), rate = m?.MagicRate ?? t.ConfirmedAbilityEvasionRate(false);
+            if (m?.Boss == true && bossOnce.Contains(ability)) { evaded = Math.Max(0, landed - 1); return 1; }
             var has = SnesFight.Statuses(t);
             if (has.Contains((int)ConditionType.Blind)) rate /= 2;
             if (SnesRanks.First(calc.attack, calc.isUserLeader)) rate = (rate * 5 / 4) & 0xFF;       // the caster's place, not the monster's
             if (times > 0 && oneTry.Contains(ability)) times = 1;
             if (has.Contains(SnesFight.Frog) || has.Contains(SnesFight.Focus)) times = 0;
-            if (t.ConfirmedAbilityDefense() >= Unhurt) times = rate = Always;
+            if (!hero && t.ConfirmedAbilityDefense() >= Unhurt) times = rate = Always;
             evaded = SnesFightRules.Hits(rate, times, SnesBattle.Dice);
             int left = landed - evaded;
             return left > 0 ? left : calc.item == null && sure.Contains(ability) ? 1 : 0;
         }
+
+        internal static bool IsHero(CharacterParameterBase p) => SnesBattle.UnitOf(p) is BattleUnitData u && u.TryCast<BattleEnemyData>() == null;
+
+        internal static bool OneTry(int ability) => oneTry.Contains(ability);
 
         // by how many the game divided the damage: not where the spell always strikes all (range 2 and 4)
         internal static int Shares(CalcControllerProvider calc) => calc.ability?.BattleRengeId is 2 or 4 ? 1 : Math.Max(1, calc.numTarget);
