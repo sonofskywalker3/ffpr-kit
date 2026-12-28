@@ -20,6 +20,7 @@ import os
 import re
 from dataclasses import dataclass
 
+import ff4_battle as FB
 import ff4_effects as FX
 import ff4_idmap as M4
 import ff4snes as F4
@@ -737,7 +738,7 @@ class WholePort(Port):
         flags = {}
         for r in self.gd.table("monster_flag_group"):
             flags.setdefault(int(r["group_id"]), set()).add(int(r["monster_flag_id"]))
-        bosses, flying = self.always_fail_on_bosses(), self.flying()
+        bosses, flying, evades = self.always_fail_on_bosses(), self.flying(), FB.rates_loaded(self.mod.data)
         scan = [s for s in self.spell_specs if self.spell_records[s].props["effect"] == SCAN]
         shy = bool(scan) and all(self.spell_records[s].props["boss"] for s in scan)
         names = 0
@@ -766,8 +767,9 @@ class WholePort(Port):
                 raise F4.LayoutError(f"monster {m.id} {m.name!r} drops {m.drops}: an item the mod's table doesn't tell")
             vals = {"lv": p["level"], "hp": p["hp"], "mp": p["hp"] >> 4, "exp": m.exp, "gill": m.gp, "boss": int(boss),
                     "attack_count": m.attack[0], "accuracy_rate": m.attack[1], "attack": m.attack[2],
-                    "dodge_times": m.defense[0], "evasion_rate": m.defense[1], "defense": m.defense[2],
-                    "ability_defense_rate": m.magic_defense[0], "magic_evasion_rate": m.magic_defense[1], "ability_defense": m.magic_defense[2],
+                    "dodge_times": m.defense[0], "evasion_rate": m.defense[1] * evades[0], "defense": m.defense[2],
+                    "ability_defense_rate": m.magic_defense[0], "magic_evasion_rate": m.magic_defense[1] * evades[1],
+                    "ability_defense": m.magic_defense[2],
                     "agility": m.speed[0], **dict.fromkeys(("magic", "intelligence", "spirit"), p["magicAttack"]),
                     "species": self.species_mask(p["creatureType"]), "drop_rate": self.DROP_RATES[m.drop_rate],
                     "resistance_attribute": self.attribute_group(*self.monster_weak(m)) if self.monster_weak(m) else 0,
@@ -818,11 +820,12 @@ class WholePort(Port):
 
     def members(self, f):
         """[{n, slot, type, egg, hidden}] of a formation's monsters in the ROM's order (battle/init.asm)."""
-        raw, out = f["raw"], []
+        raw, out, egg = f["raw"], [], {}
         for t in range(3):
             slot, count = raw[f"monster{t + 1}"], raw[f"monster{t + 1}Count"]
             if slot != 0xFF:
-                out += [{"slot": slot, "type": t, "egg": raw[f"monster{t + 1}Egg"]} for _ in range(count)]
+                egg.setdefault(slot, raw[f"monster{t + 1}Egg"])         # a monster named twice is one kind, the first
+                out += [{"slot": slot, "type": t, "egg": egg[slot]} for _ in range(count)]
         hide = raw["hiddenMonsters"]
         for n, m in enumerate(out):
             m["n"] = n

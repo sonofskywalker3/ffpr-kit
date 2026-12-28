@@ -1106,7 +1106,7 @@ namespace PrKit.Events
                             try
                             {
                                 var end = BattlePlugManager.Instance()?.BattleEndJugment?.GetEndJugment().ToString();
-                                if (end == "Lose") { lost = true; w.Value = 1; }
+                                if (end == "Lose" || LostFights.Lost) { lost = true; w.Value = 1; }
                             }
                             catch (Exception) { }
                             if (TestBattles && frame % 30 == 1) Harness.TestBattleTurn();
