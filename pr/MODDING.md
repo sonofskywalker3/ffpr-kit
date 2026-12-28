@@ -1303,13 +1303,14 @@ every PR):
 
 - `Hooks.Patch` refuses methods whose machine code is tiny (empty, a jump, a ret within 6 bytes):
   the linker folds identical functions, so hooking one hooks many, and reading the wrong object's
-  fields closes the game. Hook the method that does the work. It also refuses a postfix-only hook (and warns about
-  one with a prefix) on a short method with a short jump inside it (`[patch] X not patched: its native code is N
+  fields closes the game. Hook the method that does the work. It also refuses a hook that can't skip the game's code (postfix
+  only, or a prefix that returns no bool), and warns about any other, on a short method with a short jump inside it (`[patch] X not patched: its native code is N
   bytes with a short jump ...`): the detour moves the method's first instructions, the moved jump lands in the
   padding, and the game's own call closes the game (an int3; BNW 2026-11-21: `BattleUtility.GetBattleModeByConfigValue`
   = xor / test / je / mov / cmp / cmove / ret, 17 bytes). A short method without a jump is fine
   (`ColosseumInfomationData.IsRewardNameUnknown`: cmp / sete / ret). Don't hook such a method; set the value it
-  feeds instead. To look: `dump.cs`'s Offset for the method, then its bytes in GameAssembly.dll.
+  feeds instead, or do its whole work in a prefix that always returns false (`DamageScope.Clamp_Prefix`: a void prefix
+  there closed the game at a clamp below its minimum, 2026-12-28). To look: `dump.cs`'s Offset for the method, then its bytes in GameAssembly.dll.
 - Check the instance before touching it: `if (!Hooks.IsA<T>(__instance)) return;`.
 - Harmony can't patch `MasterManager`'s generic methods. Read data with `Master.Get<T>(id)` /
   `Master.All<T>()`, text with `GameText.Get/Set`.
@@ -1674,6 +1675,12 @@ by its graphics pointer, not its pixels) for an input with no graphics.
   group lists past slot 1 up (or down) to one per equipped item granting it, through the game's own
   `AddAbility/RemoveAbility(ref character, id)`. `Has(character, id)` is the check to use. BNW (HP/MP
   percentages left to `SnesEquipmentMax`), T-Edition and BC apply it; WC's items have none.
+- **No criticals on one's own side** (2026-12-28): `PrKit/Ff6/OwnSideCriticals.cs`, on where a mod calls
+  `OwnSideCriticals.Apply(harmony, tag, on)`. The SNES's 1-in-32 roll is only for a target on the other side (C2/33FC,
+  the same in the ROMs of BNW, WC's base, Beyond Chaos and T-Edition); the PR rolls for any target, so a strike on an
+  ally could double. For such a strike the attacker's critical rate reads 0 inside `PhysicalExecution`. A weapon that
+  pays MP for its critical still doubles on an ally, as on the SNES. Harness: `critrate <0-100> [every-side]|game` sets
+  every strike's rate for a test (`every-side`: without this rule).
 - **Suplex and the monsters that can't be suplexed** (2026-11-20): `PrKit/Ff6/SnesSuplex.cs` with a per-mod
   `SnesSuplexMod` (its list of PR monster ids, its Suplex ability, `Enabled`): the SNES's monster byte $13 bit 2
   makes Suplex miss; the PR's Suplex (ability 134, function 2) never misses for it. `BattleFunction2.HitCalc`'s

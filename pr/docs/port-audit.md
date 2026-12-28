@@ -33,6 +33,7 @@ no high finding.
 | `columns` | fixed FF VI ports | a spell, monster, item, weapon or armor row that kept its template's value where the mod's ROM record differs; which column follows which byte is learned from the vanilla game |
 | `effects` (`ff6.spell_effects`) | fixed FF VI ports whose profile names its effect routines | a spell whose ability row, with the plugin's rule for it, does something else than the mod's battle code does with its ROM record; a menu or Reflect bit that disagrees; a plugin rule that isn't the ROM's |
 | `damage` (`ff6.damage`) | FF VI ports with the mod's ROM | an attack whose damage or healing isn't what the mod's own battle code makes of it: the ROM's code is run for both ([rom-judge.md](rom-judge.md)). It needs no word from the mod, so it also finds what `effects`' tables have wrong |
+| `damage` (`ff5.damage`) | FF V ports with the seed's ROM and the plain game's | a weapon, piece of armor, monster, spell, item or job command that fights otherwise than on the seed's ROM: numbers, strikes, hit chances, statuses, stats |
 | `native` | event-VM ports | a scene, reward or trigger of the remaster's that still runs beside the mod's events |
 | `rooms` | event-VM ports | an SNES map the player can get to that no PR room stands for; a warp with no arrival, or one on another cell; a PR door that leads elsewhere than its SNES exit |
 | `rewards` | event-VM ports | a reward slot nothing gives, or that two things give |

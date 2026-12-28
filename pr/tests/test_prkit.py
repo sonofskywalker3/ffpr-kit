@@ -164,8 +164,9 @@ OLD_README_BNW = """Brave New World 3.0 for FINAL FANTASY VI Pixel Remaster
 =======================================================
 
 Needs, installed in the game folder first (once):
-  - BepInEx 6 for Unity IL2CPP games, x64 (a bleeding-edge build: builds.bepinex.dev;
-    made with 6.0.0-be.697)
+  - BepInEx 6 for Unity IL2CPP games, the win-x64 build, on Steam Deck and Linux too: the game is
+    a Windows program there as well, and the linux-x64 build can't load into it. Made with
+    6.0.0-be.697: https://builds.bepinex.dev/projects/bepinex_be/697/BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.697%2B5362580.zip
   - Magicite, the Pixel Remaster mod loader
 Then extract this zip into the game folder (the one with FINAL FANTASY VI.exe), keeping its
 folders. Remove the mod again by deleting BepInEx/plugins/BraveNewWorld and
@@ -505,6 +506,16 @@ class HookAudit(unittest.TestCase):
         self.assertTrue(any("Raw.cs" in f and "shared with 1 other classes' methods: Unit.set_Evasion" in f
                             and "nothing checks a raw hook" in f for f in findings), findings)
         self.assertTrue(any("Guarded.cs" in f and "Menu.Tiny" in f and "the hook is off" in f for f in findings), findings)
+
+    def test_short_code_needs_a_prefix_that_skips(self):
+        code = bytearray(self.code())
+        code[0x40:0x40 + 40] = bytes.fromhex("3bca7c0c413bc8410f4fc88bc1c3") .ljust(16, b"\x90") + b"\x8b\xc2\xc3" + b"\xcc" * 21
+        self.code = lambda: bytes(code)                          # Menu.Long: Mathf.Clamp(int)'s shape, jl to byte 16
+        for prefix, body, want in (("prefix: nameof(Pre)", "static bool Pre() => false;", 0), ("prefix: \"Pre\"", "static void Pre() { }", 1),
+                                   ("postfix: nameof(Pre)", "static bool Pre() => false;", 1)):
+            _, findings = self.run_audit({"S.cs": "using Game.UI;\nclass S { static void P(Harmony h) {\n"
+                                          f"  Hooks.Patch(h, typeof(Menu), \"Long\", typeof(S),\n    {prefix}); }}\n  {body} }}\n"})
+            self.assertEqual(len(findings), want, (prefix, body, findings))
 
     def test_skips_without_game_files(self):
         import hook_audit as A

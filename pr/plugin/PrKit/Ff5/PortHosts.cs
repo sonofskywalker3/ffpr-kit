@@ -8,7 +8,8 @@ namespace PrKit
     public sealed partial class FeatureHost
     {
         // The menu's Jobs and Abilities by the released jobs, and FF V's SNES ATB for an installed port that names it in
-        // its combat.json (one plugin hooks it per process), the battles and endings of its own, and its job rule
+        // its combat.json (one plugin hooks it per process), the battles and endings of its own, its job
+        // rule and what its weapons do otherwise
         partial void StartGameHosts()
         {
             Ff5.JobMenu.Enable(Harmony);
@@ -21,6 +22,7 @@ namespace PrKit
             Ff5.EndingCards.Enable(Harmony);
             Ff5.OneEachJobs.Start(Harmony);
             Ff5.AirshipForms.Enable(Harmony);
+            Ff5.WeaponRules.Start(Harmony);
         }
 
         partial void RegisterGameRewards() => PortRewards.Install = Ff5.BattleRewards.Apply;
