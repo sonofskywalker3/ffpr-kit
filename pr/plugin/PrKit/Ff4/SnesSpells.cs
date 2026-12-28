@@ -23,12 +23,14 @@ namespace PrKit.Ff4
     //   * a status is tried as often as a spell hits (mind / 4 + 1; once where the attack says so, "one_try"), and evaded as
     //     often as the target may; the game tries and evades once (AddConditionExection). Several statuses share one roll.
     //     What a command puts on one's own side (a guard, a hiding) isn't rolled at all, however blind its user.
-    //   * a raise can fail in the same way (one try): nobody gets up. The game never rolls for it.
+    //   * a raise can fail in the same way (one try): nobody gets up. The game never rolls for it, nor for a status its
+    //     function calls certain (value 2 is 1: every helping one). Both are rolled where the ability's rate is under 100.
     //   * who evades a quarter better is told by the caster's place, not the target's (03/D0B9), and some attacks of monsters
     //     always land once (SnesMonsters.Left).
     public static class SnesSpells
     {
         const int MostMore = 255, Percent = 98, Never = 1000, Most = 255;
+        const int Certain = 100;                         // an ability's rate, and a function's second value of 1: never rolled
         const int TypeColumn = 4;                        // ability.csv: id, sort_id, ability_lv, ability_group_id, type_id
 
         static bool inside;                              // the game counts a spell
@@ -36,6 +38,7 @@ namespace PrKit.Ff4
         static Ability pair;
         static CalcControllerProvider status;            // the game counts a status, and whether it takes
         static bool? takes;
+        static FunctionBase certain;                     // a status or a raise the game doesn't roll for is being counted
         static readonly HashSet<IntPtr> down = new HashSet<IntPtr>();       // whom a raise has just failed
 
         // the last spell counted was a plain one: power, dice and defence, not a value of its own
@@ -59,7 +62,9 @@ namespace PrKit.Ff4
                 .Add(calc, "GetAddConditionStatus", prefix: nameof(Status_Prefix), postfix: nameof(Status_Postfix), priority: Priority.First,
                      args: new[] { typeof(Il2CppInterop.Runtime.InteropTypes.Arrays.Il2CppStructArray<int>) })
                 .Add(typeof(ClacExecuteFF4), "AddConditionExection", prefix: nameof(Takes_Prefix))
-                .Add(calc, "GetRecoveryCondition", postfix: nameof(Raise_Postfix))
+                .Add(typeof(AddConditionFunction), "Calc", prefix: nameof(Certain_Prefix), postfix: nameof(Certain_Postfix))
+                .Add(typeof(RecoveryConditionFunction), "Calc", prefix: nameof(Raise_Prefix), postfix: nameof(Certain_Postfix))
+                .Add(calc, "GetFixedStatus", postfix: nameof(Fixed_Postfix))
                 .Add(calc, "GetFixedResultValueRecoveryStatus", postfix: nameof(Raised_Postfix))
                 .Add(typeof(RecoveryConditionFunction), "UpdateParameter", prefix: nameof(Stays_Prefix))
                 .Apply();
@@ -143,19 +148,25 @@ namespace PrKit.Ff4
             catch (Exception e) { Hooks.WarnOnce("ff4 statuses", e); return true; }
         }
 
-        public static void Raise_Postfix(CalcControllerProvider __instance, int conditionId, ICalcResult __result)
+        public static void Certain_Prefix(FunctionBase __instance) => certain = __instance.Value2 == 1 ? __instance : null;
+        public static void Raise_Prefix(FunctionBase __instance) => certain = __instance.Value1 == (int)ConditionType.UnableFight ? __instance : null;
+        public static void Certain_Postfix() => certain = null;
+
+        public static void Fixed_Postfix(CalcControllerProvider __instance, HitType hitType, ICalcResult __result)
         {
+            if (certain == null || hitType == HitType.Miss || __result == null) return;
             var calc = __instance;
             try
             {
-                if (conditionId != (int)ConditionType.UnableFight || __result == null || __result.GetHitType() == HitType.Miss) return;
                 if (calc.ability == null || calc.item != null || calc.attack == null || SnesBattle.UnitOf(calc.target) == null) return;
-                down.Remove(calc.target.Pointer);
-                if (calc.ability.TypeId >= (int)AbilityType.Dark || Takes(calc)) return;
+                bool raise = certain.TryCast<RecoveryConditionFunction>() != null;
+                if (raise) down.Remove(calc.target.Pointer);
+                if (calc.ability.TypeId >= (int)AbilityType.Dark || calc.ability.AccuracyRate >= Certain) return;
+                if (raise ? certain.overrideFunctionToUndead || Takes(calc) : Takes(calc)) return;
                 SnesMonsters.Miss(__result);
-                down.Add(calc.target.Pointer);
+                if (raise) down.Add(calc.target.Pointer);
             }
-            catch (Exception e) { Hooks.WarnOnce("ff4 raise", e); }
+            catch (Exception e) { Hooks.WarnOnce("ff4 certain", e); }
         }
 
         // the game takes the condition away whatever came of it

@@ -264,13 +264,19 @@ def package(mod, van, idm, line_key, chars=None, port=None, species=None):
     return {"version": 1, "game": "ff4", "dialect": dialect}, changed
 
 
+def members(porter):
+    """{member number: PR character}: whom a script means by a character (the low five bits of their record's first byte,
+    which a member who comes back has anew: Kain is 2, then 15; ff4_party)."""
+    return porter.party_members().characters() if porter is not None else {}
+
+
 def port(mod, van, idm, mm, name, log=print, porter=None):
     """The AI step of port_ff4 (before the Magicite folder is written): the shim script and its master row, the changed
     monsters on it. Returns the snes_ai.json dict (written beside the port after: port_ff4.run)."""
     import ff4_battle as FB
     import port_ff4 as PF
     pkg, changed = package(mod, van, idm, lambda n: PF.dialogue_key(name, ("battle", n)),
-                           chars={idm.character(k): k + 1 for k in range(F4.CHAR_COUNT) if idm.character(k) is not None},
+                           chars=members(porter),
                            port=porter, species=porter and FB.species_of_bits(porter))
     pkg["dialect"]["moon_maps"] = moon_maps()
     mm.asset("monster_ai", f"{AI_PATH}/{SHIM_NAME}.json",

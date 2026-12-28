@@ -184,6 +184,9 @@ class Game:
         syms = self.symbols("itemNames")
         prices = self.img.read("itemProperties")
         equip = self.img.read("weaponArmorProperties")
+        if self.data[0x19AB2:0x19AB5] == b"\xB1\x82\x29":     # 03/9AB4 and #: how much of the byte is magic evasion (a hack's flags may share it)
+            for e in equip:
+                e["magicDefensePct"] &= self.data[0x19AB5]
         use = self.img.read("itemConsumable")
         power = self.img.read("weaponSpellPower")
         # a bit for each of the 16 class numbers (menu/equip.asm CheckClassEquip); the asset list stops at vanilla's 14
