@@ -30,6 +30,7 @@ class Job:
     a: int = 0
     x: int = 0
     y: int = 0
+    p: int = 0x30                                # the status register: 0x30 for short A, X and Y, 0x20 for short A alone
     far: bool = False
     stop: tuple = ()                             # addresses that end the run, besides the routine's return
     steps: int = 400000
@@ -66,7 +67,7 @@ class Rom:
              "stubs": {f"{a:X}": what for a, what in self.stubs.items()}, "watch": [f"{a:X}" for a in watch],
              "capture": {f"{a:X}": [[f"{b:X}", n] for b, n in reads] for a, reads in (capture or {}).items()},
              "jobs": [{"entry": f"{j.entry:X}", "far": j.far, "ram": _ram(j.ram), "random": list(j.random), "steps": j.steps, "trace": j.trace, "stop": [f"{a:X}" for a in j.stop],
-                       "regs": {"a": j.a, "x": j.x, "y": j.y}, "read": [[f"{a:X}", n] for a, n in j.read]} for j in jobs]}
+                       "regs": {"a": j.a, "x": j.x, "y": j.y, "p": j.p}, "read": [[f"{a:X}", n] for a, n in j.read]} for j in jobs]}
         if self.random_table:
             q["random"] = {"at": f"{self.random_table[0]:X}", "length": self.random_table[1]}
         with tempfile.TemporaryDirectory() as tmp:

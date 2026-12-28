@@ -118,7 +118,7 @@ namespace PrKit.Ff4
             return has;
         }
 
-        static HashSet<int> Set(Il2CppSystem.Collections.Generic.List<int> list)
+        internal static HashSet<int> Set(Il2CppSystem.Collections.Generic.List<int> list)
         {
             var s = new HashSet<int>();
             if (list != null) foreach (int i in list) s.Add(i);

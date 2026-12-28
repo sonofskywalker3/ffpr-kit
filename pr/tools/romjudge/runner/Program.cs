@@ -14,9 +14,10 @@ namespace JudgeRun
     // The request (tools/romjudge/run.py writes it; every address is a hex string, every byte string hex):
     //   rom       the ROM's file; mapper: hirom | exhirom | lorom
     //   ram       {address: bytes}: work RAM every job starts from, over `fill` (one byte, 00)
-    //   stubs     {address: "rng" | "rts" | "clc" | "sec"}: a routine answered here in place of its code. rng: A = the job's
-    //             next random byte (N and Z as a load leaves them); clc / sec: returns with carry clear / set. An entry
-    //             ending in "l" ("rngl") is one the game calls with JSL
+    //   stubs     {address: "rng" | "span" | "=63" | "rts" | "clc" | "sec"}: a routine answered here in place of its code.
+    //             rng: A = the job's next random byte; span: A = a number from X to A, as far along as the next random byte is
+    //             from 0 to 255 (X's low byte; both ends are in reach); =63: A = $63 (N and Z as a load leaves them); clc /
+    //             sec: returns with carry clear / set. An entry ending in "l" ("rngl") is one the game calls with JSL
     //   random    {"at", "length"}: the game's table of random bytes in the ROM: a read there is a random byte too
     //   jobs      [{ram, regs {a x y p db d}, entry, random [bytes], read [[address, length]], steps}]: `random` is dealt
     //             round and round; `entry` is called with JSR (m8, x8 unless p says otherwise) and must return, or come
@@ -200,6 +201,12 @@ namespace JudgeRun
             return 0;
         }
 
+        static void Load(Cpu65816 cpu, int value)
+        {
+            cpu.A = (cpu.A & 0xFF00) | value & 0xFF;
+            cpu.SetNZ(value & 0xFF, true);
+        }
+
         const int End = 0xFFFD;     // where the routine returns to: nothing is there
 
         static object Run(Bus bus, Job job, byte[] ram, Dictionary<int, string> stubs, Dictionary<int, int> watched,
@@ -231,11 +238,17 @@ namespace JudgeRun
                     if (stubs.TryGetValue(pc, out var stub))
                     {
                         bool far = stub.EndsWith("l", StringComparison.Ordinal);
-                        switch (far ? stub[..^1] : stub)
+                        string what = far ? stub[..^1] : stub;
+                        switch (what)
                         {
-                            case "rng": cpu.A = (cpu.A & 0xFF00) | bus.Deal(); cpu.SetNZ(cpu.A & 0xFF, true); break;
+                            case "rng": Load(cpu, bus.Deal()); break;
+                            case "span":
+                                int low = cpu.X & 0xFF, high = cpu.A & 0xFF;
+                                Load(cpu, low + ((high - low) * bus.Deal() + 127) / 255);
+                                break;
                             case "clc": cpu.Flag(Cpu65816.C, false); break;
                             case "sec": cpu.Flag(Cpu65816.C, true); break;
+                            default: if (what[0] == '=') Load(cpu, Hex(what[1..])); break;
                         }
                         cpu.PC = (cpu.Pull16() + 1) & 0xFFFF;
                         if (far) cpu.PB = cpu.Pull8();

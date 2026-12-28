@@ -86,6 +86,7 @@ static class Program
         Test("damage increments: the attacker's bonuses summed", SpellEffectChecks.Increments);
         Test("SNES dice: the faces of one number, a pair and three alike", SpellEffectChecks.Dice);
         Test("FF IV: a blow's arithmetic, against the ROM's routine", FightChecks.Blows);
+        Test("FF IV: spells, attacks and items, against the ROM's code", SpellChecks.Acts);
         Test("FF IV: the attack on every monster, and a thief's chance", FightChecks.Sweeps);
         Test("a number that moved in a battle goes back, a level gained stays", FightChecks.Moved);
         Test("SNES morph selectors: revealed slots and valid pairs", SnesMorphSelectors);
