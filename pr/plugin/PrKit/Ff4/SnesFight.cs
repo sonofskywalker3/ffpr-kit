@@ -366,9 +366,13 @@ namespace PrKit.Ff4
             var levels = new HashSet<int>();
             var against = t.ConfirmedResistanceAttributeList();
             int monster = weakFirst.Count > 0 && hero != null ? SnesBattle.UnitOf(t)?.GetMonster()?.Id ?? 0 : 0;
+            bool worn = SnesMonsters.IsHero(t);
             foreach (int e in attack)
+            {
+                if (worn && SnesWards.Open(against, e) is int open and > 0) levels.Add(open);
                 if (weakFirst.TryGetValue((monster, e), out int level)) levels.Add(level);
                 else if (against != null && against.ContainsKey(e)) levels.Add(against[e]);
+            }
             return levels.Overlaps(VeryWeak) ? SnesFightRules.FourTimes : levels.Overlaps(Weak) ? SnesFightRules.Twice
                  : levels.Overlaps(Immune) ? SnesFightRules.None : levels.Overlaps(Strong) ? SnesFightRules.Half : SnesFightRules.Plain;
         }

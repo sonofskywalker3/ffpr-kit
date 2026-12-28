@@ -98,6 +98,12 @@ class Vanilla(unittest.TestCase):
         self.assertIn(self.port.spell_row(0x14), got["one_try"])                # Life-2: one hit
         self.assertFalse({self.port.spell_row(s) for s in range(1, FB.WHITE_END)} & set(got["by_wisdom"]))
 
+    def test_armor_against_one_element_opens_to_another(self):
+        self.assertEqual(FB.opposites(self.port), [[1, 2], [4, 5]])             # fire and ice, dark and holy
+        self.port.mod.data = self.rom.replace(bytes.fromhex("29124A85AAA5A929090A05AA60"), bytes(13))
+        with self.assertRaises(ValueError):
+            FB.opposites(self.port)
+
     def test_helping_spells_can_fail(self):
         FB.fallible(self.port)
         self.assertEqual([int(self.port.mm.table("ability").rows[self.port.spell_row(s)]["accuracy_rate"]) for s in FB.HELPS], [50, 66, 66, 50, 50, 75, 75, 80])
