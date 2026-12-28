@@ -183,7 +183,7 @@ def arms(port):
         bonus = code[more + 8]
     else:
         raise ValueError("the fist fighter's attack isn't the original's sum")
-    return {"fists": [port.class_jobs()[asks[3]]], "fist_bonus": bonus}
+    return {"fists": [port.job_bits()[asks[3]]], "fist_bonus": bonus}
 
 
 HELPS = (0x04, 0x05, 0x06, 0x08, 0x09, 0x0A, 0x13, 0x14)    # Blink, Armor, Shell, Fast, Berserk, Wall, both Lifes: a hit rate of 100 in the remaster
