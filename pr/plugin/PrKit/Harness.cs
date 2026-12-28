@@ -549,6 +549,9 @@ namespace PrKit
             HarnessHookTime.Register();
             HarnessSounds.Register();
             HarnessTasks.Register();
+#if PRKIT_PORTS
+            HarnessSaves.Register();
+#endif
 #if FF4_BUILD || FF5_BUILD || FF6_BUILD
             HarnessAtb.Register();
             HarnessFixture.Register();
