@@ -90,6 +90,63 @@ MONSTER_STATS = ("speed", "attack", "attack_mult", "evade", "defense", "magic", 
                  "name_id", "level")
 WORD_FIELDS = {"hp", "mp", "exp", "gil"}
 
+# what a weapon's three parameters are, by its attack type (the battle code's routines, C2/64B2)
+WEAPON_PARAMETERS = {
+    0x00: ("hit", "chance", "spell"), 0x06: (None, "strength", "element"), 0x0D: ("hit", "strength", None), 0x28: (None, "strength", "cost"),
+    0x30: ("crit", None, None), 0x31: ("element", "chance", "spell"), 0x32: ("element", "chance", "spell"), 0x33: ("element", "chance", "spell"),
+    0x34: ("hit", "chance", "spell"), 0x35: ("hit", "status chance", "status"), 0x36: ("hit", "crit", "element"), 0x37: ("crit", "chance", "spell"),
+    0x38: ("hit", "chance", "spell"), 0x39: (None, "chance", "spell"), 0x3A: ("hit", "chance", "spell"), 0x3B: ("hit", "chance", "element"),
+    0x3C: ("hit", "strength", "cost"), 0x49: ("hit", "chance", "spell"), 0x64: (None, "chance", "spell"), 0x6C: (None, "strength", "kind"),
+    0x6E: (None, "chance", "spell"), 0x72: ("kind", "chance", "spell"), 0x73: ("kind", "chance", "spell"), 0x7F: (None, "chance", "spell")}
+CASTS, COMMANDS = 0x08, 0x02                 # a weapon's properties: a spell on its hits; a command in place of its blow
+WEAPON_SPECIALS = {"magic sword": 0x04, "blocks": 0xC0, "first turn": 0x20, "cycles": 0x01}   # and what else they say of it
+RODS = 0x3B                                  # its spell's number is where its element is: one byte is both
+NO_USE, BREAKS = 0x78, 0x80                  # a weapon's item magic: nothing; using it breaks it
+GEAR_STATS = ("strength", "agility", "vitality", "magic")     # element_stats' bits $40, $20, $10, $08, when $80 is set
+GEAR_BONUS = ((0, 1), (0, 2), (0, 3), (-1, 1), (-1, 0), (-5, 5), (-5, 0), (0, 5))     # its bits 0-2 (D1/2880): without the bit, with it
+
+
+def weapon_fields(p):
+    """A weapon's record (its props) as fields: what each parameter is depends on its attack type. `stats`: the byte of what it
+    adds to the wearer (gear_stats), None when the byte is `raises`, the elements whose attacks it makes stronger."""
+    out = {"power": p["power"], "type": p["atk_type"], "use": p["item_magic"], "stats": None, "raises": 0, "command": None}
+    out.update({k: bool(p["properties"] & bits) for k, bits in WEAPON_SPECIALS.items()})
+    if p["element_stats"] & 0x80:
+        out["stats"] = p["element_stats"]
+    else:
+        out["raises"] = p["element_stats"]
+    for name, k in zip(WEAPON_PARAMETERS.get(p["atk_type"], ()), ("param1", "param2", "param3")):
+        if name:
+            out[name] = p[k]
+    if out["type"] == RODS:
+        out["spell"] = p["param3"]
+    if p["properties"] & COMMANDS:
+        out["command"] = (out.pop("chance", 0), out.pop("spell", 0))
+    if not p["properties"] & CASTS:
+        out["chance"] = 0
+    return out
+
+
+def gear_stats(byte):
+    """{stat: what it adds} of a piece of gear's stat byte (weapon_fields' `stats`)."""
+    low, high = GEAR_BONUS[(byte or 0) & 7] if byte else (0, 0)
+    return {s: high if byte and byte & 0x40 >> i else low for i, s in enumerate(GEAR_STATS)}
+
+
+# how many escapes the Chicken Knife and the Brave Blade count (C2/8626, C2/857E): the battle code's own words, and a hack's
+ESCAPES = {"chicken_knife": (0x028626, bytes.fromhex("ad757c")), "brave_blade": (0x02857E, bytes.fromhex("ed757c"))}
+
+
+def escapes_counted(data):
+    """{weapon: the escapes it counts whatever the party ran from} of a ROM whose code gives them a number of its own ("?": the
+    code there is another one). Empty for the plain game's."""
+    out = {}
+    for weapon, (at, plain) in ESCAPES.items():
+        code = bytes(data[at:at + 3])
+        if code != plain:            # LDA #n, NOP: n; NOP three times: nothing is taken off
+            out[weapon] = code[1] if code[0] == 0xA9 and code[2] == 0xEA else 0 if code == b"\xEA" * 3 else "?"
+    return out
+
 
 def vanilla_rom_path():
     here = os.path.dirname(os.path.abspath(__file__))

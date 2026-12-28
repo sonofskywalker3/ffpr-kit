@@ -21,7 +21,8 @@ from dataclasses import dataclass
 
 import prdata as P
 
-from .run import Job, Rom
+from .run import WINDOW, Job, Rom, place
+from .run import locate as find
 
 PLACES = {                                   # {what: vanilla's place in the ROM}
     "start": 0x02000C, "started": 0x020019,  # the battle program; its first frame: everything is loaded
@@ -33,7 +34,6 @@ PLACES = {                                   # {what: vanilla's place in the ROM
     "spells": 0x025730, "formations": 0x023155, "monsters": 0x022D25,   # LDA table,X: the tables' addresses are its operand
     "party": 0x022F96,                       # CMP $1A6D: the number of the party that fights, at its operand
 }
-WINDOW, REACH = 32, 0x600                    # how much code a place is known by, and how far off it is looked for
 PICTURES = 0xC10000                          # the battle's pictures (JSL), which a hack also calls past "animate"
 SOUND = 0xC50004                             # the sound program (JSL): songs sent to a chip that isn't here
 RANDOM_TABLE = (0x00FD00, 256)
@@ -93,28 +93,15 @@ class Outcome:
 
 
 def locate(data, name="the ROM"):
-    """{what: where} PLACES are in a ROM: the code there, or the code near there most like vanilla's."""
+    """{what: where} PLACES are in a ROM."""
     with open(P.VANILLA_ROM, "rb") as f:
         plain = f.read()
     plain = plain[0x200:] if len(plain) % 0x8000 == 0x200 else plain
-    out = {}
-    for what, at in PLACES.items():
-        back = 0 if what == "start" else 12
-        want = plain[at - back:at - back + WINDOW]
-
-        def like(x):
-            return sum(a == b for a, b in zip(want, data[x - back:x - back + WINDOW]))
-        here = like(at)
-        if here < WINDOW * 3 // 4:            # not there as it was: look around
-            first, second = sorted(((like(x), -abs(x - at), x) for x in range(at - min(REACH, at & 0xFFFF), at + REACH)), reverse=True)[:2]
-            if first[0] < WINDOW // 2 or first[0] - second[0] < WINDOW // 4:
-                raise ValueError(f"{name}: no code like vanilla's C{at >> 16:X}/{at & 0xFFFF:04X} ({what}): this hack rewrote a place "
-                                 "the judge starts from")
-            at = first[2]
-        if what == "hit" and data[at] != 0x20 or what in ("spells", "formations", "monsters") and data[at] != 0xBF \
-                or what == "party" and data[at] != 0xCD:
-            raise ValueError(f"{name}: C{at >> 16:X}/{at & 0xFFFF:04X} ({what}) isn't the instruction the judge reads")
-        out[what] = at
+    out = find(plain, data, PLACES, name, whole=("start",))
+    reads = {"hit": 0x20, "party": 0xCD, **dict.fromkeys(("spells", "formations", "monsters"), 0xBF)}
+    for what, code in reads.items():
+        if data[out[what]] != code:
+            raise ValueError(f"{name}: {place(out[what])} ({what}) isn't the instruction the judge reads")
     return out
 
 

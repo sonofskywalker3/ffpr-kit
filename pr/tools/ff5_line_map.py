@@ -117,6 +117,12 @@ def _lines(data):
     return out, over
 
 
+def starts(data):
+    """{line id: where its text starts in a ROM (None: outside the dialogue)}"""
+    rl = F5.Game(data).rl
+    return {i: s for i, (s, _e) in enumerate(rl.spans(data, rl._name("dlg_en", rl.text)))}
+
+
 def text_at(data, addr):
     """The message (PR text) a mod's own code shows from an address of its own, outside the dialogue's table."""
     rl = F5.Game(data).rl
