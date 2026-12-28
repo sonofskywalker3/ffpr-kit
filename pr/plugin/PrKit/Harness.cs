@@ -500,6 +500,7 @@ namespace PrKit
                 "(Move/MoveTo/PlayAnim) ends at once: hidden = only a hidden entity's, all = every one; each skip is logged");
 #endif
             Add("fieldmaps", _ => FieldMaps.Report(), "fieldmaps: the kit's cached field lookup against FindObjectOfType<FieldMap>, and each one's time");
+            Add("fieldtasks", HarnessTasks.Read, "fieldtasks: what the field is waiting for: the main game's running tasks (a map change's steps), each coroutine at its step");
             Add("rosterstate", _ => SaveRoster.Report(), "rosterstate: field and owned roster readiness with the save restore revision");
             Add("skipmsg", a =>
             {
@@ -515,7 +516,8 @@ namespace PrKit
             }, "scriptmessages on|off: log message keys seen by skipmsg");
             AddTick("newgame", NewGame, "newgame: New Game on the title screen, chosen again every 1.5 s until the title takes it " +
                     "(it ignores it during its intro); a party window of the title's own (names, classes) gets its suggested names and is " +
-                    "started; answers once the title window is gone (100 s at most)");
+                    "started; answers once the title window is gone (100 s at most). It goes through the title's menu, as a player does. " +
+                    "after <frames>: waits for the title window, then that many frames, before it asks");
             AddTick("title", Title, "title: back to the title screen (MainGame.GotoTitle, the game's own way back; time scale 1); " +
                     "answers once the title window is up (60 s at most). Not in battle");
             Add("extras", Extras, "extras sound|bestiary|gallery: that page of the title's Extras, by the title's own way there (the title " +
@@ -530,7 +532,7 @@ namespace PrKit
                 return IdleQuitSeconds > 0 ? $"idle quit after {IdleQuitSeconds / 60f:0.#} min with no client (or when Wow.exe starts)" : "idle quit off";
             }, "idle <minutes>: quit after that many minutes with no client and no command, or when Wow.exe starts then (0: off)");
             Add("slots", _ => Slots(), "slots: the save slots (read only)");
-            Add("load", Load, "load [slot|party] [goto]: the latest save, a slot, or the newest with 3+ in its party (at the title the title's load; goto: the in-game load)");
+            AddTick("load", Load, "load [slot|party] [goto]: the latest save, a slot, or the newest with 3+ in its party (at the title the title's load; goto: the in-game load)");
             AddTick("warp", Warp, "warp <map> [point] [nofade]: to a map's entrance, as ChangeMap does (nofade: EventGotoMap's skipFade), " +
                                   "once the field has settled (no script or map change on its way; 20 s at most)");
             AddTick("mapload", MapLoad, "mapload [pump] [seconds]: whether the map load (MapLoadProcessor) has finished, and the field's state; " +
@@ -613,6 +615,7 @@ namespace PrKit
         // runner used to wait a fixed 25 s first) and not while its state machine already says NewGame; the
         // reply comes once the title window is gone (2026-11-20: the runner's boot polls instead of sleeping)
         static int ngTries;
+        static int ngTitle;
         static float ngStart, ngLast, ngNewSince = -1f;
 
         static string NewGame(string[] a, int tick)
@@ -621,8 +624,8 @@ namespace PrKit
             float now = Time.realtimeSinceStartup;
             if (tick == 0)
             {
-                if (tw == null) return "error: no title window";
                 ngTries = 0;
+                ngTitle = -1;
                 ngStart = now;
                 ngLast = -100f;
                 ngNewSince = -1f;
@@ -630,7 +633,13 @@ namespace PrKit
                 ngPartyLast = -100f;
                 ngPartyTries = 0;
             }
-            if (tw == null) return $"new game chosen (the title took it: {ngTries} {(ngTries == 1 ? "try" : "tries")}, {now - ngStart:0.0} s)";
+            int after = a.Length == 2 && a[0] == "after" && int.TryParse(a[1], out var frames) ? frames : 0;
+            if (tw == null)
+                return ngTries > 0 ? $"new game chosen (the title took it: {ngTries} {(ngTries == 1 ? "try" : "tries")}, {now - ngStart:0.0} s)"
+                    : after == 0 || now - ngStart > 60f ? "error: no title window" : null;
+            if (ngTitle < 0) ngTitle = Time.frameCount;
+            if (Time.frameCount - ngTitle < after) { ngStart = now; return null; }
+            if (!HarnessTitle.AtMenu(tw)) return HarnessTitle.WhyNot(tw, now - ngStart);
             string st = TitleState(tw);
             // The idle title's state is None throughout; a New Game asked in its first seconds (its intro) leaves the
             // state at NewGame with the title still up, ignored (live, 2026-11-20: "2 tries, 75.1 s", the second when
@@ -779,7 +788,7 @@ namespace PrKit
 
         // the title window's state (its StateMachine<State>.Current: Select, NewGame, ...), by reflection: the same
         // in every PR's interop, or "?"
-        static string TitleState(Object tw)
+        internal static string TitleState(Object tw)
         {
             try
             {
@@ -872,8 +881,14 @@ namespace PrKit
             }
         }
 
-        static string Load(string[] a)
+        static float loadAsked;
+
+        static string Load(string[] a, int tick)
         {
+            var tw = Object.FindObjectOfType<Last.UI.KeyInput.TitleWindowController>();
+            if (tick == 0) loadAsked = Time.realtimeSinceStartup;
+            bool atTitle = tw != null && !a.Contains("goto");
+            if (atTitle && !HarnessTitle.AtMenu(tw)) return HarnessTitle.WhyNot(tw, Time.realtimeSinceStartup - loadAsked);
             // read only: the run's saves are blocked
             // "load [slot|party] [goto]": a slot, the newest save with 3+ in its party, or the latest save;
             // at the title the title's own load (ModSaves.LoadAtTitle: its fade-out was the missing step that
@@ -894,8 +909,7 @@ namespace PrKit
             }
             else slot = mgr.GetLatestSaveSlotData(false, false);
             if (slot == null) return "error: no such save";
-            var tw = Object.FindObjectOfType<Last.UI.KeyInput.TitleWindowController>();
-            if (tw == null || a.Contains("goto"))
+            if (!atTitle)
             {
                 mgr.GotoLoadSaveData(slot);   // on the field: the in-game load
                 return $"loading save {slot.Id} ({slot.TimeStamp}) on the field";
