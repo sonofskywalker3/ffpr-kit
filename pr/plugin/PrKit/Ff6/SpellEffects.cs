@@ -280,7 +280,11 @@ namespace PrKit.Ff6
                 if (hits <= 1 || unit == null || !function.ICalcResultDic.TryGetValue(unit, out var r) || r == null || r.GetHitType() == HitType.Miss) continue;
                 int one = r.GetValue(false), all = Math.Min(SpellEffectRule.Repeated(one, unit.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 0, hits), MaxValue());
                 if (all == one) continue;
+                // the dictionary holds a copy, which is the number shown; the unit's HP loses the result its own calculation
+                // kept (FunctionBase.calcResult, read by UpdateParameter; GetCalcResult only gives out another copy)
                 r.SetValue(all);
+                if (function.functionBases != null && function.functionBases.TryGetValue(unit, out var calculated) && calculated != null)
+                    foreach (var its in calculated) its?.TryCast<FunctionBase>()?.calcResult?.SetValue(all);
                 cast.Calculations = Math.Max(cast.Calculations, 0) + hits;
             }
         }

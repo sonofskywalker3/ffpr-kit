@@ -47,6 +47,12 @@ A plugin on the kit's `FeatureHost`, or one that calls `BattleLedger.Start` and 
 Earring, an element at half) is tried, and what nothing explains is listed by attack. An attack whose numbers are all off by
 one factor is a rule the port has wrong. This covers what plugins compute, which the offline check can't.
 
+It also lists the hits whose number isn't what the target's HP lost. The game shows a copy of a hit's result
+(`ICalcResultDic`) and takes another from HP (the `calcResult` of `functionBases[unit]`'s functions; their `GetCalcResult()`
+is only a copy), so a rule can change one and miss the other. Only a game shows that: give the target HP the attack doesn't use up.
+
+`--moved 131:6131,138:` names the attacks the port gives an ability of their own (its profile's `spell_relocations`).
+
 ## One question
 
     from romjudge.ff6 import Attack, Game, Unit

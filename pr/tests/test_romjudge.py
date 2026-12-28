@@ -46,6 +46,31 @@ class Ledger(unittest.TestCase):
             self.assertIsNone(L.ledger_row(ledger(**other)))
 
 
+class HpLost(unittest.TestCase):
+    """The number a hit shows against what its target's HP lost."""
+    def lost(self, *hits):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "ledger.csv")
+            with open(path, "w", encoding="utf-8", newline="") as f:
+                w = csv.DictWriter(f, list(ledger(src="", tgt_hp_before="", tgt_hp_after="", tgt_hp_max="", tgt_slot="")))
+                w.writeheader()
+                w.writerows(ledger(**{"src": "function", "tgt_hp_max": 9999, "tgt_slot": 1, **h}) for h in hits)
+            return L.unapplied(path)
+
+    def test_a_number_the_hp_did_not_follow(self):
+        got = self.lost(dict(value=9373, tgt_hp_before=9999, tgt_hp_after=5000))
+        self.assertEqual(got[("P", str(M.spell(FIRE)))], ((1, 1), "9373 shown on Locke, whose HP went from 9999 to 5000"))
+
+    def test_what_agrees(self):
+        both = dict(tgt_hp_before=900, tgt_hp_after=830)
+        self.assertEqual(self.lost(dict(value=30, **both), dict(value=40, **both)), {})               # two hits of one act
+        self.assertEqual(self.lost(dict(value=9999, tgt_hp_before=900, tgt_hp_after=0)), {})          # down
+        self.assertEqual(self.lost(dict(value=500, result="heal", tgt_hp_before=9900, tgt_hp_after=9999)), {})
+        self.assertEqual(self.lost(dict(value=80, result="heal", tgt_hp_before=100, tgt_hp_after=180)), {})
+        self.assertEqual(self.lost(dict(value=0, result="miss", tgt_hp_before=900, tgt_hp_after=800)), {})
+        self.assertEqual(self.lost(dict(value=70, src="act", tgt_hp_before=900, tgt_hp_after=870)), {})   # poison, by its popup
+
+
 class SeedRom(unittest.TestCase):
     """A randomizer's seeds: only one that kept its SNES ROM is judged, and against that ROM."""
     def test_a_seed_that_kept_its_rom(self):
@@ -128,6 +153,12 @@ class Vanilla(unittest.TestCase):
         got = self.judge(rules={M.spell(FIRE): {"times": {"humans": 2}}, M.spell(DEMI): {"amount": {"fixed": 500}}}, spells=[FIRE, DEMI])
         self.assertAlmostEqual(got[FIRE].ratio, 2, delta=0.05)      # on a character, who is one
         self.assertIn("the port: damage 500", got[DEMI].text)
+
+    def test_an_attack_with_an_ability_of_its_own(self):
+        """A mod that uses an attack's place for another one gives it another ability: the usual one isn't the ROM's then."""
+        self.assertEqual(L.moved("131:6131,138:"), {131: 6131, 138: None})
+        row = {**L.ledger_row(ledger()), "aimed": 1}
+        self.assertEqual([len(L.judge(self.game, [row], m)) for m in (None, {FIRE: 6131})], [1, 0])
 
     def test_a_ledger_of_real_play(self):
         """Numbers the ROM can give pass (a Shell too, which is only tried); one off by a factor is listed by its attack."""

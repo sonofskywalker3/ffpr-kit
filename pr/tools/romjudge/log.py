@@ -59,6 +59,38 @@ def rows(path, since=None):
     return out
 
 
+def unapplied(path, since=None):
+    """The ledger's hits whose number isn't what the target's HP lost: {(attacker's side, ability): [(hits like that, hits),
+    an example]}. The game keeps the number it shows and the result it takes from HP apart, so a plugin can change one
+    of them only. An act's hits on one target share its HP before and after, so they count together."""
+    acts = collections.OrderedDict()
+    with open(path, encoding="utf-8", errors="replace") as f:
+        if not f.readline().startswith("seq,"):
+            return {}                          # a mod's own damage log: no HP in it
+        f.seek(0)
+        for e in csv.DictReader(f):
+            if e.get("src", "function") != "function":   # a number seen on screen only (poison), put down to the act under way
+                continue
+            if e["kind"] != "hit" or e["value_kind"] != "hp" or not e["value"] or not e["ability"] or e["result"] == "miss" or \
+                    not e["tgt_hp_before"] or not e["tgt_hp_after"] or since and e["time"][:len(since)] < since:
+                continue
+            key = tuple(e[k] for k in ("atk_side", "atk", "ability", "tgt_side", "tgt", "tgt_slot", "tgt_hp_before", "tgt_hp_after"))
+            acts.setdefault((*key, e["time"][:16]), []).append(e)
+    out = {}
+    for hits in acts.values():
+        e = hits[0]
+        before, after, most = int(e["tgt_hp_before"]), int(e["tgt_hp_after"]), int(e["tgt_hp_max"] or 0)
+        shown = sum(-abs(int(h["value"])) if h["result"] == "heal" else abs(int(h["value"])) for h in hits)
+        if after <= 0 or most and after >= most:         # down, or full again: the rest of the number had nothing to take
+            continue
+        count, example = out.setdefault((e["atk_side"], e["ability"]), ([0, 0], []))
+        count[1] += 1
+        if abs(before - after - shown) > 1:
+            count[0] += 1
+            example.append(f"{shown} shown on {e['tgt']}, whose HP went from {before} to {after}")
+    return {k: (tuple(count), example[0]) for k, (count, example) in out.items() if example}
+
+
 def ledger_row(e):
     """A hit of the kit's battle ledger as a damage log's row, or None."""
     if e["kind"] != "hit" or not e["ability"] or not e["value"] or e["value_kind"] != "hp" or not e["atk_stats"] or not e["tgt_stats"]:
@@ -117,9 +149,16 @@ def fits(value, span):
     return span is not None and span[0] * (1 - SLACK) - 1 <= value <= span[1] * (1 + SLACK) + 1
 
 
-def judge(game, log):
-    """[(row, attack, plain Outcome, what explains the number: a state, "" the plain attack, None nothing)]"""
-    spells = {M.spell(i): i for i in range(254, -1, -1) if M.spell(i) is not None}
+def moved(text):
+    """"131:6131,138:" -> {131: 6131, 138: None}: a porter profile's spell_relocations, for the command line"""
+    return {int(k): int(v) if v else None for k, _, v in (x.partition(":") for x in (text or "").split(",") if x.strip())}
+
+
+def judge(game, log, relocations=None):
+    """[(row, attack, plain Outcome, what explains the number: a state, "" the plain attack, None nothing)]
+    relocations: the mod's attacks whose ability isn't the kit's usual one ({SNES id: ability}, None: it has none)"""
+    ability = {**{i: M.spell(i) for i in range(255)}, **(relocations or {})}
+    spells = {ability[i]: i for i in range(254, -1, -1) if ability[i] is not None}
     monsters = {M.monster(e): e for e in range(384) if M.monster(e) is not None}
     records = {s.id: s for s in S.spells(S.Rom(game.path))}
     asked, about = {}, []
@@ -182,9 +221,10 @@ def report(judged, name, everything=False):
         ratios = [x for x in (ratio(*h[:3]) for h in off) if x is not None]
         r, a, plain, _ = off[0] if off else hits[0]
         span = plain.heal if kind == "heal" else plain.damage
-        times = f"x{statistics.median(ratios):.2f} ({min(ratios):.2f}-{max(ratios):.2f})" if ratios else "the ROM does nothing"
+        times = (f"off, x{statistics.median(ratios):.2f} ({min(ratios):.2f}-{max(ratios):.2f})" if ratios else
+                 "off, the ROM does nothing" if off else "off")
         who = ", ".join(sorted({h[0]["atk"] for h in off})) if side == "the party" else side
-        lines.append((-len(off) / len(hits), -len(off), f"{name(spell):<16} by {who:<28} {kind:<5} {len(off):>4} of {len(hits):<4} off, {times}; "
+        lines.append((-len(off) / len(hits), -len(off), f"{name(spell):<16} by {who:<28} {kind:<5} {len(off):>4} of {len(hits):<4} {times}; "
                       f"e.g. {r['value']} on {r['tgt']} where the ROM gives {f'{span[0]}-{span[1]}' if span else 'none'}"))
     return [text for _, _, text in sorted(lines)]
 
@@ -194,17 +234,24 @@ def main(argv=None):
     ap.add_argument("log")
     ap.add_argument("--rom", required=True)
     ap.add_argument("--since", help="sessions from this day on (2026-12-27)")
+    ap.add_argument("--moved", type=moved, metavar="ID:ABILITY,...",
+                    help="attacks the mod's port gives an ability of their own (131:6131,138: for none)")
     ap.add_argument("--all", action="store_true", help="the attacks with nothing wrong too")
     a = ap.parse_args(argv)
     game = Game(a.rom)
     log = rows(a.log, a.since)
-    judged = gear(judge(game, log))
+    judged = gear(judge(game, log, a.moved))
     names = {s.id: (s.name or "").strip() or str(s.id) for s in S.spells(S.Rom(a.rom))}
     off = sum(1 for *_, why in judged if why is None)
     print(f"{len(log)} hits in the log, {len(judged)} by the ROM's own attacks: {len(judged) - off} as the ROM gives, {off} not")
     for line in report(judged, lambda i: names.get(i, str(i)), a.all):
         print("  " + line)
-    return 1 if off else 0
+    wrong = unapplied(a.log, a.since)
+    if wrong:
+        print("numbers that aren't what the HP lost (many of an attack's: its rule changes only one of the two; a few: poison or a counter in between):")
+    for (side, ability), ((n, of), example) in sorted(wrong.items(), key=lambda x: -x[1][0][0] / x[1][0][1]):
+        print(f"  ability {ability:<5} by {'the party' if side == 'P' else 'monsters':<10} {n} of {of}; e.g. {example}")
+    return 1 if off or any(2 * n >= of for (n, of), _ in wrong.values()) else 0
 
 
 if __name__ == "__main__":
