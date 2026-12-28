@@ -74,9 +74,11 @@ def start():
     return {"id": "start", "from": "the port's New Game, past its opening", "steps": START, "keep_going": False, "pass": [r"snesai: .*ff5"], "fail": FAIL}
 
 
-def fight(party, rules, *asked):
-    """one battle: a weak party that nobody lets fall, then the monsters are finished off, so the last words are heard"""
-    return [f"combat {rules}", "fixture heal", "snesai clear", "ledger clear", f"battle {party}", "until battle phase Play 60", "units", "snesai auto",
+def fight(party, rules, *asked, weak=False):
+    """one battle: a weak party that nobody lets fall, then the monsters are finished off, so the last words are heard
+    (weak: monsters of the first fields, who'd fall before their first turn)"""
+    return [f"combat {rules}", "fixture heal", "snesai clear", "ledger clear", f"battle {party}", "until battle phase Play 60", "units",
+            *(["unithp e0 9999"] if weak else []), "snesai auto",
             "sleep 14", "snesai auto", "sleep 10", "snesai status", "snesai last", "units", "snesai auto", "finishfight 1", "sleep 6", "finishfight 1", "sleep 4",
             "snesai status", "snesai last", *asked, "ledger 40", "endfight", *BACK]
 
@@ -91,7 +93,7 @@ def batch(port, dll, wanted=None, pr=3, name="cd-snes-ai"):
     fights = pick(dialect, wanted)
     asks = [start()]
     for p, ms, why in fights:
-        asks.append({"id": f"snes-{p}", "from": f"monsters {ms}: {', '.join(map(str, why))}", "steps": fight(p, "snes"),
+        asks.append({"id": f"snes-{p}", "from": f"monsters {ms}: {', '.join(map(str, why))}", "steps": fight(p, "snes", weak=max(ms) < 0x20),
                      "pass": SCRIPTS, "fail": FAIL, "keep_going": True})
     for p, ms, _ in fights[:pr]:
         asks.append({"id": f"pr-{p}", "from": f"monsters {ms} under the remaster's rules", "steps": fight(p, "pr"),
