@@ -47,6 +47,9 @@ ones decided by hand and why; the porter's report lists them for each port. For 
   and in three Career Day seeds nothing isn't; in a fourth (777) one battle of 496, the second limit below.
 - **In the game**: `ff5_ai_batch.py batch PORT DLL OUT.json` picks the fewest battles in which every command and condition
   is used, plays them under both rules, and `read LOG` compares what the scripts chose with what the monsters did.
+  `own DLL OUT.json PORT ...` forces nothing: each port plays by the rules its own `combat.json` asks for.
+- A monster that speaks needs the stand-in script's `ExecMsg` row: without it the game's `SyncAI` never waits after an act
+  that has lines, and the game stands still (Gilgamesh, battle 473, 2026-12-28).
 
 Known limits:
 
