@@ -144,8 +144,14 @@ namespace PrKit.Events
         // (EventActionScript.RunScript, End). The interpreter puts that entity where the player stands as a script starts.
         static void Watch(bool scene)
         {
+            if (SnesEventRunner.Dialect?.ViewFollows == true) Aim(scene);
+        }
+
+        // (a scene cut from the game's own scripts is always seen so: its entity 0 goes where the picture is meant to be)
+        static void Aim(bool scene)
+        {
             var fc = FieldMaps.Controller;
-            if (SnesEventRunner.Dialect?.ViewFollows != true || fc?.player == null || fc.cameraFollowing == null || fc.scrollDummy == null) return;
+            if (fc?.player == null || fc.cameraFollowing == null || fc.scrollDummy == null) return;
             if (scene) fc.scrollDummy.SetEntityOffset(fc.player);
             fc.cameraFollowing.TargetEntity = scene ? fc.scrollDummy : fc.player;
         }
