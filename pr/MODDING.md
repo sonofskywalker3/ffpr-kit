@@ -1366,7 +1366,8 @@ A player's "this fight did something odd" can't be reproduced without a record o
     heal), the game's `hit_type`, `value` as the popup got it (negative for an absorbed hit), `value_kind` (hp/mp),
     `tgt_hp_before`, `tgt_hp_after`, `tgt_hp_max`, `st_added`, `st_removed`. `src` says how the attacker was found:
     `function` (the popup's own battle function), `act` (the action executing, when the unit is one of its targets),
-    or empty (a poison or regen tick).
+    or empty (a poison or regen tick). `atk_stats` and `tgt_stats` are both units' stats, HP and statuses, so the
+    number can be worked out again: `tools/romjudge/log.py` has the mod's ROM do it (`docs/rom-judge.md`).
   - `status`: a unit's statuses changed and no hit row showed it (a status-only spell, a timer). Written when the
     next action starts.
   The game applies an action's results before the action plays and long before it shows their numbers, so the HP
@@ -1673,6 +1674,12 @@ by its graphics pointer, not its pixels) for an input with no graphics.
   group lists past slot 1 up (or down) to one per equipped item granting it, through the game's own
   `AddAbility/RemoveAbility(ref character, id)`. `Has(character, id)` is the check to use. BNW (HP/MP
   percentages left to `SnesEquipmentMax`), T-Edition and BC apply it; WC's items have none.
+- **No criticals on one's own side** (2026-12-28): `PrKit/Ff6/OwnSideCriticals.cs`, on where a mod calls
+  `OwnSideCriticals.Apply(harmony, tag, on)`. The SNES's 1-in-32 roll is only for a target on the other side (C2/33FC,
+  the same in the ROMs of BNW, WC's base, Beyond Chaos and T-Edition); the PR rolls for any target, so a strike on an
+  ally could double. For such a strike the attacker's critical rate reads 0 inside `PhysicalExecution`. A weapon that
+  pays MP for its critical still doubles on an ally, as on the SNES. Harness: `critrate <0-100> [every-side]|game` sets
+  every strike's rate for a test (`every-side`: without this rule).
 - **Suplex and the monsters that can't be suplexed** (2026-11-20): `PrKit/Ff6/SnesSuplex.cs` with a per-mod
   `SnesSuplexMod` (its list of PR monster ids, its Suplex ability, `Enabled`): the SNES's monster byte $13 bit 2
   makes Suplex miss; the PR's Suplex (ability 134, function 2) never misses for it. `BattleFunction2.HitCalc`'s

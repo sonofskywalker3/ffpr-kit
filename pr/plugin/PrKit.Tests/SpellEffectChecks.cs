@@ -22,6 +22,7 @@ static class SpellEffectChecks
         {""ability_id"": 334, ""keep"": 2},
         {""ability_id"": 229, ""steal"": 2},
         {""ability_id"": 7194, ""hits"": {""base"": 2}},
+        {""ability_id"": 195, ""times"": {""defended"": true}},
         {""ability_id"": 7210, ""amount"": {""fixed"": 1000}}]";
 
     static Dictionary<int, SpellEffectRule> Rules() => SpellEffectRule.Parse(List).ToDictionary(r => r.AbilityId);
@@ -41,7 +42,7 @@ static class SpellEffectChecks
     public static void Reading()
     {
         var r = Rules();
-        Eq(16, r.Count, "every entry read");
+        Eq(17, r.Count, "every entry read");
         Eq((2, 2, false), (r[75].BaseHits, r[75].ExtraHits.Length, r[75].RandomTargets), "hits on the same targets");
         Eq((8, true, true), (r[189].BaseHits, r[189].RandomTargets, r[189].PicksTargets), "hits on random targets");
         Eq((15, false, 24, true), (r[311].MpShare, r[311].MpOfMax, r[311].OnlyCondition, r[311].OwnAmount), "a share of MP on one status");
@@ -86,6 +87,13 @@ static class SpellEffectChecks
         // 2 x Stamina 50 at half HP: 100 x (5 + 1) / (10 + 1) = 54; 1000 x 54 / 64 + 1
         Eq(844, r[139].Scale(1000, false, 30, 50, 1300, 2600), "the caster's HP and Stamina");
         Eq((2000, 1000), (r[95].Scale(1000, true, 1, 1, 1, 1), r[95].Scale(1000, false, 1, 1, 1, 1)), "twice on a human");
+        // the ROM's own numbers for one power-200 heal (level 30, Magic 40): Magic Defense 0, 128, 200; Shell; Defend
+        Eq((true, 1000), (r[195].Scales, r[195].Scale(1000, false, 1, 1, 1, 1)), "healing the target's defense cuts: no factor of its own");
+        Eq("7493 3732 1617 4976 3746", string.Join(" ", SpellEffectRule.Behind(7522, 0, false, false), SpellEffectRule.Behind(7522, 128, false, false),
+           SpellEffectRule.Behind(7522, 200, false, false), SpellEffectRule.Behind(7522, 0, true, false), SpellEffectRule.Behind(7522, 0, false, true)),
+           "healing against Magic Defense, Shell and Defend");
+        Eq((2988, 1500, 2698), (SpellEffectRule.Repeated(1500, 3000, 8), SpellEffectRule.Repeated(1500, 3000, 1), SpellEffectRule.Repeated(750, 3000, 8)),
+           "each attack takes its share of what is left");
         Eq((25, 0), (r[373].Scale(103, false, 1, 1, 1, 1), r[373].Scale(0, true, 1, 1, 1, 1)), "a quarter, and nothing of nothing");
     }
 

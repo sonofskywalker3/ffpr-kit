@@ -1,5 +1,5 @@
 {
-  "_doc": "FF V (RPGe) words and weapon effects in the Pixel Remaster's terms (tools/port_ff5.py: legible weapons, port_weapon_effects). words: whole-word swaps in a mod's names; nouns: weapon nouns; creatures: creature-type bit (attack types 0x72/0x73 param1) -> [name word, description phrase, PR species id or 0: the PR has no such species], checked against vanilla (Dragoon Spear 0x10 = dragons, Man Eater 0x80 = humans) and the PR monster table; proc_types: attack types whose param2 is a proc % and param3 the spell; progs: attack type -> the PR's attack routine (weapon_prog_list); proc_copy: the columns a proc copy of a spell changes (vanilla 674-684 against their spells); unused_gear: SNES item id -> the name of gear FF V holds and never gives, which the PR has no row for (its Japanese name in the PR's terms), where the mod keeps the original's.",
+  "_doc": "FF V (RPGe) words and weapon effects in the Pixel Remaster's terms (tools/port_ff5.py: legible weapons, port_weapon_effects). words: whole-word swaps in a mod's names; nouns: weapon nouns; creatures: creature-type bit (attack types 0x72/0x73 param1) -> [name word, description phrase, PR species id; 7 and 8 are the porter's own: the PR has no such species], checked against vanilla (Dragoon Spear 0x10 = dragons, Man Eater 0x80 = humans) and the PR monster table; progs: attack type -> the PR's attack routine (weapon_prog_list); proc_copy: the columns a proc copy of a spell changes (vanilla 674-684 against their spells); use_copy: those of the copy a weapon's use in battle casts (vanilla 913, 916, 921); unused_gear: SNES item id -> the name of gear FF V holds and never gives, which the PR has no row for (its Japanese name in the PR's terms), where the mod keeps the original's.",
   "unused_gear": {"0x39": "Mythril Staff", "0x54": "Saber", "0xCE": "Cursed Shield"},
   "words": {
     "Zomb": "Undead",
@@ -41,7 +41,7 @@
     "2": [
       "Toad",
       "toads",
-      0
+      8
     ],
     "4": [
       "Beast",
@@ -61,7 +61,7 @@
     "32": [
       "Heavy",
       "heavy monsters",
-      0
+      7
     ],
     "64": [
       "Desert",
@@ -74,35 +74,35 @@
       1
     ]
   },
-  "proc_types": [
-    49,
-    50,
-    51,
-    52,
-    55,
-    56,
-    58,
-    59,
-    100,
-    127
-  ],
   "progs": {
+    "13": "DRAIN",
     "49": "SWORD",
     "50": "DAGGER",
     "51": "LANCE",
     "52": "AXE",
+    "53": "BOW1",
+    "54": "BOW2",
     "55": "BLADE",
     "56": "WHIP",
+    "57": "HARP",
     "58": "FRAIL",
     "59": "ROD",
+    "60": "RUNE_AXE",
     "100": "UNFAIR_KNIFE",
+    "110": "BLAVE_BLADE",
     "114": "SP_BOW",
-    "115": "SP_LANCE"
+    "115": "SP_LANCE",
+    "127": "NO_ACT"
   },
   "proc_copy": {
     "ability_group_id": 0,
     "use_value": 0,
     "buy": 0,
     "sell": 0
+  },
+  "use_copy": {
+    "ability_group_id": 0,
+    "use_value": 0,
+    "condition_group_id": 0
   }
 }

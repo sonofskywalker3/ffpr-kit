@@ -13,14 +13,15 @@ from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
+import port_misses  # noqa: E402
 import port_spells as PS  # noqa: E402
 import prdata as P  # noqa: E402
 
 HAVE_DATA = os.path.exists(P.VANILLA_ROM) and os.path.exists(os.path.join(P.MASTER, "ability.csv"))
 
 
-def spell(effect=0xFF, flags1=0, flags2=0, flags3=0, power=0, targets=0x43):
-    return SimpleNamespace(effect=effect, flags1=flags1, flags2=flags2, flags3=flags3, power=power, targets=targets)
+def spell(effect=0xFF, flags1=0, flags2=0, flags3=0, power=0, targets=0x43, id=0):
+    return SimpleNamespace(id=id, effect=effect, flags1=flags1, flags2=flags2, flags3=flags3, power=power, targets=targets)
 
 
 class FakeFunctions:
@@ -52,6 +53,10 @@ def porter(groups, impl=None, progs=(), fixed=None):
         fg.add(gid, funcs)
         return gid
     p.function_group = function_group
+    p.fixed_by_plugin = lambda *a: PS.SpellPorter.fixed_by_plugin(p, *a)
+    p.rule = PS.SpellPorter.rule
+    PS.effect_rules.clear()
+    port_misses.REC.reset()
     return p
 
 
@@ -64,6 +69,36 @@ def run(p, t, trow, b):
     new = dict(trow)
     PS.SpellPorter.effect_fields(p, t, trow, b, new, "test")
     return new, PS.fsig(p.fg, int(new["battle_function_group_id"]))
+
+
+class PluginRules(unittest.TestCase):
+    """What a row can't hold goes to the plugin as a rule."""
+
+    def test_steps_by_another_divisor(self):
+        impl = {0x1E: {"prog": "WALK_COUNT", "data": ("0", "0", "0"), "boss": "0"}}
+        mine = spell(effect=0x1E, power=32, id=0x99)
+        p = porter({1: [[PS.UNIQUE_FUNC, 0, 0, 0]]}, impl, {"WALK_COUNT"})
+        run(p, mine, row(1, "WALK_COUNT"), mine)
+        self.assertEqual(PS.effect_rules, {})                  # the PR's own 32
+        run(p, mine, row(1, "WALK_COUNT"), spell(effect=0x1E, power=48, id=0x99))
+        self.assertEqual(PS.plugin_rules({}), [{"ability_id": 154, "amount": {"steps": 48}}])
+
+    def test_double_against_humans(self):
+        p = porter({1: [[2, 0, 0, 0]]})
+        run(p, spell(power=6), row(1), spell(effect=PS.HUMANS_EFFECT, power=6, id=0x55))
+        self.assertEqual(PS.plugin_rules({}), [{"ability_id": 124, "times": {"humans": 2}}])
+
+    def test_rockets_and_healing_that_defense_cuts(self):
+        p = porter({1: [[33, 2, 3, 2]], 2: [[1, 2, 2, 0]]})
+        share = spell(effect=PS.RANDOM_HITS_EFFECT, flags3=0x80, power=8, id=0xCD)
+        run(p, share, row(1, sv="8"), share)
+        self.assertEqual(PS.plugin_rules({}), [{"ability_id": 342, "hits": {"base": 8, "random": True}}])
+        PS.effect_rules.clear()
+        t = spell(flags3=0x01, power=100, flags1=0x20, id=0x7C)
+        run(p, t, row(2, sv="100"), t)
+        self.assertEqual(PS.effect_rules, {})                  # "ignores defense": as the PR heals
+        run(p, t, row(2, sv="100"), spell(flags3=0x01, power=100, id=0x7C))
+        self.assertEqual(PS.plugin_rules({}), [{"ability_id": 195, "times": {"defended": True}}])
 
 
 class Fractions(unittest.TestCase):
@@ -137,13 +172,34 @@ class Programs(unittest.TestCase):
         self.assertEqual((new["process_prog"], new["standard_value"]), ("FixedDamage", "10"))
         self.assertEqual(funcs, [[23, 0, 0, 0]])
 
-    def test_fixed_damage_on_a_group_keeps_the_template(self):
+    def test_fixed_damage_on_a_group_is_the_plugins(self):
         p = porter({1: [[3, 1, 0, 0]]}, self.IMPL, self.PROGS, fixed={0x1A: 50})
-        t, b = spell(power=200), spell(effect=0x1A, power=200, targets=0x6E)     # a mod's ability 160 (SNES 159)
-        new, funcs = run(p, t, row(1, sv="200"), b)
+        t, b = spell(power=60), spell(id=159, effect=0x1A, power=200, targets=0x6E)     # a mod's ability 160
+        new, funcs = run(p, t, row(1, sv="60"), b)
         self.assertEqual((new["process_prog"], new["standard_value"]), ("None", "200"))
         self.assertEqual(funcs, [[3, 1, 0, 0]])
-        self.assertTrue(p.fixes["fixed damage on more than one target: the template's damage kept"])
+        self.assertEqual(PS.effect_rules, {160: {"amount": {"fixed": 10000}}})
+        self.assertEqual(PS.plugin_rules({160: [400]}), [{"ability_id": 160, "amount": {"fixed": 10000}},
+                                                         {"ability_id": 400, "amount": {"fixed": 10000}}])
+
+    def test_fixed_damage_keeps_its_statuses_and_drops_the_templates_program(self):
+        p = porter({1: [[23, 0, 0, 0], [9, 16, 0, 0]]}, self.IMPL, self.PROGS, fixed={0x1A: 50})
+        t, b = spell(effect=0x1F), spell(id=159, effect=0x1A, power=200, targets=0x6E)
+        new, funcs = run(p, t, row(1, "DISCHORD", boss="1"), b)
+        self.assertEqual(new["process_prog"], "None")
+        self.assertEqual(funcs, [[3, 1, 0, 0], [9, 16, 0, 0]])
+
+    def test_fixed_damage_not_whole_thousands_is_the_plugins(self):
+        p = porter({1: [[23, 0, 0, 0]]}, self.IMPL, self.PROGS, fixed={0x1A: 50})
+        new, funcs = run(p, spell(effect=0x1A, power=1), row(1, "FixedDamage", "1"), spell(id=143, effect=0x1A, power=25))
+        self.assertEqual((new["process_prog"], funcs), ("None", [[3, 1, 0, 0]]))
+        self.assertEqual(PS.effect_rules, {144: {"amount": {"fixed": 1250}}})
+
+    def test_a_set_amount_nobody_knows_is_a_miss(self):
+        p = porter({1: [[3, 1, 0, 0]]}, self.IMPL, self.PROGS)
+        run(p, spell(power=60), row(1), spell(id=159, effect=0x1A, power=200, targets=0x6E))
+        self.assertEqual(PS.effect_rules, {})
+        self.assertEqual([k for k in port_misses.REC.unknown], [("spells", "test: a set amount on more than one target")])
 
     def test_same_effect_keeps_the_program(self):
         p = porter({1: [[23, 0, 0, 0]]}, self.IMPL, self.PROGS, fixed={0x1A: 50})

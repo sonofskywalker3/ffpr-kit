@@ -59,7 +59,7 @@ ROUTINES = {
 }
 
 HEAL, DRAIN, LIFT, TOGGLE, SURE, LEVEL, FRACTION = 0x01, 0x02, 0x04, 0x08, 0x20, 0x40, 0x80   # flags3
-PHYSICAL, NO_SPLIT = 0x01, 0x40                                                                # flags1
+PHYSICAL, IGNORES_DEFENSE, NO_SPLIT = 0x01, 0x20, 0x40                                         # flags1
 MP = 0x80                                                                                      # flags2
 MANY = 0x04 | 0x08 | 0x20        # targeting bits that let a spell hit more than one unit
 SIDE = 0x04 | 0x08               # ... that make every attack of it take a side
@@ -148,7 +148,8 @@ def rom_facts(spell, routines=None, of="current"):
         f["does"] = "revive" if heal and f3 & LIFT and DEAD in statuses else "heal" if heal else "damage"
         if by != "both":
             f.update(pool="mp" if f2 & MP and f["does"] != "revive" else "hp", drain=bool(f3 & DRAIN or r.get("drain")))
-    times = {(k, r[k]) for k in ("own_hp", "humans", "part", "equal") if k in r}
+    # an attack that ignores defense jumps past the battle code's doublings with it (C2/0CC7, over the call of C2/370B)
+    times = {(k, r[k]) for k in ("own_hp", "humans", "part", "equal") if k in r and not (k in ("humans", "equal") and f1 & IGNORES_DEFENSE)}
     hits = r.get("hits")
     if hits and hits[1] == "again":
         hits = (hits[0], "same", ()) if spell.targets & SIDE else (hits[0], "random")
