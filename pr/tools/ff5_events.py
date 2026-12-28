@@ -1067,9 +1067,8 @@ match_object = C.match_object
 WORLD_LAYER = {0: 3, 1: 2, 2: 2, 3: 2, 4: 2}
 
 
-# SetVehicle's facing (0 up, 1 right, 2 down, 3 left), as the remaster's scenes give it. An airship that faces up can't be
-# boarded: its take-off asks for a picture that isn't there and the boarding stops half way, with the party gone from sight
-# and still on foot. The first world's map has an airship of its own whose facing is used instead, the others have none.
+# SetVehicle's facing (0 up, 1 right, 2 down, 3 left), as the remaster's scenes give it: an airship is parked
+# facing left. The first world's map has an airship of its own whose facing is used instead, the others have none.
 FACES, FACES_LEFT = 2, (6, 7, 11, 17, 18, 19, 20)
 
 

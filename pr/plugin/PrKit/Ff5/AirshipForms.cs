@@ -32,7 +32,7 @@ namespace PrKit.Ff5
         const int World1Layer = 3;  // SetVehicle's layer: the one the party walks on there (0 is the one it stands on now: from
                                     // some rooms the airship came to stand where the world map neither shows nor boards it)
 
-        const int Left = 3;         // and its facing: an airship that faces up can't be boarded (its take-off has no such picture)
+        const int Left = 3;         // and its facing, the one its own scenes park it with
 
         static int shown = -1;      // the climb script the plain row has now (-1: not looked at yet)
         static bool warned;
@@ -41,6 +41,9 @@ namespace PrKit.Ff5
         public static void Enable(Harmony h)
         {
             if (!Game.Require(PrGame.FF5)) return;
+#if FF5_BUILD
+            FlightShadows.Enable(h);
+#endif
             EventSystemCalls.RegisterExact(h, ToShip, mc => Form() switch
             {
                 Kind.Climbing => Native.TransfarAirShipOfAerialFortress(mc),

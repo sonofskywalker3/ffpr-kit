@@ -406,7 +406,7 @@ namespace PrKit
                         return "error: fixture vehicle ID X Y (transportation.csv)";
                     if (MapScripts.Busy) return "error: a script runs";
                     var put = new Events.PrScriptBuilder("fixture_vehicle");
-                    put.Add("SetVehicle", new object[] { at[0], MapScripts.MapId, at[1], at[2], 0, 3 });      // (facing left: an airship that faces up can't be boarded)
+                    put.Add("SetVehicle", new object[] { at[0], MapScripts.MapId, at[1], at[2], 0, 3 });      // (facing left, as the remaster's scenes park an airship)
                     Last.Interpreter.Integrator.Instance.Execute(put.ToJson(), new Last.Battle.EventCallBacks().Cast<Last.Interpreter.ICallbacks>(), true);
                     return $"fixture vehicle: {at[0]} at {at[1]},{at[2]} of map {MapScripts.MapId}";
                 }
