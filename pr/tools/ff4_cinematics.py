@@ -368,6 +368,7 @@ class Scenes:
         for k, (at, o) in enumerate(objects):
             o["id"] = 1 + k
             groups.get(at, groups["GroundObject"])["objects"].append(o)
+        doc["width"], doc["height"] = room.size()           # (a world can have grown)
         room.scripts[name] = doc
         entry = next(e for e in self.mp.package(room)["map"] if e["name"] == rname)
         entry["entity"] = [s for s in entry.get("entity") or [] if s["name"] != name] + [{"name": name, "asset": f"{rname}/{name}"}]
