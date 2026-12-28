@@ -734,10 +734,6 @@ class Port(SnesPort):
     WRITE_STAGES = ("port_events", "port_maps", "port_engine", "write_ai")
     vanilla_rom_path = staticmethod(F4.vanilla_rom_path)
 
-    def write_ai(self):
-        with open(os.path.join(self.out, "snes_ai.json"), "w", encoding="utf-8", newline="\n") as f:
-            json.dump(self.ai_package, f, separators=(",", ":"))
-
     @classmethod
     def cli_kwargs(cls, a):
         return {"read_font": not a.no_font}
