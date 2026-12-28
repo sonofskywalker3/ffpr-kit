@@ -529,9 +529,6 @@ class SpellPorter:
         # (with a special effect too, when the mod's spell isn't vanilla's: a mod's Overcast and Evil Toot deal damage beside
         # their statuses, and dealt none here until the ROM's own battle code was asked, 2026-12-27)
         status_to_damage = gained and (b.effect == NO_EFFECT or b.power != tmpl_spell.power and self.leaves_damage(b.effect))
-        if gained and not status_to_damage and b.power != tmpl_spell.power and tmpl_row.get("process_prog", "None") == "None":
-            port_misses.REC.add_unknown("spells", {f"{S.spell_label(self.mod, b.id, b.name) or b.id}: power {b.power} with effect "
-                                                   f"${b.effect:02X}, on a row that deals no damage": 1})
         if (tb == bb and tl == bl and not swap and not heal and fixed_heal is None
                 and not effect_gone and not fraction_gone and not status_to_damage
                 and not (retuned and any(f[0] == GROUND_DAMAGE for f in sig))):
@@ -674,6 +671,18 @@ class SpellPorter:
                           ("fraction", b.flags3 & FRACTION_FLAG and funcs != before)):
             if did:
                 self.fixes[kind].append(label)
+
+    def powerless(self, t, b, new):
+        """A miss when the mod gave the spell a power and the finished row makes nothing of it: only statuses, no program
+        and no rule of the plugin's. Asked once the row is done, since effect_fields may still give it a program (a mod's
+        Bedevil) or the plugin its amount (a mod's Mindblow)."""
+        if not b.power or b.power == t.power or b.flags3 & (FRACTION_FLAG | HEAL_FLAG) or new.get("process_prog", "None") != "None" \
+                or M.spell(b.id) in effect_rules:
+            return
+        sig = fsig(self.fg, int(new["battle_function_group_id"]))
+        if sig and all(f[0] in STATUS_FUNCS for f in sig):
+            port_misses.REC.add_unknown("spells", {f"{S.spell_label(self.mod, b.id, b.name) or b.id}: power {b.power} with effect "
+                                                   f"${b.effect:02X}, on a row that deals no damage": 1})
 
     @staticmethod
     def rule(b, **what):
@@ -878,6 +887,7 @@ class SpellPorter:
             new["battle_function_group_id"] = str(group)
             if "spell_effects" in self.rom_bits:
                 self.effect_fields(tmpl_spell, tmpl_row, b, new, label)
+            self.powerless(tmpl_spell, b, new)
         if "spell_flags" in self.rom_bits:
             # flags2's own bits, which the template's row carried: Reflect can't bounce it (a mod's HasteX, RegenX,
             # SleepX bounced off a Reflecting ally; its Demi, Drain, Osmose went through the party's Reflect), and
