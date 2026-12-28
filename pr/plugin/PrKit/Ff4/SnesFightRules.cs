@@ -51,6 +51,9 @@ namespace PrKit.Ff4
             return (hit, evade);
         }
 
+        // A monster's row: `first` is where the picture of the rightmost monster still there begins; who doesn't reach it stands behind
+        public static bool InBackRow(int left, int width, int first) => left + width - 1 < first;
+
         // One blow. element and type: factors in halves; limit: the most it can do; sure: neither rolled nor evaded
         public static SnesBlow Fight(in SnesFighter a, in SnesFighter t, int element, int type, int limit, Func<int, int, int> roll)
         {

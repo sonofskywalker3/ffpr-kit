@@ -35,8 +35,9 @@ def forms(port, rows, rules):
         ability.set(row, "process_prog", "None")
     unmark(port)
     where, counts = seats(port)
+    left, widths = ranks(port)
     through = rules.get("through", {})
-    return {**{k: v for k, v in does.items() if v}, "seats": where, "counts": counts,
+    return {**{k: v for k, v in does.items() if v}, "seats": where, "counts": counts, "left": left, "widths": widths,
             "guarded": [party(b) for b in rules.get("guarded", ())],
             "ghosts": sorted(pid for pid, b in port.battles.items() if b.get("transparent")),
             "through": {"items": rows.contents(*through.get("items", ())),
@@ -109,6 +110,20 @@ def seats(port):
         where[str(pid)] = out
         counts[str(pid)] = [raw[f"monster{k}Count"] if raw[f"monster{k}"] != 0xFF else 0 for k in (1, 2, 3)] + [raw["hiddenMonsters"]]
     return where, counts
+
+
+def ranks(port):
+    """({party: [left edge of each member's picture..]}, {monster row: its width}) in tiles, from which the SNES makes the
+    monsters' rows (PrKit/Ff4/SnesRanks.cs); one monster alone is always in front."""
+    import ff4_art
+    import ff4_battle as FB
+    pictures, places = ff4_art.Pictures(port.mod.img.data), port.mod.img.read("monsterPosition")
+    formations, left = port.mod.formations(), {}
+    for pid, b in sorted(port.battles.items()):
+        if len(b["monsters"]) > 1:
+            left[str(pid)] = [at["x"] for at in places[formations[pid - 1]["raw"]["monsterPosition"]][:len(b["monsters"])]]
+    shown = {row: pictures.picture(m.id) for m, row in FB.monsters_of(port)}
+    return left, {str(row): p.w // 8 if p else 2 for row, p in sorted(shown.items())}        # 2: drawn as a character
 
 
 def stand(port, t, pid, place, taken):

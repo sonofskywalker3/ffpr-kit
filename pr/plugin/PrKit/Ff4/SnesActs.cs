@@ -329,7 +329,7 @@ namespace PrKit.Ff4
         {
             if (!ownHp.TryGetValue(calc.ability?.Id ?? 0, out var rule) || calc.attack == null) return null;
             int divide = rule.Divide;
-            if (rule.BackRowHalf && (calc.userCorpsId == Last.Defaine.User.CorpsId.Back || calc.targetCorpsId == Last.Defaine.User.CorpsId.Back)) divide++;
+            if (rule.BackRowHalf && (SnesRanks.Back(calc.attack, calc.userCorpsId) || SnesRanks.Back(calc.target, calc.targetCorpsId))) divide++;
             return calc.attack.CurrentHP / divide;
         }
     }

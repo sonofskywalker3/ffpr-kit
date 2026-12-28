@@ -820,11 +820,12 @@ class WholePort(Port):
 
     def members(self, f):
         """[{n, slot, type, egg, hidden}] of a formation's monsters in the ROM's order (battle/init.asm)."""
-        raw, out = f["raw"], []
+        raw, out, egg = f["raw"], [], {}
         for t in range(3):
             slot, count = raw[f"monster{t + 1}"], raw[f"monster{t + 1}Count"]
             if slot != 0xFF:
-                out += [{"slot": slot, "type": t, "egg": raw[f"monster{t + 1}Egg"]} for _ in range(count)]
+                egg.setdefault(slot, raw[f"monster{t + 1}Egg"])         # a monster named twice is one kind, the first
+                out += [{"slot": slot, "type": t, "egg": egg[slot]} for _ in range(count)]
         hide = raw["hiddenMonsters"]
         for n, m in enumerate(out):
             m["n"] = n

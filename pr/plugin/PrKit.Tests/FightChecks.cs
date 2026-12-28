@@ -76,5 +76,9 @@ static class FightChecks
         Eq(14999, SnesFightRules.Sweep(255, 198, 0, false, 14999, low), "the limit");
         Eq(99, SnesFightRules.StealChance(99, 60, 20), "steal: never sure");
         Eq(1, SnesFightRules.StealChance(10, 5, 90), "nor hopeless");
+        // the first battle: pictures at 1 (4 wide), 7 (6) and 13 (8)
+        Eq("True True False", string.Join(" ", new[] { (1, 4), (7, 6), (13, 8) }.Select(m => SnesFightRules.InBackRow(m.Item1, m.Item2, 13))), "rows with all three there");
+        Eq("True False", string.Join(" ", new[] { (1, 4), (7, 6) }.Select(m => SnesFightRules.InBackRow(m.Item1, m.Item2, 7))), "rows when the rightmost fell");
+        Eq(false, SnesFightRules.InBackRow(3, 8, 10), "a picture that reaches the front one's edge");
     }
 }

@@ -145,6 +145,12 @@ class Vanilla(unittest.TestCase):
             hiding += any(m.get("hidden") for m in b["monsters"])
         self.assertGreater(hiding, 40)
         self.assertEqual(got["ghosts"], [0x1A2, 0x1A3])
+        # what the monsters' rows are made from: as the running game has them (7E:29A5, 7E:F2A1), battle 00 and one with eggs
+        self.assertEqual([(x, got["widths"][str(r)]) for x, (_, r, _) in zip(got["left"]["1"], got["seats"]["1"])], [(3, 4), (8, 4), (10, 4)])
+        self.assertTrue(all(len(x) == len(got["seats"][pid]) > 1 for pid, x in got["left"].items()))
+        self.assertTrue(all(str(r) in got["widths"] for pid in got["left"] for _, r, _ in got["seats"][pid]))
+        egg = port.eggs[59]
+        self.assertEqual([m["row"] == egg for m in port.battles[0x12C]["monsters"]], [False, True, True, True])      # one kind, all in their eggs
         calls = port.mm.table("ability").rows[got["call"][0]]
         self.assertEqual((calls["battle_function_group_id"], calls["process_prog"]), (str(rows.function_group((19,))), "None"))
 

@@ -63,6 +63,7 @@ namespace PrKit.Ff4
                 Part("salve", () => SnesSalve.Apply(h));
                 Part("pass turn", () => SnesPassTurn.Apply(h));
                 Part("forms", () => SnesForms.Apply(h));
+                Part("rows", SnesRanks.Apply);
                 Part("auto", () => SnesAuto.Apply(h));
                 Part("arrivals", SnesArrivals.Apply);
                 Part("magnetism", () => SnesMagnet.Apply(h));

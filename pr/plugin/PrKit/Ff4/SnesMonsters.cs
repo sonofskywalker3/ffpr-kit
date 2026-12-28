@@ -155,7 +155,7 @@ namespace PrKit.Ff4
             if (m.Boss && bossOnce.Contains(ability)) { evaded = landed - 1; return 1; }
             var has = SnesFight.Statuses(t);
             if (has.Contains((int)ConditionType.Blind)) rate /= 2;
-            if (calc.isUserLeader) rate = (rate * 5 / 4) & 0xFF;       // the caster's place, not the monster's
+            if (SnesRanks.First(calc.attack, calc.isUserLeader)) rate = (rate * 5 / 4) & 0xFF;       // the caster's place, not the monster's
             if (times > 0 && oneTry.Contains(ability)) times = 1;
             if (has.Contains(SnesFight.Frog) || has.Contains(SnesFight.Focus)) times = 0;
             if (t.ConfirmedAbilityDefense() >= Unhurt) times = rate = Always;
