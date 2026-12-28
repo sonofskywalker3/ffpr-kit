@@ -93,6 +93,8 @@ For FF6, `PrKit.Ff6.SnesEsperEquip` owns the common `SetMagicStone` patch, finds
 
 `PrKit.Events.SaveMarks` writes words beside a file of the save list, by the event switches saved with it: a mod's New Game+. The event package asks for it: `"save_mark": {"switches": [126], "says": "New Game+"}`. It hooks `SaveListController.SetContentData`. Harness: `savemark <slot>`.
 
+`PrKit.FighterGlow` colors a party member's fighter by the conditions on him: the outline glows and fades in a color, and a condition can color the face. It hooks nothing: `Load(<json>)`, then `Tick()` every frame sets the six skin color slots of the fighter's material (the outline takes the sixth) and leaves them to the game when it paints a condition itself. Harness: `fighterglow`.
+
 ### FF6 command usability
 
 `SnesCommandAvailability.Register` observes the FF6 engine's `IsAvailable` result. Return null to abstain. The highest-priority decision wins, and a denial wins at equal priority. Every policy sees the same incoming value. Source-built plugins share a dispatcher and policy order for each site. Use `RegisterRelease` for `IsCommandRelease`, which controls whether a command is listed.
