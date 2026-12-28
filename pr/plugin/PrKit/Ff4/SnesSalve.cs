@@ -46,7 +46,7 @@ namespace PrKit.Ff4
                 int content = __instance.item?.ContentId ?? 0;
                 if (__result == null || __result.GetHitType() == HitType.Miss || !heals.TryGetValue(content, out int like) || PrKit.Master.Get<Content>(like) is not Content c || PrKit.Master.Get<Item>(c.TypeValue) is not Item item) return;
                 int before = __result.GetValue(true);
-                int now = SnesSpells.OfItem(__instance, item.Id, hits, among - BattleProbes.Players().Count(SnesMonsters.OutOfReach)) is int n ? Math.Abs(n) : item.StandardValue;
+                int now = SnesRecords.OfItem(__instance, item.Id, hits, among - BattleProbes.Players().Count(SnesMonsters.OutOfReach)) is int n ? Math.Abs(n) : item.StandardValue;
                 __result.SetValue(Math.Sign(before == 0 ? 1 : before) * now);
                 SnesBattle.Tell(() => $"salve on {Harness.Who(SnesBattle.UnitOf(__instance.target))}: {before} -> {now}");
             }

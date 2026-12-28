@@ -8,7 +8,7 @@ Last.Systems.CalcControllerProvider, and the functions of a row in Last.Battle.F
 judge's (ff4.py): every hit lands, and what a hit's chance was is said beside the numbers.
 
 The kit's hooks (PrKit/Ff4) come on top when the port names them in "ff4_battle": SnesHitLimit, SnesMonsters (monsters
-evade), SnesActs (own_hp, by_stat), SnesFight (fixed_items), SnesSalve and SnesSpells (the SNES's arithmetic where the
+evade), SnesActs (own_hp, by_stat), SnesFight (fixed_items), SnesSalve and SnesRecords (the SNES's arithmetic where the
 game's is another: ff4_spells.py).
 """
 from collections import namedtuple

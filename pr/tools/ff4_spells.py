@@ -3,7 +3,7 @@
 The remaster counts most of it as the SNES does, but not all: the extra damage of a strong spell isn't held at 255, damage by
 somebody's HP is shared out among the targets and has no luck in it, what a weapon casts is one big hit instead of several
 that always land, a potion heals a set number, a monster that calls a creature deals as much as a caller. So the port says of
-every row what its record on the SNES says, and the kit (PrKit/Ff4/SnesSpells.cs) counts by that. Both are held against the
+every row what its record on the SNES says, and the kit (PrKit/Ff4/SnesRecords.cs) counts by that. Both are held against the
 ROM's own code: this file by the ROM judge (romjudge/attacks_ff4.py), the kit's by what the ROM made of the same acts
 (ff4_spell_vectors.py).
 

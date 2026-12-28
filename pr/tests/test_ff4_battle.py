@@ -79,6 +79,22 @@ class Vanilla(unittest.TestCase):
         self.assertEqual(len(names), 1)
         self.assertNotIn(names[0], ("", "None"))
 
+    def test_what_spells_and_items_do(self):
+        r, abilities = self.rows, self.port.mm.table("ability").rows
+        fire, mist, strike = (self.port.spell_row(slot) for slot in (0x1D, 0x74, 0xA7))
+        copy, own = r.spell(0x1D, use_value=0), r.spell(0x1D, standard_value=7)
+        self.port.mm.table("ability").set(mist, "invalid_boss", 1)                                 # as the port makes a row of its record
+        out = FB.spells(self.port, r, {}, FB.SURE, {copy: {"does": None}}, apart=(0xCF,))
+        rules = {int(row): rule for row, rule in out["abilities"].items()}
+        self.assertEqual(rules[fire], {"does": "damage", "power": 4, "hit": 100})
+        self.assertEqual((rules[own]["power"], rules[copy]), (7, {"does": None}))
+        self.assertEqual((rules[mist]["least"], abilities[mist]["invalid_boss"]), (True, "0"))      # lands on a boss too
+        self.assertEqual(rules[strike]["does"], "strike")
+        self.assertNotIn("42", [self.port.mm.table("function_group").rows[int(abilities[strike]["battle_function_group_id"])][f"function{k}_id"] for k in (1, 2, 3)])
+        potion, stronger = (str(self.port.idm.item(i)[1]) for i in (0xCE, 0xCF))
+        self.assertEqual(out["items"][potion], {"does": "heal", "power": 2, "hit": 100, "hits": 8})
+        self.assertNotIn(stronger, out["items"])
+
     def test_monsters_evade_as_the_game_loads_them(self):
         made = self.rows.spell(0x74)                       # an attack of the monsters': one hit at least, one alone on a boss
         got = FB.evasion(self.port, self.rows.copies)

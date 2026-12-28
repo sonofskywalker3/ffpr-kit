@@ -18,7 +18,7 @@ namespace PrKit.Ff4
     //   "spells": {"abilities": {"<ability>": {"does", "power", "hit", ..}}, "items": {"<item row>": {..}}}
     // The damage and what comes with it, a status or the caster's share of a drain, go by the same hits: what was rolled
     // for the one stands for the others.
-    public static class SnesSpells
+    public static class SnesRecords
     {
         const int Dead = (int)ConditionType.UnableFight, Undead = 4;                              // of condition.csv and of the species
         const int Weak = 1, HalfOf = 2, Absorbs = 4, VeryWeak = 0x191, Immune = 0x192;            // what a target does with an element
@@ -42,7 +42,7 @@ namespace PrKit.Ff4
             if (SnesBattle.Part("spells") is not JsonElement rows) return "the game's own";
             foreach (var (id, r) in SnesBattle.Rows(rows, "abilities")) abilities[id] = Read(r);
             foreach (var (id, r) in SnesBattle.Rows(rows, "items")) items[id] = Read(r);
-            var report = new HookGroup(h, typeof(SnesSpells), "FF IV SNES spells")
+            var report = new HookGroup(h, typeof(SnesRecords), "FF IV SNES spells")
                 .Add(typeof(CalcControllerProvider), "GetMagicStatus", postfix: nameof(Magic_Postfix), priority: Priority.First + 1)
                 .Add(typeof(CalcControllerProvider), "GetFixedBaseValueMagicStatus", postfix: nameof(Based_Postfix), priority: Priority.First + 1)
                 .Add(typeof(CalcControllerProvider), "GetRecoveryStatus", postfix: nameof(Heal_Postfix), priority: Priority.First + 1)

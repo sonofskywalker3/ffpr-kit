@@ -103,7 +103,7 @@ namespace PrKit.Ff4
         // The game's result for a spell on anyone: a monster's evasion and the limit. The game rolled the caster's hits.
         internal static void Spell(CalcControllerProvider calc, ICalcResult result)
         {
-            if (SnesSpells.Counts(calc)) return;
+            if (SnesRecords.Counts(calc)) return;
             if (result == null || SnesForms.Untouched(calc, result) || result.GetHitType() is not (HitType.Hit or HitType.Critical or HitType.Recovery)) return;
             int value = result.GetValue(true);
             if (SnesActs.Healing(calc) is int own) result.SetValue(value = value < 0 ? -own : own);
@@ -136,7 +136,7 @@ namespace PrKit.Ff4
         {
             try
             {
-                if (SnesSpells.Rolls(__instance)) return;
+                if (SnesRecords.Rolls(__instance)) return;
                 if (__result == null || SnesForms.Untouched(__instance, __result) || __result.GetHitType() == HitType.Miss || Of(__instance.target) is not Monster m || m.MagicTimes == 0) return;
                 var a = __instance.attack;
                 if (a == null) return;
