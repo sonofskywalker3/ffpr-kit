@@ -4,6 +4,7 @@ using HarmonyLib;
 using Last.Battle;
 using Last.Data.Master;
 using Last.Defaine;
+using Last.Defaine.Master;
 using Last.Systems;
 
 namespace PrKit.Ff4
