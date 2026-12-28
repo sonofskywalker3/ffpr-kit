@@ -6,6 +6,7 @@ using BepInEx.Configuration;
 using HarmonyLib;
 using PrKit;
 using PrKit.Ff6;
+using PrKit.Snes;
 
 // Tiny test runner (as Rules.Tests): each Test() prints PASS/FAIL; exit code = number of failures.
 // Only the kit's parts that need no game run here: which PR a process name is, request files,
@@ -19,6 +20,7 @@ static class Program
         if (args.Length == 2 && args[0] == "snesai") return SnesAiFf5Checks.Judge(args[1]);      // tools/romjudge/ai_ff5.py
         if (args.Length == 2 && args[0] == "snesblow") return SnesBlowFf5Checks.Judge(args[1]);  // tools/romjudge/blow_ff5.py
         Test("game from process name", GameNames);
+        Test("area music gives a reused track its volume back once", AreaMusic);
         Test("request file parsing", Requests);
         Test("request file is taken once", RequestTakenOnce);
         Test("feature switches and isolation", FeatureSwitches);
@@ -435,6 +437,28 @@ static class Program
     static void Eq<T>(T want, T got, string what)
     {
         if (!EqualityComparer<T>.Default.Equals(want, got)) throw new Exception($"{what}: want {want}, got {got}");
+    }
+
+    static void AreaMusic()
+    {
+        var rules = BgmRules.Load("""{"maps":{"12":{"from":[3],"slot":42}}}""");
+        var channels = new BgmChannels { Rules = rules };
+        bool Enter(int map, int serial)
+        {
+            var choice = rules.Resolve(3, 0, map, int.MinValue, channels.PlayingSlot(0), _ => true);
+            Eq(3, channels.Play(0, 3, 0, choice), "native track");
+            var field = channels.Chans[0];
+            bool restore = field.FinishPlay(serial);
+            if (field.Ours) field.MutedSerial = serial;
+            return restore;
+        }
+        Eq(false, Enter(12, 71), "area override");
+        Eq(false, Enter(12, 71), "override continues");
+        Eq(false, channels.Chans[1].FinishPlay(72), "battle channel");
+        Eq(true, Enter(13, 71), "same instance after leaving");
+        Eq(false, Enter(13, 71), "native volume left alone");
+        Eq(false, Enter(12, 71), "back in the area");
+        Eq(false, Enter(13, 73), "new instance keeps its fade");
     }
 
     static void BattleOpenings()

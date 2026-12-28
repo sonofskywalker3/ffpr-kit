@@ -24,6 +24,8 @@
          calculator and target-phase policies. -->
     <Compile Include="..\PrKit\*.cs" />
     <Compile Include="..\PrKit\Snes\RecordedSounds.cs" />
+    <Compile Include="..\PrKit\Snes\BgmRules.cs" />
+    <Compile Include="..\PrKit\Snes\BgmChannels.cs" />
     <Compile Include="..\PrKit\Snes\WaveOutStream.cs" />
     <Compile Include="..\PrKit\Events\*.cs" />
     <Compile Include="..\PrKit\Ai\*.cs" />
