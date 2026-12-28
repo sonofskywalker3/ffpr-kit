@@ -75,7 +75,7 @@ namespace PrKit.Ff4
                 Part("rows", SnesRanks.Apply);
                 Part("auto", () => SnesAuto.Apply(h));
                 Part("arrivals", SnesArrivals.Apply);
-                Part("held", () => SnesHeld.Apply(h));
+                Part("held", SnesHeld.Apply);
                 Part("magnetism", () => SnesMagnet.Apply(h));
                 Part("grounds", () => SnesGrounds.Apply(h));
                 Part("growth", () => SnesGrowth.Apply(h));

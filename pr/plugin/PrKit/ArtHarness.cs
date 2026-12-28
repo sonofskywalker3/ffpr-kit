@@ -25,9 +25,11 @@ namespace PrKit
             mine = whose;
             Harness.Register("battlebackdrop", (a, tick) => $"{BackdropLooks.Describe()}; {BattleBackdropTextures.Describe()}",
                 "battlebackdrop: the background row the last battle loaded and what the mod's colors repainted");
+#if FF4_BUILD || FF5_BUILD || FF6_BUILD      // (RoomColors: the games with room palettes)
             Harness.Register("roomcolors", (a, tick) => a.Length > 1 && a[0] == "save" ? RoomColors.Save(a[1])
                                  : a.Length > 0 && a[0] == "sheets" ? RoomColors.Sheets() : RoomColors.Describe(),
                              "roomcolors [sheets | save FOLDER]: the room or tile sheet drawn in the mod's colors; its sheets and the tiles it has from others; save: the sheets as they are now, as PNGs");
+#endif
             Harness.Register("weaponlooks", (a, tick) => WeaponLooks.Describe(), "weaponlooks: the weapon sprites drawn in the mod's colors");
             Harness.Register("tileregions", (a, tick) => Regions(), "tileregions: the room's tiles that change by script (doors, bridges): each region's cell, its tiles and the one drawn now");
             Harness.Register("worldmap", World, "worldmap [menu|size]: the worlds' pictures drawn as the mod's, the map menu's places the party has been to; menu: opens the map menu; size: the minimap's next size");

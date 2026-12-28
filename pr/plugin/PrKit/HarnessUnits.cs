@@ -1,3 +1,4 @@
+#if FF4_BUILD || FF5_BUILD || FF6_BUILD
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -300,10 +301,12 @@ namespace PrKit
                     abilities = new Il2CppSystem.Collections.Generic.List<Ability>();
                     abilities.Add(commandAbility);
                 }
-#if !FF5_BUILD
+#if FF4_BUILD || FF6_BUILD
                 act = new BattleActData(who, arr, cmd, abilities, items, actType, tt, BattleActData.UseType.Item);
 #else
                 act = new BattleActData(who, arr, cmd, items, actType, tt);
+#endif
+#if FF5_BUILD
                 // (this constructor adds the Item command's own ability, which does nothing, and the game only looks
                 // at an act's item when it has no ability)
                 if (command == 2) { act.abilityList?.Clear(); act.ChangeUseType(BattleActData.UseType.Item); }
@@ -344,3 +347,4 @@ namespace PrKit
         }
     }
 }
+#endif

@@ -1,3 +1,4 @@
+#if FF4_BUILD || FF5_BUILD || FF6_BUILD
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -140,3 +141,4 @@ namespace PrKit
         }
     }
 }
+#endif
