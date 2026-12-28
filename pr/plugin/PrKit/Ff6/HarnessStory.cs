@@ -35,8 +35,8 @@ namespace PrKit.Ff6
             if (registered) return;
             registered = true;
             if (h != null && Harness.Active)
-                Hooks.Patch(h, HarmonyLib.AccessTools.Method(typeof(Last.Interpreter.Instructions.External.Message), "Select"),
-                            typeof(HarnessStory), prefix: nameof(Select_Prefix));
+                answers = Hooks.Patch(h, HarmonyLib.AccessTools.Method(typeof(Last.Interpreter.Instructions.External.Message), "Select"),
+                                      typeof(HarnessStory), prefix: nameof(Select_Prefix)) ? new Queue<int>() : null;
             Harness.Register("answer", Answer, "answer [N ...]: the next script menus (Select) answered N... at once, as the player " +
                 "would pick (0 = the first choice); no argument: the menus answered so far and the answers left");
             Harness.Register("story", Story, "story [flags CAT:I=V ... | undo | join ID ... | leave ID ...]: a story-state fixture: set story flags " +
@@ -320,11 +320,12 @@ namespace PrKit.Ff6
         }
 
         // --- answer: a scene's menus picked from a queue (a mod's bcanswer, for any FF6 mod) ---------------------------
-        static readonly Queue<int> answers = new Queue<int>();
+        static Queue<int> answers;      // null: the mod gave Register no Harmony, so nothing answers here
         static readonly List<string> answered = new List<string>();
 
         static string Answer(string[] a)
         {
+            if (answers == null) return "error: answer isn't hooked in this mod (HarnessStory.Register without its Harmony): use the mod's own";
             if (a.Length == 0) return $"answer: menus answered {(answered.Count == 0 ? "none" : string.Join(" | ", answered))}; left {answers.Count}";
             answers.Clear();
             foreach (var x in a)
