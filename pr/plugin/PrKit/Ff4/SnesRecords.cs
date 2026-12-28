@@ -6,6 +6,7 @@ using System.Text.Json;
 using HarmonyLib;
 using Last.Battle;
 using Last.Data;
+using Last.Defaine;
 using Last.Systems;
 
 namespace PrKit.Ff4
@@ -104,7 +105,7 @@ namespace PrKit.Ff4
         // the SNES asks in this order: what it is immune to, takes half of or absorbs, is very weak or weak to
         static (int Halves, bool Absorbs) Element(CalcControllerProvider calc)
         {
-            int group = calc.ability?.AttributeGroupId ?? calc.item?.Item?.AttributeGroupId ?? 0, one = calc.ability?.AttributeId ?? calc.item?.Item?.AttributeId ?? 0;
+            int group = calc.ability?.AttributeGroupId ?? 0, one = calc.ability?.AttributeId ?? calc.item?.Item?.AttributeId ?? 0;
             var of = new HashSet<int>();
             var list = group > 0 ? GroupMasterUtility.GetActiveAttributeList(group) : null;
             if (list != null) foreach (int e in new Il2CppSystem.Collections.Generic.List<int>(list.Cast<Il2CppSystem.Collections.Generic.IEnumerable<int>>())) of.Add(e);
