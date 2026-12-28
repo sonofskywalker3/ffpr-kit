@@ -45,17 +45,19 @@ class Port(SnesPort):
     phrases: {SNES text: words} for the dialogue, words: known words for its cut ones (ff4_text); places: {SNES map title: words},
     rooms: the titles that are kinds of rooms (ff4_places); messages: {battle message number: words} of the mod's own ones;
     classes: {PR job without a name: its name}; credits: (the mod's title, then who made it), shown before the remaster's own;
-     battle: the battle rules in the mod's code (ff4_battle); party: what its code does with members who leave (ff4_party)."""
+     battle: the battle rules in the mod's code (ff4_battle); party: what its code does with members who leave (ff4_party);
+     again: its New Game+ (ff4_again)."""
 
     GROWN_JOB = 4                   # the remaster's job of Rydia as an adult
 
     def __init__(self, mod_data, name, vanilla_data=None, gd=None, idmap=None, out=None, read_font=True, combat=None, font=None,
                  attack_looks=None, weapon_likes=None, party_art=None, phrases=None, words=(), places=None, rooms=(),
-                 messages=None, classes=None, credits=(), battle=None, people=None, save_mark=None, party=None):
+                 messages=None, classes=None, credits=(), battle=None, people=None, save_mark=None, party=None, again=None):
         super().__init__(name, "ff4", gd, idmap or M4.load(), out, combat)
         self.battle = battle             # the mod's own battle rules (ff4_battle.py)
         self.save_mark = save_mark       # the words beside a file of the save list and the switches that ask for them (Events/SaveMarks.cs)
         self.party = party               # what its code does with who joins and leaves (ff4_party.Members)
+        self.again = again               # its New Game+ (ff4_again)
         self.people = people or {}       # what the mod's code does with its people (ff4_people.People's rule, own, looks)
         self.van = F4.Game(vanilla_data if vanilla_data is not None else open(F4.vanilla_rom_path(), "rb").read())
         self.mod = F4.Game(mod_data, font=font)
@@ -881,7 +883,7 @@ class Port(SnesPort):
         self.mm.asset("end_roll", self.END_ROLL + "stuff_ja.txt", text[:head.start(1)] + own + text[head.start(1):])
         self.log(f"credits: {title} at the head of the end roll")
 
-    def members(self):
+    def party_members(self):
         """Who joins and leaves by which number (ff4_party), with the characters' start gear as ported."""
         import ff4_party
         t = self.mm.table("character_status")
@@ -919,12 +921,12 @@ class Port(SnesPort):
         import ff4_people as FP
         import ff4_ways as FW
         people = FP.People(mod, FW.World(mod, van), van, **self.people)
-        members = self.members()
+        members = self.party_members()
         pkg = EV.package(mod, self.name, vanilla=van, own="all",
                          dialog_key=lambda key: dialogue_key(self.name, key), texts=self.composer.compose, parties=parties, items=items,
                          songs=songs, sounds=sounds, ambience=SM.AMBIENCE,
                          spells=self.learned_ability, spell_lists={k: sorted(v) for k, v in who.items()}, shops=self.shop_ids(),
-                         save_mark=self.save_mark, people=people, scenes=getattr(getattr(self, "map_port", None), "scenes", None), party=members, walkers=members.walkers())
+                         save_mark=self.save_mark, people=people, scenes=getattr(getattr(self, "map_port", None), "scenes", None), party=members, walkers=members.walkers(), again=self.again)
         self.figures = people.write_rows(self.mm.table("mapobject"))
         rom = EV.Rom(mod, van)
         pkg["dialect"] = "event_dialect.json"

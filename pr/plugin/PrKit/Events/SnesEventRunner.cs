@@ -224,6 +224,8 @@ namespace PrKit.Events
         public const string PositionMark = "KIT:snesev_pos";
         public const string RunCommand = "KIT:snesev_run";
         static string asked;        // the event a script asked for (RunCommand)
+        // an event by its number, once nothing else runs
+        public static void Ask(int ev) => asked = "event:" + ev;
         public const string BitsCommand = "KIT:snesev_bits";
 
         // the player's tilemap cell (SetPos's cells, as Positions gives them), or null off the field

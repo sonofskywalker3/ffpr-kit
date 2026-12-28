@@ -21,7 +21,8 @@ namespace PrKit.Events
         }
         // where a New Game of the port starts (package "start"; PortStart): the event it runs first, on the SNES map it
         // stands on, and the PR map and arrival point the game starts on (the port's initialize_data rows say the same)
-        public sealed class StartInfo { public int Event, SnesMap = -1, Map = -1, Point = -1, Warp = -1; }
+        // (Again: the story bit an event sets to have it run once more, for a New Game+; Ff4/StoryAgain)
+        public sealed class StartInfo { public int Event, SnesMap = -1, Map = -1, Point = -1, Warp = -1, Again = -1; }
         public StartInfo Start;
         // the story bits a new game starts with (package "init_bits": the game's own initial switch table as the mod
         // left it, e.g. NPC switches): bit InitFirst + i is bit i of InitBits
@@ -267,6 +268,7 @@ namespace PrKit.Events
         public sealed class Pack
         {
             public int Formation, Party = -1, RareParty = -1, Odds;
+            public Ops Before;              // "ops": the PR's commands before the fight (who stands in it); SnesEventPrHost.FightOver ends it
             public static bool? Second;     // a test's choice (harness `fights second`): always or never the rarer one; null: the draw
             public int Choose(Random rng) => Odds > 0 && RareParty > 0 && (Second ?? rng.Next(256) < Odds) ? RareParty : Party;
         }
@@ -467,6 +469,7 @@ namespace PrKit.Events
                         of.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : none;
                     var pack = new Pack { Formation = x.Value.GetProperty("formation").GetInt32(), Party = Num(x.Value, "party", -1) };
                     if (x.Value.TryGetProperty("rare", out var rare)) { pack.RareParty = Num(rare, "party", -1); pack.Odds = Num(rare, "odds", 0); }
+                    if (x.Value.TryGetProperty("ops", out var before)) pack.Before = ReadOps(before);
                     p.Packs[int.Parse(x.Name)] = pack;
                 }
             if (e.TryGetProperty("maps", out var mp))
@@ -567,7 +570,7 @@ namespace PrKit.Events
             if (e.TryGetProperty("start", out var st) && st.ValueKind == JsonValueKind.Object && st.TryGetProperty("event", out var se))
             {
                 int Int(string k) => st.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : -1;
-                p.Start = new StartInfo { Event = se.GetInt32(), SnesMap = Int("snes_map"), Map = Int("map"), Point = Int("point"), Warp = Int("warp") };
+                p.Start = new StartInfo { Event = se.GetInt32(), SnesMap = Int("snes_map"), Map = Int("map"), Point = Int("point"), Warp = Int("warp"), Again = Int("again") };
             }
             if (e.TryGetProperty("native_flags", out var nf) && nf.ValueKind == JsonValueKind.Array)
                 foreach (var r in nf.EnumerateArray())

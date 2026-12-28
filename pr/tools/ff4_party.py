@@ -1,5 +1,7 @@
 """Who is with the party in an FF IV ROM, for ff4_events.package (its commands E7 and E8 as PrKit/Ff4/PartyMembers.cs's script calls).
 
+and who fights alone (its command EC: a table of battles, each with one number).
+
 A member is a number (the low five bits of their record's first byte), one person under several: Kain is 2 the first time, 15 when he
 comes back. Three tables of the ROM say who and what a number is:
   NAMES     number -> the name's number (menu/main.asm); a mod can give a number to somebody else (Ultima: 10, 12 and 20 are
@@ -13,6 +15,9 @@ from collections import namedtuple
 NAMES, JOINS, LEAVES = 0x018457, 0x00E69A, 0x00E71D
 NUMBERS = 21                    # 1-21; a mod's number past vanilla's reads on in the code behind the table
 KEPT = 0x80
+FIGHTERS, FIGHTS = 0x00E509, 0x00E516       # who, and in which battle (EventCmd_ec); the last two battles are one row
+FIGHT_CODE = 0x00E3A6, "ad0018d916e5d008ad0118d917e5f02ac8c8c01a00"        # LDA $1800 / CMP battles,Y ...: the table's reader
+WITHOUT, NEW = 3, (0x0D, 0x0C)              # this number doesn't fight in its battles, all the others do; the records of the last row
 CECIL = 0                       # his name's number: two records, the remaster's two characters
 RYDIA_GROWN = 0x11, 0x0B        # the number that comes back as the class of a grown-up (EventCmd_e7 writes it)
 
@@ -95,6 +100,25 @@ class Members:
             return ""
         bit = self.rules.get("bag", {}).get(number)
         return f"KIT:leave {m.character}" + ("" if bit is None else f" bag {bit:02X}")
+
+    def fights(self):
+        """{battle: the script call before it} for the fights with a party of their own."""
+        at, code = FIGHT_CODE
+        if self.read(at, len(code) // 2).hex() != code:
+            raise ValueError("party members: the fights of one character are read elsewhere in this ROM")
+        who, table = self.read(FIGHTERS, 13), self.read(FIGHTS, 26)
+        out = {}
+        for k in range(13):
+            battle = table[2 * k] | table[2 * k + 1] << 8
+            if k > 10:                  # two new characters: the first with bare hands
+                pair = [next(m for m in self.members.values() if m.record == r) for r in NEW]
+                gear = "", ",".join(map(str, self.gear[pair[1].character]))
+                out[battle] = "KIT:fighters new " + " ".join(f"{m.character}:{m.job}:{g}" for m, g in zip(pair, gear))
+            elif who[k] == WITHOUT:
+                out[battle] = f"KIT:fighters without {self.members[WITHOUT].character}"
+            else:
+                out[battle] = f"KIT:fighters only {self.members[who[k]].character}"
+        return out
 
     def turn(self):
         """Cecil into whichever he isn't, with his level; each keeps his own gear."""

@@ -8,6 +8,7 @@ using Last.Defaine;
 using Last.Defaine.User;
 using Last.Management;
 using PrKit.Events;
+using Character = Last.Interpreter.Instructions.External.Character;
 using Corps = Last.Interpreter.Instructions.External.Corps;
 using Native = Last.Interpreter.Instructions.SystemCall.Current;
 
@@ -25,11 +26,16 @@ namespace PrKit.Ff4
     //   SysCall "KIT:form ID fresh C,C,..."        somebody the remaster has as two characters turns into the other, as new
     //   SysCall "KIT:form ID OTHER kept"           into whichever of the two they aren't, with their level; each has their own gear
     //
+    //   SysCall "KIT:fighters only ID"             the event's next fight is this one's alone, whole and well; the others are back after it
+    //   SysCall "KIT:fighters without ID"          or everybody's but this one's
+    //   SysCall "KIT:fighters new ID:JOB:C,C ID:JOB:"   or of these two as a new game has them (no C: bare hands), who are after it
+    //                                              what they were
+    //
     // ID: character_status id. JOB: a job id, or "7/27:4": 7, and 4 once event bit 27 (hex) is on. C: content ids by slot.
     // What was worn by who comes back in other gear is gone, as on the SNES. Harness: `members`.
     public static class PartyMembers
     {
-        const string JoinCommand = "KIT:join", LeaveCommand = "KIT:leave", FormCommand = "KIT:form";
+        const string JoinCommand = "KIT:join", LeaveCommand = "KIT:leave", FormCommand = "KIT:form", FightersCommand = "KIT:fighters";
 
         // the numbers a level-up, a seed or a mod can have raised
         static readonly string[] Raised = { "MaxHp", "MaxMp", "Power", "Vitality", "Agility", "Intelligence", "Spirit", "Magic", "Luck" };
@@ -39,7 +45,9 @@ namespace PrKit.Ff4
             Answer(h, JoinCommand, Join, loaded);
             Answer(h, LeaveCommand, Leave, loaded);
             Answer(h, FormCommand, Form, loaded);
-            Harness.Register("members", (a, tick) => a.Length == 0 ? State() : Try(a), "members [join|leave|form ...]: everybody the player has met: level, numbers, gear, place; or one of the party's script commands");
+            Answer(h, FightersCommand, Fighters, loaded);
+            SnesEventPrHost.FightOver = Together;
+            Harness.Register("members", (a, tick) => a.Length == 0 ? State() : Try(a), "members [join|leave|form|fighters ...|together]: everybody the player has met: level, numbers, gear, place; or one of the party's script commands");
         }
 
         static void Answer(Harmony h, string command, Func<string[], string> run, Func<bool> loaded) => SysCalls.Register(h, command, (args, mc) =>
@@ -52,7 +60,8 @@ namespace PrKit.Ff4
 
         static string Try(string[] a) => a[0] switch
         {
-            "join" => Join(a[1..]), "leave" => Leave(a[1..]), "form" => Form(a[1..]), _ => "error: members [join|leave|form ...]",
+            "join" => Join(a[1..]), "leave" => Leave(a[1..]), "form" => Form(a[1..]), "fighters" => Fighters(a[1..]), "together" => Together(true),
+            _ => "error: members [join|leave|form|fighters ...|together]",
         };
 
         static string Join(string[] a)
@@ -109,6 +118,103 @@ namespace PrKit.Ff4
             return Tell(next);
         }
 
+        // --- a fight with a party of its own ---
+
+        sealed class Before
+        {
+            public List<(int Id, int Seat, CorpsId Row)> Seats;
+            public List<Numbers> Guests = new();
+        }
+
+        // everything a fight as somebody new changes in a record
+        sealed class Numbers
+        {
+            public int Id, Job, Level, Exp, Hp, Mp;
+            public int[] More;
+            public List<(EquipSlotType Slot, int Content)> Worn;
+            public int[] Lent;
+
+            public static Numbers Of(OwnedCharacterData who)
+            {
+                var p = who.Parameter;
+                return new Numbers { Id = who.characterStatusId, Job = who.JobId, Level = p.AddtionalLevel, Exp = who.AdditionalExp, Hp = p.CurrentHP, Mp = p.CurrentMP,
+                    More = Raised.Select(s => (int)PartyMembers.More(s).GetValue(p)).ToArray(), Worn = PartyMembers.Worn(who).Select(w => (w.Slot, w.Item.ContentId)).ToList() };
+            }
+
+            public void Back()
+            {
+                if (PartyRecords.Of(Id) is not { } who) return;
+                var p = who.Parameter;
+                for (int k = 0; k < Raised.Length; k++) PartyMembers.More(Raised[k]).SetValue(p, More[k]);
+                p.AddtionalLevel = Level;
+                who.AdditionalExp = Exp;
+                Turn(who, Job);
+                Undress(who);
+                foreach (int c in Lent.Where(c => c != 0 && !Bare(c))) new OwnedItemClient().RemoveOwnedItem(c, 1);
+                foreach (var (slot, content) in Worn) Wear(who, slot, content);
+                who.UpdateParameter();
+                (p.CurrentHP, p.CurrentMP) = (Hp, Mp);
+            }
+        }
+
+        static Before before;
+
+        static string Fighters(string[] a)
+        {
+            Together();
+            var places = PartyRecords.Places();
+            var corps = UserDataManager.Instance().GetCorpsListClone();
+            var was = new Before { Seats = places.Select((id, seat) => (id, seat, corps[seat].Id)).Where(s => s.id != 0).ToList() };
+            var stay = a[0] switch
+            {
+                "only" => places.Where(id => id == int.Parse(a[1])).ToList(),
+                "without" => places.Where(id => id != 0 && id != int.Parse(a[1])).ToList(),
+                _ => new List<int>(),
+            };
+            if (a[0] == "new")
+                foreach (var g in a.Skip(1).Select(t => t.Split(':')))
+                {
+                    int id = int.Parse(g[0]);
+                    var who = Record(id, out _);
+                    var kept = Numbers.Of(who);
+                    kept.Lent = g[2] == "" ? Array.Empty<int>() : g[2].Split(',').Select(int.Parse).ToArray();
+                    was.Guests.Add(kept);
+                    Renew(who);
+                    Turn(who, int.Parse(g[1]));
+                    Undress(who);
+                    Put(who, kept.Lent);
+                    stay.Add(id);
+                }
+            if (stay.Count == 0) return "error: none of them is here; the fight is everybody's";
+            before = was;
+            foreach (int id in places.Where(id => id != 0 && !stay.Contains(id))) Corps.RemoveMemberFromCorps(id);
+            if (a[0] == "new") for (int k = 0; k < stay.Count; k++) Corps.AddMemberToCorps(stay[k], k, was.Seats.Count > k ? was.Seats[k].Row : CorpsId.Front);
+            if (a[0] != "without") foreach (int id in stay) { Cure(id); Refill(PartyRecords.Of(id)); }
+            return "fighting: " + string.Join("; ", stay.Select(id => Tell(PartyRecords.Of(id))));
+        }
+
+        // whoever stood aside is back in their place
+        static void Together() => Together(false);
+
+        static string Together(bool say)
+        {
+            if (before == null) return say ? "nobody stands aside" : null;
+            var was = before;
+            before = null;
+            foreach (int id in PartyRecords.Places().Where(id => id != 0)) Corps.RemoveMemberFromCorps(id);
+            foreach (var g in was.Guests) g.Back();
+            foreach (var (id, seat, row) in was.Seats) Corps.AddMemberToCorps(id, seat, row);
+            Kit.Info("[kit] members together again: " + string.Join(" ", PartyRecords.Places()));
+            return say ? State() : null;
+        }
+
+        static void Cure(int id)
+        {
+            var on = PartyRecords.Of(id)?.Parameter?.CurrentConditionList;
+            if (on == null) return;
+            foreach (int c in on.ToArray().Where(c => c != null).Select(c => c.ConditionType).ToList()) Character.RemoveCondition(id, c);
+        }
+
         // the names of the game's two records of one person are one message
         static bool SameName(OwnedCharacterData a, OwnedCharacterData b) => a.characterStatus?.MesIdName == b.characterStatus?.MesIdName;
 
@@ -154,16 +260,29 @@ namespace PrKit.Ff4
         // New gear on, what was worn is gone.
         static void Dress(OwnedCharacterData who, int[] gear)
         {
-            var (chars, items) = (new OwnedCharacterClient(), new OwnedItemClient());
             var worn = Worn(who).Select(w => w.Item.ContentId).ToList();
-            chars.RemoveAllEquip(who.Id);
-            foreach (int content in worn) if (!Bare(content)) items.RemoveOwnedItem(content, 1);
+            Undress(who);
+            foreach (int content in worn) if (!Bare(content)) new OwnedItemClient().RemoveOwnedItem(content, 1);
+            Put(who, gear);
+        }
+
+        static void Undress(OwnedCharacterData who) => new OwnedCharacterClient().RemoveAllEquip(who.Id);        // (into the bag)
+
+        // new pieces on, by slot
+        static void Put(OwnedCharacterData who, int[] gear)
+        {
             for (int k = 0; k < gear.Length; k++)
             {
                 if (gear[k] == 0 || Bare(gear[k])) continue;
-                items.AddOwnedItem(gear[k], 1);
-                if (UserDataManager.Instance().SearchOwnedItem(gear[k]) is { } item) chars.SetEquip(who.Id, (EquipSlotType)(k + 1), item);
+                new OwnedItemClient().AddOwnedItem(gear[k], 1);
+                Wear(who, (EquipSlotType)(k + 1), gear[k]);
             }
+            who.UpdateEquipParameter();
+        }
+
+        static void Wear(OwnedCharacterData who, EquipSlotType slot, int content)
+        {
+            if (UserDataManager.Instance().SearchOwnedItem(content) is { } item) new OwnedCharacterClient().SetEquip(who.Id, slot, item);
             who.UpdateEquipParameter();
         }
 
@@ -180,7 +299,6 @@ namespace PrKit.Ff4
         static void Turn(OwnedCharacterData who, int job)
         {
             if (who.JobId == job) return;
-            var user = UserDataManager.Instance();
             new UserDataClient().AddReleaseJob(job);
             new OwnedCharacterClient().SwitchJob(who.Id, job);
         }
@@ -206,14 +324,6 @@ namespace PrKit.Ff4
         }
 
         static string State() => string.Join("\n", new[] { "members: places " + string.Join(" ", PartyRecords.Places()) }.Concat(PartyRecords.Met().Select(Tell)));
-    }
-}
-
-namespace PrKit.Events
-{
-    static partial class SnesEventRunner
-    {
-        static partial void EnableForGame(Harmony h, Func<bool> loaded) => Ff4.PartyMembers.Enable(h, loaded);
     }
 }
 #endif

@@ -50,6 +50,14 @@ class Party(unittest.TestCase):
         self.assertEqual(self.party.turn(), f"KIT:form {self.party.forms[0]} {self.party.forms[1]} kept")
         self.assertIsNone(self.party.join(25))
 
+    def test_who_fights_alone(self):
+        who, fights = self.party.characters(), self.party.fights()
+        self.assertEqual(len(fights), 13)
+        self.assertEqual([fights[b] for b in (0xF7, 0xF1, 0xF6)],
+                         [f"KIT:fighters without {who[3]}", f"KIT:fighters only {who[1]}", f"KIT:fighters only {who[11]}"])
+        self.assertEqual(fights[0x1B3], f"KIT:fighters new {who[21]}:{self.party.members[21].job}: {who[19]}:{self.party.members[19].job}:{who[19]},0")
+        self.assertEqual(fights[0x1B3], fights[0x1B4])
+
     def test_who_walks_for_them(self):
         walkers = self.party.walkers()
         self.assertEqual(walkers[1], self.party.forms)
