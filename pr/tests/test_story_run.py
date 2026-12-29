@@ -38,6 +38,31 @@ def log(*lines):
 
 
 class StoryRun(unittest.TestCase):
+    def test_returning_saves(self):
+        from pathlib import Path
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as d:
+            back, saves = Path(d) / "back", Path(d) / "saves"
+            back.mkdir()
+            saves.mkdir()
+            (saves / "old").touch()
+            with self.assertRaises(ValueError):
+                story.replace_saves(back, saves)
+            (back / "new").touch()
+            rename = os.rename
+
+            def busy(src, dst):
+                if src == back:
+                    raise PermissionError("busy")
+                rename(src, dst)
+
+            with patch.object(os, "rename", busy), self.assertRaises(PermissionError):
+                story.replace_saves(back, saves)
+            self.assertTrue((saves / "old").exists())
+            self.assertTrue((back / "new").exists())
+            story.replace_saves(back, saves)
+            self.assertEqual(os.listdir(saves), ["new"])
+
     def test_a_route_is_read(self):
         r = story.Route(ROUTE)
         self.assertEqual(r.settings, {"seed": "7"})
@@ -64,7 +89,7 @@ class StoryRun(unittest.TestCase):
         self.assertEqual(first["steps"][-1], "fixture heal")
         self.assertEqual(one["steps"][-2:], ["shot C:/shots/one.png 1280", "save 1"])
         self.assertEqual(two["steps"][-1], "save 2")
-        self.assertIn(r"until play done one\.3\b.*; at 203 \d 2 check snesev play status every 0.5", one["steps"])   # a failed stop ends it, and the wrong room
+        self.assertIn(r"until play done one\.3\b(?=.*; battle;).*; at 203 \d 2 check snesev play status every 0.5", one["steps"])   # a failed stop ends it, and the wrong room
         self.assertIn("snesev answer 0 1", two["steps"])
         self.assertEqual(two["steps"][-4], "snesev answer")
         later = story.batch("s", r, ["newgame"], ["load SLOT title"], ["fixture heal"], "C:/shots", {}, first="two")["runs"][0]["requests"]

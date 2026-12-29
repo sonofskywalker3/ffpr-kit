@@ -128,6 +128,9 @@ namespace PrKit.Events
             // the SNES map's step triggers no PR object stands for, or only one that can be missing (the room's
             // "steps"): SNES cell -> its entry. The router starts one when the party steps on the cell
             // (SnesEventRouter.Stepped)
+            // A conditional step immediately before a door. A scripted walk onto the next tile
+            // does not fire the remaster's door object.
+            public readonly Dictionary<(int X, int Y), WayOut> StepDoors = new Dictionary<(int, int), WayOut>();
             public readonly Dictionary<(int X, int Y), int> Steps = new Dictionary<(int, int), int>();
         }
         // kind "tile" or "npc", the SNES cell, its event, and the PR object (its id, object_id and entity_id properties).
@@ -304,6 +307,8 @@ namespace PrKit.Events
         public string Dialect = "";   // the dialect's file beside the package (a port's: event_dialect.json; SnesEventHost)
         public int CodeBase;
         public byte[] Code = Array.Empty<byte>();
+        public bool SaveRoom;
+        public readonly Dictionary<(int Segment, int Index), Dictionary<int, int>> RoomFlags = new();
         public readonly Dictionary<int, Line> Dialog = new Dictionary<int, Line>();
         // a world map's song goes by one event bit ("world_songs": SNES map -> the bit, the song without it, with it)
         public readonly Dictionary<int, (int Bit, int Without, int With)> WorldSongs = new Dictionary<int, (int, int, int)>();
@@ -496,6 +501,7 @@ namespace PrKit.Events
                 }
             Ints(e, "items", p.Items);
             Ints(e, "songs", p.Songs);
+            p.SaveRoom = e.TryGetProperty("save_room", out var keepRoom) && keepRoom.GetBoolean();
             if (e.TryGetProperty("world_songs", out var ws))
                 foreach (var x in ws.EnumerateObject())
                     p.WorldSongs[int.Parse(x.Name)] = (x.Value[0].GetInt32(), x.Value[1].GetInt32(), x.Value[2].GetInt32());
@@ -581,6 +587,13 @@ namespace PrKit.Events
                             if (r.TryGetProperty("steps", out var stepRows))
                                 foreach (var t in stepRows.EnumerateArray())
                                     pr2.Steps[(t[0].GetInt32(), t[1].GetInt32())] = t[2].GetInt32();
+                            if (r.TryGetProperty("step_doors", out var doorsOnStep))
+                                foreach (var t in doorsOnStep.EnumerateArray())
+                                    pr2.StepDoors[(t[0].GetInt32(), t[1].GetInt32())] = new WayOut
+                                    {
+                                        X = t[2].GetInt32(), Y = t[3].GetInt32(),
+                                        PrMap = t[4].GetInt32(), Point = t[5].GetInt32()
+                                    };
                             room.PrRooms.Add(pr2);
                         }
                     p.Maps[int.Parse(x.Name)] = room;
@@ -629,6 +642,14 @@ namespace PrKit.Events
                 int Int(string k) => st.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt32() : -1;
                 p.Start = new StartInfo { Event = se.GetInt32(), SnesMap = Int("snes_map"), Map = Int("map"), Point = Int("point"), Warp = Int("warp"), Again = Int("again") };
             }
+            if (e.TryGetProperty("room_flags", out var rf))
+                foreach (var r in rf.EnumerateArray())
+                {
+                    var key = (r[1].GetInt32(), r[2].GetInt32());
+                    if (!p.RoomFlags.TryGetValue(key, out var rooms))
+                        p.RoomFlags[key] = rooms = new Dictionary<int, int>();
+                    rooms[r[0].GetInt32()] = r[3].GetInt32();
+                }
             if (e.TryGetProperty("native_flags", out var nf) && nf.ValueKind == JsonValueKind.Array)
                 foreach (var r in nf.EnumerateArray())
                     if (r.ValueKind == JsonValueKind.Array && r.GetArrayLength() >= 3)

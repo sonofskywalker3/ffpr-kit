@@ -306,10 +306,11 @@ LIMITS_BUT = {0xBF: {"sub": [0, 1]}}
 
 # The flags the game clears itself, with no event command. An event sets 1FC or 1FD to keep the trigger it stands on
 # quiet (55 case lists want 1FC clear) and the next step the party takes clears both (C0/102F and C0/1357, the start of
-# a step on the world map and in a field: LDA #$FC / JSR $C796 / LDA #$FD / JSR $C796). A map load clears 1F1 and 1FD
-# (C0/54E4). The VM and the router do the same (the dialect's step_clears and load_clears).
+# a step on the world map and in a field: LDA #$FC / JSR $C796 / LDA #$FD / JSR $C796). Both map loaders call
+# C0/54A7. STZ $0A34 and STZ $0A35 at C0/54BF clear the temporary flags 100..10F, then C0/54E4 clears 1F1 and
+# 1FD. Otherwise a switch in a different dungeon can skip the Odin fight (101 is also its victory flag).
 STEP_CLEARS = (0x1FC, 0x1FD)
-LOAD_CLEARS = (0x1F1, 0x1FD)
+LOAD_CLEARS = (*range(0x100, 0x110), 0x1F1, 0x1FD)
 
 
 def dialect(ext=None):
@@ -1174,6 +1175,147 @@ def timer_ops(op, b, events, mn, unchanged=lambda e: True):
                                   comment=f"SNES {op:02X}: {seconds} s")]
 
 
+def void_portals(maps, owned):
+    """The four Void portals set bit 508 to suppress the return step until the party walks away."""
+    if owned.intersection(range(505, 510)):
+        owned.update(m for m in range(505, 510) if str(m) in maps)
+
+
+def underwater_approaches(maps, owned):
+    """Map 343 is the shared submarine dock. Its exits read the destination bit set on the dive map."""
+    if 343 in owned:
+        owned.update(m for m in (3, 4) if str(m) in maps)
+
+
+def pyramid_stairs(rom, maps, owned, entries):
+    """Let a Pyramid staircase finish changing floors after event 707 resets the traps on the same step.
+
+    Some rooms stand for several SNES floors. The PR uses a script on 3F (also cancels the traps) and
+    ordinary doors elsewhere. Only resume an actual SNES exit whose only event is the reset.
+    """
+    exits = {(x, y) for m, rows in rom.map_triggers().items() if 374 <= m <= 386
+             for x, y, kind, *_ in rows if kind == "exit"}
+    n = 0
+    for m in owned:
+        for room in maps.get(str(m), {}).get("rooms", ()):
+            if not room["name"].startswith("Map_30461_"):
+                continue
+            ways = {p["entity_id"]: ["", p["map_id"], p["point_id"]]
+                    for _f, kind, _x, _y, p in room_objects(room["name"]) if kind == C.DOOR_TYPE
+                    and all(k in p for k in ("entity_id", "map_id", "point_id"))}
+            if room["name"] == "Map_30461_6":
+                ways[4] = ["sc_30461_6_to_30461_7_1", 417, 1]
+            for kind, x, y, entry, _a, _b, eid, *_role in room["triggers"]:
+                if kind != "tile" or (x, y) not in exits or eid not in ways:
+                    continue
+                if {e for _, e in entries[str(entry)]["cases"] if e} != {707}:
+                    continue
+                doors = room.setdefault("scripted_doors", {})
+                if str(eid) not in doors:
+                    doors[str(eid)] = [[], [*ways[eid], x, y]]
+                    n += 1
+    return n
+
+
+def shrine_levers(maps, owned):
+    """The Island Shrine air duct reads the SNES levers, which the PR draws as two wall buttons."""
+    if 387 not in owned:
+        return
+    shrine = maps.get("387", {})
+    for room in shrine.get("rooms", ()):
+        if room["name"] != "Map_30471_4":
+            continue
+        for _slot, x, y, entry, _flag in shrine.get("npcs", ()):
+            entity = {(53, 11): 14, (55, 11): 1}.get((x, y))
+            if entity is None or any(t[6] == entity for t in room["triggers"]):
+                continue
+            room["triggers"].append(["npc", x, y, entry, -1, -1, entity, C.STAND_IN])
+
+
+# sc_map_20231_7 shows the boarding switch at the lift. The same flag selects
+# a story scene at Castle Tycoon, where the SNES airship bit has no meaning.
+ROOM_FLAGS = [[296, 0, 65, 176]]  # PR map, scenario segment, index, SNES bit
+
+
+def airship_deck(rows, start, dest, x, y, matched):
+    """The lift and the deck share layouts. Staying on the lift leaves Cray Claw off the map."""
+    if start == 296 and (dest, x, y) == (190, 30, 22):
+        return next((r for r in rows if r["id"] == 601 and not r.get("copy")), matched)
+    return matched
+
+
+def sunken_tower(maps, linked, pos, dest, x, y):
+    """The shared dock's timed exit leads to the submerged Walse tower, not its dry World 1 copy."""
+    if (dest, x, y) != (311, 8, 4):
+        return
+    dock = next((r for r in maps.get("343", {}).get("rooms", ()) if r["name"] == "Map_30531_11"), None)
+    tower = next((r for r in maps.get("424", {}).get("rooms", ()) if r["name"] == "Map_30531_1"), None)
+    if dock and tower:
+        linked.setdefault(str(pos), {})[str(dock["id"])] = [tower["id"], 1]
+
+
+def rift_approaches(rom, maps, owned):
+    """Keep added approach checks one step before the Rift exits, off their door sounds."""
+    for (m, x, y), _ in rom.added_triggers()[0].items():
+        if m not in owned or (m, x, y) not in {(492, 44, 56), (496, 22, 44)}:
+            continue
+        for room in maps.get(str(m), {}).get("rooms", ()):
+            for t in room["triggers"][:]:
+                if t[:3] != ["tile", x, y]:
+                    continue
+                if not any(kind == 8 and d.get("entity_id") == t[6] and
+                           (px, py) == (x + room["dx"], y + room["dy"] - 1)
+                           for _, kind, px, py, d in room_objects(room["name"])):
+                    continue
+                room["triggers"].remove(t)
+                if t[1:4] not in room.setdefault("steps", []):
+                    room["steps"].append(t[1:4])
+
+
+def rift_step_doors(maps, owned):
+    """In the Rift a check can walk the party the last step onto a remaster door."""
+    for m, pr, sx, sy in ((476, 525, 53, 14), (479, 530, 12, 46),
+                          (492, 550, 44, 56), (496, 553, 22, 44), (496, 652, 22, 44)):
+        if m not in owned:
+            continue
+        for r in maps.get(str(m), {}).get("rooms", ()):
+            if r["id"] != pr or not any(s[:2] == [sx, sy] for s in r.get("steps", ())):
+                continue
+            for _, kind, x, y, d in room_objects(r["name"]):
+                if kind != C.DOOR_TYPE or (x, y) != (sx + r["dx"], sy + r["dy"] - 1):
+                    continue
+                if d.get("map_id") and d.get("point_id"):
+                    r["step_doors"] = [[sx, sy, sx, sy - 1, d["map_id"], d["point_id"]]]
+                    # The remaster uses one deck for several flights. Its southern exit here is always
+                    # the Rift sands, not the desert copy that a different flight reaches.
+                    if pr == 525:
+                        for other in ("195", "485"):
+                            rows = maps.get(other, {}).get("rooms", [])
+                            rows[:] = [a for a in rows if a["id"] != pr or not a.get("copy")]
+
+
+def desert_crossing(maps, owned):
+    """Keep the northbound Sandworm step on its actual cell in the Desert of Shifting Sands.
+
+    The PR event is one tile south. Approaching that tile from below puts the party on
+    quicksand that carries it west. Entering it from the side fails the SNES facing check.
+    Leave the sand intact and let the next step north run the original conditional event.
+    """
+    if 199 not in owned:
+        return
+    for room in maps.get("199", {}).get("rooms", ()):
+        if room["name"] != "Map_30170":
+            continue
+        for t in room["triggers"][:]:
+            if t[:3] != ["tile", 53, 13] or t[6] != 65:
+                continue
+            room["triggers"].remove(t)
+            if 65 not in room.setdefault("cut", []):
+                room["cut"].append(65)
+            if t[1:4] not in room.setdefault("steps", []):
+                room["steps"].append(t[1:4])
+
+
 def fleet_landings(maps, owned):
     """The Hiryuu can land anywhere on Xezat's ships. The remaster gives each landing
     its own entity in a story layer embedded in the world package. All run the one
@@ -1537,6 +1679,8 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
         if m >= WORLDS and str(m) in maps:
             maps[str(m)]["song"] = song
     owned = FE.owned(own, maps, rom, vanilla)
+    underwater_approaches(maps, owned)
+    void_portals(maps, owned)
     landed = NS.claim(rom, maps, owned, entries, grow=own == "changed" and vanilla is not None)
     if vanilla is not None:   # answered by the step as well: one object can't act for two cells
         for m, cells in FE.untie_beside(maps, owned, entries, room_objects, FE.walls).items():
@@ -1547,10 +1691,13 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
     if vrom is not None:
         tally.update(_answer_untied(rom, vrom, maps, owned, entries, code, events, add_npc, flags, landed, must_hear))
         tally["people_gone"] = NS.left_behind(rom, vrom, maps, owned)
+    desert_crossing(maps, owned)
+    rift_approaches(rom, maps, owned)
+    shrine_levers(maps, owned)
     fleet_landings(maps, owned)
     tally["room_changes"] = NS.room_changes(rom, maps, owned, entries)
     tally["gates"] = NS.gates(rom, maps, owned, entries)
-    tally["doors"] = NS.doors(rom, maps, owned)
+    tally["doors"] = NS.doors(rom, maps, owned) + pyramid_stairs(rom, maps, owned, entries)
     at, size = INIT_NPC_SWITCH
     switches = bytes(rom.data[hirom(at):hirom(at) + size])
     tally["stands"] = NS.stands(maps, owned, lambda bit: bool(switches[(bit - NPC_BIT) >> 3] >> ((bit - NPC_BIT) & 7) & 1),
@@ -1578,8 +1725,10 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
                 mine = at_start[starts[bisect.bisect_right(starts, pos) - 1]]
                 for start, r in ({} if dest < WORLDS else
                                  FE.linked(maps, set().union(*(runs.get(e, ()) for e in mine)), dest, wx, wy)).items():
+                    r = airship_deck(rows, start, dest, wx, wy, r)
                     if way := FE.landing([r], dest, wx, wy, added_points, code[pos + 3] >> 6, HOST_SIZE.get(dest)):
                         linked.setdefault(str(pos), {})[str(start)] = way[:2]
+                sunken_tower(maps, linked, pos, dest, wx, wy)
                 if got := arrival_ops(op, bytes(code[pos + 1:pos + n]), pr_op):
                     ops[str(pos)] = {"ops": got}
         elif got := timer_ops(op, bytes(code[pos + 1:pos + n]), events, pr_op, as_the_game):
@@ -1617,6 +1766,9 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
         # the maps that load under another's id (their triggers and NPCs above are that map's): the SNES names them
         # by that id (the port audit's records)
         extra["loads_as"] = {str(m): k for m, k in sorted(rom.loads_as().items())}
+    rift_step_doors(maps, owned)
+    extra["save_room"] = True
+    extra["room_flags"] = ROOM_FLAGS
     extra["warp_rooms"] = linked        # {warp command: {the PR map its scene starts in: [PR map, point]}} (FrontEnd.linked)
     extra["step_riding"] = step_riding(rom)
     extra["arrival_facing"] = rom.arrival_facing()

@@ -372,8 +372,16 @@ namespace PrKit.Events
             var o = Origin(fc);
             var field = fc.Cast<Last.Map.IMapAccessor>();
             float z = MapRouteSearcher.EntityWorldPositionToCellPosition(field, fc.player).z;
-            var way = MapRouteSearcher.Search(field, new UnityEngine.Vector3(from.X - o.X, from.Y - o.Y, z), new UnityEngine.Vector3(to.X - o.X, to.Y - o.Y, z), true);
-            return way != null && way.Count is 1 or 2;
+            try
+            {
+                var way = MapRouteSearcher.Search(field, new UnityEngine.Vector3(from.X - o.X, from.Y - o.Y, z), new UnityEngine.Vector3(to.X - o.X, to.Y - o.Y, z), true);
+                return way != null && way.Count is 1 or 2;
+            }
+            catch (Exception e) when (e.Message.Contains("Mapping data index out of range"))
+            {
+                // An exit on the last row has no approach from beyond the map. Try its other neighbours.
+                return false;
+            }
         }
 
         internal static string Steps(int x, int y)
@@ -418,6 +426,23 @@ namespace PrKit.Events
         {
             if (persisted) return;
             persisted = true;
+            // A room shared by two scenes has the same PR map id and objects in both saves.
+            // Keep the VM's choice separately so existing event sidecars stay readable.
+            SaveSidecars.Add(h, Sidecar + "room", () =>
+                {
+                    if (Package?.SaveRoom != true || State == null) return null;
+                    var room = SnesEventRouter.Current();
+                    return room is { } here && Package.Candidates(here.Pr.Id).Skip(1).Any()
+                        ? $"{here.Pr.Id},{here.SnesMap}" : "";
+                },
+                text =>
+                {
+                    var pair = text?.Split(',');
+                    if (pair?.Length == 2 && int.TryParse(pair[0], out int pr) && int.TryParse(pair[1], out int snes))
+                        SnesEventRouter.Arrived(pr, snes);
+                    else if (Package?.SaveRoom == true) SnesEventRouter.Arrived(-1, -1);
+                },
+                () => { if (Package?.SaveRoom == true) SnesEventRouter.Arrived(-1, -1); });
             SaveSidecars.Add(h, Sidecar, () => State?.Serialize(),
                 text =>
                 {
