@@ -67,7 +67,7 @@ namespace PrKit.Events
     {
         const int Segment = 256, Segments = 4;
 
-        sealed class Picture
+        internal sealed class Picture
         {
             public byte[] Bits;
             public int[] Story = new int[Segment * Segments], Chests = new int[Segment * Segments];
@@ -120,7 +120,7 @@ namespace PrKit.Events
         static DataStorage.Category Story(int seg) => (DataStorage.Category)seg;         // kScenarioFlag1-4
         static DataStorage.Category Chest(int seg) => (DataStorage.Category)(4 + seg);   // kTreasureFlag1-4
 
-        static Picture Take()
+        internal static Picture Take()
         {
             var p = new Picture();
             var s = SnesEventRunner.State;
@@ -166,7 +166,7 @@ namespace PrKit.Events
             return p;
         }
 
-        static void Differ(Picture a, Picture b, List<string> o)
+        internal static void Differ(Picture a, Picture b, List<string> o)
         {
             for (int i = 0; i < Math.Min(a.Bits.Length, b.Bits.Length) * 8; i++)
             {
@@ -284,7 +284,7 @@ namespace PrKit.Events
         }
 
         // nothing of a scene left: no fight, no VM event, no script, the field the player's
-        static string Busy()
+        internal static string Busy()
         {
             if (Harness.InBattle && !Harness.StaleBattle()) return "a battle";
             if (NamingWindow.IsOpen) return "the window that names a character";
@@ -415,20 +415,22 @@ namespace PrKit.Events
         // a cell without an object of its own (a tile trigger the router reads): the party taken to the floor on which its
         // walls let somebody step onto it, when the floor it came in on lets nobody
         static readonly LayerSetting.Layers[] floors = { LayerSetting.Layers.GroundLayer, LayerSetting.Layers.UpperLayer, LayerSetting.Layers.BottomLayer };
-        static void ToOpenFloor(Last.Map.FieldController fc, (int X, int Y) at)
+        // -> the record's line about it, null when the party stays on its floor
+        internal static string ToOpenFloor(Last.Map.FieldController fc, (int X, int Y) at)
         {
             bool Open() => sides.Any(s => SnesEventRunner.OneStep(fc, (at.X + s.X, at.Y + s.Y), at));
-            if (Open()) return;
+            if (Open()) return null;
             var from = SnesEventRunner.Floor(fc.player);
             foreach (var to in floors)
             {
                 if (to == from || !SnesEventRunner.ToFloor(fc, to)) continue;
-                if (Open()) { lines.Add($"floor {from} to {to}"); return; }
+                if (Open()) return $"floor {from} to {to}";
             }
             SnesEventRunner.ToFloor(fc, from);
+            return null;
         }
 
-        static bool Shows(FieldEntity e) => e.gameObject == null || e.gameObject.activeInHierarchy;
+        internal static bool Shows(FieldEntity e) => e.gameObject == null || e.gameObject.activeInHierarchy;
 
         // the tilemap cell an object of the field stands on
         static (int X, int Y) CellOf(Last.Map.FieldController fc, FieldEntity e) => SnesEventRunner.CellOf(fc, e.transform.position);
@@ -472,8 +474,10 @@ namespace PrKit.Events
             if (stepObject == null && fc.entityList != null)
                 foreach (var e in fc.entityList)
                     if (e != null && Shows(e) && e.TryCast<EventTriggerEntity>() != null && CellOf(fc, e) == (x, y)) { stepObject = e; break; }
-            bool routed = SnesEventRouter.Stepped("placed") ||
-                          stepObject != null && !SnesEventRouter.Action_Prefix(stepObject) && SnesEventRunner.Busy;
+            // (a gate's event comes a moment after its action, which the PR keeps: SnesEventRouter.GateEvent)
+            int before = SnesEventRouter.Routed;
+            bool routed = SnesEventRouter.Stepped("placed") || stepObject != null &&
+                          (SnesEventRouter.Action_Prefix(stepObject) ? SnesEventRouter.Routed > before : SnesEventRunner.Busy);
             lines.Add(routed ? "routed " + SnesEventRouter.LastRoute.Replace(';', ',') : "own nothing answers (placed)");
             Go(Phase.Run);
         }
@@ -481,6 +485,7 @@ namespace PrKit.Events
         static void Go(Phase p)
         {
             phase = p;
+            SnesEventRouter.WalkerPlays = true;
             SnesEventRouter.HoldActions = p == Phase.Run;
             SnesEventRouter.HoldTarget = p < Phase.Act ? entities : null;
             since = Time.realtimeSinceStartup;
@@ -670,7 +675,7 @@ namespace PrKit.Events
                             // so the game's own step report starts the router (SnesEventRouter.Stepped)
                             if (fc?.player == null) { lines.Add("absent"); Finish(); return; }
                             ToFloorOf(fc, stepObject, to);
-                            if (stepObject == null) ToOpenFloor(fc, to);
+                            if (stepObject == null && ToOpenFloor(fc, to) is { } floor) lines.Add(floor);
                             walkRouted = SnesEventRouter.Routed; walkRoute = SnesEventRouter.LastRoute; walkTaps = 0;
                             walkKey = null;
                             if (!SnesEventRunner.Walkable(fc, fc.player, to.X, to.Y))

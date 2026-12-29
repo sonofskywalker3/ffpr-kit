@@ -92,6 +92,8 @@ POINT_TYPE = 0                    # ... an arrival point (PointIn)
 DOOR_TYPE = 3                     # ... a door (GotoMap)
 WALL = 1                          # a collision layer's closed cell
 DOORSTEP = 2                      # cells: how far the PR moved a doorstep the SNES lands on
+DOOR_CELLS = ((0, 0), (0, 1), (0, -1), (1, 0), (-1, 0))     # a PR door stands on its SNES trigger's cell, or beside it
+LINK_LAND, LINK_DOOR = 3, 2       # cells: how near a warp's landing cell the PR's own door arrives; the way back, its door
 CHEST_TYPE = 7                    # ... a treasure chest
 ADDED_ENTITY_FIRST = 9000         # entity ids of the NPC objects a port adds to a room
 # A trigger row's eighth column (PrKit SnesEventPackage.TriggerRole): what the PR object is to the SNES trigger it is
@@ -343,6 +345,25 @@ def stand_ins(objs, x, y):
     return seen
 
 
+def same_script(objs, trig):
+    """More STAND_IN rows, for the scripted objects near a stand-in that run its script and that no trigger claims: the
+    remaster starts a boss from the cell in front of it, where the airship comes to a stop, and the boss's own object
+    only stands in the way (FF V's flying ruins)."""
+    claimed = {t[6] for t in trig}
+    mine = [(t, ox, oy, p["script_id"]) for t in trig if t[7:] == [STAND_IN]
+            for _fn, _t, ox, oy, p in objs if p.get("entity_id") == t[6] and (p.get("script_id") or 0) > 0]
+    out = {}
+    for _fn, t, x, y, p in objs:
+        eid = p.get("entity_id") or 0
+        near = [(max(abs(ox - x), abs(oy - y)), r) for r, ox, oy, script in mine if script == p.get("script_id")]
+        if eid <= 0 or eid in claimed or eid in out or t in (NPC_TYPE, DOOR_TYPE) or not near:
+            continue
+        dist, r = min(near, key=lambda n: n[0])
+        if dist <= SAME_SCRIPT_NEAR:
+            out[eid] = r[:6] + [eid, STAND_IN]
+    return list(out.values())
+
+
 class AddedPeople:
     """The NPC objects a port adds to PR rooms (the package's "added"): each talks through the event router and shows only
     while its room stands for its SNES map and the NPC's switch is set. The port writes them into the rooms
@@ -422,6 +443,8 @@ class FrontEnd:
         self.points = lru_cache(maxsize=None)(self._points)
         self.doors = lru_cache(maxsize=None)(self._doors)
         self.walls = lru_cache(maxsize=None)(self._walls)
+        self.ways_out = lru_cache(maxsize=None)(self._ways_out)
+        self._next = {}                       # _beside's: {PR room: the rooms its doors lead to or come from}
         self.room_size = lru_cache(maxsize=None)(self._room_size)
         self.room_ids = lru_cache(maxsize=None)(self._room_ids)
 
@@ -489,7 +512,8 @@ class FrontEnd:
     def use_rooms(self, folders, ids):
         """A port's own files for rooms from here on, new ones among them: {room: its folder}, {new room: its PR map id}."""
         self.own_folders, self.own_ids = dict(folders), dict(ids)
-        for read in (self.room_objects, self.points, self.doors, self.walls, self.room_size, self.room_ids):
+        self._next.clear()
+        for read in (self.room_objects, self.points, self.doors, self.walls, self.ways_out, self.room_size, self.room_ids):
             read.cache_clear()
 
     own_folders, own_ids = {}, {}
@@ -644,6 +668,81 @@ class FrontEnd:
             if to:
                 at = next(((q[1], q[2]) for q in self.points(to) if q[0] == p.get("point_id")), None)
                 out.setdefault((x, y), set()).add((to, at))
+        return out
+
+    def _ways_out(self, name):
+        """_doors, and where the room's scripted doors lead: an object whose own script changes the map."""
+        names = {i: n for n, i in self.g._room_ids().items()}
+        scripts = script_names(os.path.join(self.g.GAME_DIR, "master", "Assets", "GameAssets", "Serial", "Data", "Master"))
+        out, d = {at: set(to) for at, to in self.doors(name).items()}, self.room_dir(name)
+        files = {fn.lower(): fn for fn in os.listdir(d)} if os.path.isdir(d) else {}
+        for _fn, t, x, y, p in self.room_objects(name):
+            fn = t != DOOR_TYPE and files.get(scripts.get(p.get("script_id") or 0, "").lower() + ".json")
+            if not fn:
+                continue
+            with open(os.path.join(d, fn), encoding="utf-8-sig") as f:
+                doc = json.load(f)
+            goes = next((m["operands"]["iValues"] for m in doc.get("Mnemonics", []) if m["mnemonic"] == "ChangeMap"), None)
+            if goes and goes[0] in names:
+                at = next(((q[1], q[2]) for q in self.points(names[goes[0]]) if q[0] == goes[1]), None)
+                out.setdefault((x, y), set()).add((names[goes[0]], at))
+        return out
+
+    def _beside(self, name):
+        """{PR room: how many doors away}, over the doors either way, the world maps not walked through."""
+        if not self._next:
+            worlds = {r[1] for m, rows in self.g.alignment().items() if self.g.is_world(m) for r in rows}
+            rooms = {r[1] for rows in self.g.alignment().values() for r in rows} - worlds
+            for a in rooms:
+                for b in {to for ways in self.ways_out(a).values() for to, _at in ways} - worlds:
+                    self._next.setdefault(a, set()).add(b)
+                    self._next.setdefault(b, set()).add(a)
+        far, todo = {name: 0}, [name]
+        for n in todo:
+            for to in self._next.get(n, ()):
+                if to not in far:
+                    far[to] = far[n] + 1
+                    todo.append(to)
+        return far
+
+    def linked(self, maps, sources, dest, x, y):
+        """{PR map id a scene starts in: the row of the PR room it goes on in}, for a warp to SNES map `dest`'s cell. The
+        remaster can draw one SNES map as several rooms (a save room in every dungeon, a ship in each world, look-alike
+        caves); a scene started in one of them must not end in another place's, whose doors lead elsewhere. A row only
+        where that isn't the first of the map's rooms that draws the cell (landing's). sources: [(SNES map, x, y)], the
+        cells of the triggers and people whose events run the warp. By, in this order: the room the scene starts in, when
+        it stands for `dest` too; the remaster's own door on the trigger's cell (from a world map: the room's door back to
+        that cell), if it arrives near the landing cell; the nearest room by doors, where the first can't be walked to."""
+        def draws(r, cx, cy):
+            at, (w, h) = row_cell(r, cx, cy), self.g.room_size(r["name"])
+            return at if at and 0 <= at[0] < w and 0 <= at[1] < h else None
+
+        def near(a, b, cells):
+            return bool(a and b) and abs(a[0] - b[0]) + abs(a[1] - b[1]) <= cells
+
+        def door(r, at, c):
+            to = draws(c, x, y)
+            if self.g.is_world(m):
+                return any(room == r["name"] and near(back, at, LINK_DOOR)
+                           for ways in self.ways_out(c["name"]).values() for room, back in ways)
+            return any(room == c["name"] and near(cell, to, LINK_LAND) for q in DOOR_CELLS
+                       for room, cell in self.ways_out(r["name"]).get((at[0] + q[0], at[1] + q[1]), ()))
+        rooms = [r for r in maps.get(str(dest), {}).get("rooms", []) if draws(r, x, y)]
+        out = {}
+        if len({r["id"] for r in rooms}) < 2:
+            return out
+        for m, sx, sy in sorted(sources):
+            for r in maps.get(str(m), {}).get("rooms", []):
+                at = draws(r, sx, sy)
+                if at is None or r["id"] in out:
+                    continue
+                pick = next((c for c in rooms if c["id"] == r["id"]), None) or next((c for c in rooms if door(r, at, c)), None)
+                if pick is None and not self.g.is_world(m):
+                    far = self._beside(r["name"])
+                    if rooms[0]["name"] not in far:
+                        pick = min((c for c in rooms if c["name"] in far), key=lambda c: far[c["name"]], default=None)
+                if pick is not None and pick["id"] != rooms[0]["id"]:
+                    out[r["id"]] = pick
         return out
 
     def _walls(self, name):
@@ -801,10 +900,13 @@ class FrontEnd:
         return out
 
     @staticmethod
-    def unanswered(maps, owned, entries, same, writes, met=lambda room, entity: {True}):
+    def unanswered(maps, owned, entries, same, writes, met=lambda room, entity: {True}, known=()):
         """{SNES map: {room index: [(kind, x, y, entry, slot)]}}: the triggers ("tile", slot -1) and NPCs ("npc") of the
         owned maps that no PR object stands for in that room of the map, and that the port has to answer itself: the
         mod's own, or the original game's with an event that writes a flag one of the mod's own case lists goes by.
+        So is a tile of the original game's that goes by a flag only the port's events write, the remaster having none
+        for it (known: the flags it has): it can't tell which case holds (the lifts of the Fire-Powered Ship, whose lever
+        the port pulls: their doors led back to the deck the party came from).
         A trigger whose every PR object can be missing (met: FrontEnd.layouts) is answered too, whoever's it is: those
         objects wait for a story of the remaster's that a port doesn't tell. So is an NPC whose own event switches them off
         and whose actor (the room's "entities") can never be there: the remaster brings that one in by a scene the port
@@ -822,6 +924,8 @@ class FrontEnd:
                     continue
                 for conds, _ev in (entries.get(str(entry)) or {}).get("cases", []):
                     reads.update(c[0] for c in conds or [] if isinstance(c, list) and len(c) == 2 and isinstance(c[0], int))
+
+        ours = FrontEnd.port_flags(maps, owned, entries, same, writes, known)
         out = {}
         for m in sorted(owned):
             d = maps.get(str(m)) or {}
@@ -836,10 +940,38 @@ class FrontEnd:
                         continue
                     actor = r.get("entities", {}).get(f"{slot:02X}", 0) if kind == "npc" else 0
                     waits = actor > 0 and switches.get(slot) in writes(entry) and True not in met(r["name"], actor)
-                    if row[:4] not in tied and row[:4] in same.get(m, ()) and not waits and not (writes(entry) & reads):
+                    if row[:4] not in tied and row[:4] in same.get(m, ()) and not waits and not (writes(entry) & reads) \
+                            and not (kind == "tile" and FrontEnd.goes_by(entries, entry) & ours):
                         continue
                     out.setdefault(m, {}).setdefault(k, []).append(row)
         return out
+
+    @staticmethod
+    def goes_by(entries, entry):
+        """{bit}: the flags an entry's case list goes by."""
+        return {c[0] for conds, _ev in (entries.get(str(entry)) or {}).get("cases", []) for c in conds or []
+                if isinstance(c, list) and len(c) == 2 and isinstance(c[0], int)}
+
+    @staticmethod
+    def port_flags(maps, owned, entries, same, writes, known=()):
+        """{bit}: the flags the events of the owned maps' triggers write that the port runs in the remaster's place: those
+        a PR object is tied to or a step cell stands for, the mod's own, and the original game's tiles that go by one of
+        these (unanswered takes them for the port's, so what they write is the port's as well). Without the `known`: the
+        remaster has a flag of its own for those."""
+        rows, ours, known = {}, set(), set(known)
+        for m in owned:
+            d = maps.get(str(m)) or {}
+            tied = {tuple(t[:4]) for r in d.get("rooms", []) for t in r.get("triggers", [])} | \
+                   {("tile", *s[:3]) for r in d.get("rooms", []) for s in r.get("steps", [])}
+            for row in [("tile", t[0], t[1], t[2]) for t in d.get("tiles", [])] + [("npc", n[1], n[2], n[3]) for n in d.get("npcs", [])]:
+                if row in tied or row not in same.get(m, ()):
+                    ours |= writes(row[3]) - known
+                elif row[0] == "tile":
+                    rows[(m, *row)] = row[3]
+        while more := {k for k, entry in rows.items() if FrontEnd.goes_by(entries, entry) & ours}:
+            for k in more:
+                ours |= writes(rows.pop(k)) - known
+        return ours
 
     @staticmethod
     def answer(maps, left, size, objects, add_npc, no_object=lambda m, slot: False, met=lambda room, entity: {True}):
@@ -913,6 +1045,9 @@ class FrontEnd:
                             tally["unanswered"] += 1
                         elif actor < 0 or True in there:
                             r["entities"][f"{slot:02X}"] = actor    # (scenes move the party's character, or the remaster's)
+                for row in same_script(objs or (), r["triggers"]):
+                    r["triggers"].append(row)
+                    tally["stand_ins"] += 1
         return tally
 
     def owned(self, own, maps, rom, vanilla):

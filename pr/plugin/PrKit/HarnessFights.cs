@@ -118,7 +118,8 @@ namespace PrKit
                 case "menu": return GameOverMenu(a.Length > 1 ? a[1] : null);
                 case "random":
                     if (a.Length < 2 || a[1] is not ("on" or "off")) return "error: fights random on|off";
-                    if (!RandomEncounterFrequency.Available) return "error: fights random: no step of this build's asks for a random battle";
+                    // (a build whose own options never asked for the rate: the test hooks the step itself)
+                    if (!RandomEncounterFrequency.Shared && !RandomEncounterFrequency.Apply(new HarmonyLib.Harmony("prkit.harness.random"), null)) return "error: fights random: the game's step can't be hooked";
                     RandomEncounterFrequency.Silence(a[1] == "off");
                     return "fights: random battles " + a[1];
 #if PRKIT_PORTS

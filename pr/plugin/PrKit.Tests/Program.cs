@@ -643,6 +643,9 @@ static class Program
         Eq((1, 8), p.WorldArrival(0, 104, 50), "the nearest point");
         Eq(null, p.WorldArrival(1, 100, 50), "none in reach");
         Eq(null, p.WorldArrival(2, 9, 9), "a world without points");
+        using var songs = System.Text.Json.JsonDocument.Parse(
+            @"{""code"":"""",""entries"":{},""maps"":{},""world_songs"":{""2"":[127,35,63]}}");
+        Eq((127, 35, 63), PrKit.Events.SnesEventPackage.Parse(songs.RootElement).WorldSongs[2], "a world map's songs");
 
         var a = new PrKit.Events.SnesEventState { Left = (1, 9, 8) };
         var b = new PrKit.Events.SnesEventState();

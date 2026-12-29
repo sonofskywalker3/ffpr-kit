@@ -782,18 +782,27 @@ def host_dll(workshop, kit_plugin, out, target="battleoptions-ff5@main"):
     return dll
 
 
-def run_batch(workshop, path, machine, wait=480, zip_path=None):
-    """Run a batch on a test machine through the workshop's runner -> [run log paths] (from its report). zip_path: a mod's
-    own build, installed there first."""
+def fetch(workshop, machine, game, rel, dest):
+    """A folder of a test machine's game copy (rel: from the game's own folder) copied here. -> whether it came."""
+    code = ("import sys, subprocess; sys.path.insert(0, 'tools'); import remote_batch as rb; m = rb.machine(sys.argv[1], sys.argv[2]); "
+            "src = (m['game'] + '/' + sys.argv[3]).replace(chr(92), '/'); "
+            "sys.exit(subprocess.run(['scp', '-q', '-r', *rb.ssh_args(m)[1:-1], m['host'] + ':' + src, sys.argv[4]], timeout=300).returncode)")
+    r = subprocess.run([sys.executable, "-B", "-c", code, machine, game, rel, os.path.abspath(dest)], cwd=workshop, capture_output=True, text=True)
+    return r.returncode == 0 and os.path.isdir(dest)
+
+
+def run_batch(workshop, path, machine, wait=480, zip_path=None, more=(), env=None):
+    """Run a batch on a test machine through the workshop's runner -> [run log paths] (from its report). more: its other
+    options; zip_path: the mod build to install; env: what its environment has besides ours (the build to install)."""
     logs = os.path.join(workshop, "build", "test_logs")
     before = set(os.listdir(logs)) if os.path.isdir(logs) else set()
     # --stale 2: a test game still up in this lane when this runner holds the machine is a walk that was stopped
     cmd = [sys.executable, os.path.join(workshop, "tools", "remote_batch.py"), "--machine", machine, "--no-reuse",
-           "--wait", str(wait), "--stale", "2", path]
+           "--wait", str(wait), "--stale", "2", *more, path]
     if zip_path:        # (name the lane, "laptop+cd": a walk's batch says no mod, and a runner that finds no lane takes the whole machine)
         cmd = [sys.executable, os.path.join(workshop, "tools", "test_batch.py"), "--machines", machine,
-               "--zip", zip_path, "--no-reuse", "--wait", str(wait), path]
-    r = subprocess.run(cmd, cwd=workshop, capture_output=True, text=True, encoding="utf-8", errors="replace")
+               "--zip", zip_path, "--no-reuse", "--wait", str(wait), *more, path]
+    r = subprocess.run(cmd, cwd=workshop, capture_output=True, text=True, encoding="utf-8", errors="replace", env={**os.environ, **(env or {})})
     tail = (r.stdout + r.stderr)[-1200:]
     out = []
     with open(path, encoding="utf-8") as f:

@@ -38,6 +38,7 @@ A port calls package(mod_bytes, name, vanilla=..., ...) and writes it beside the
 dialect as event_dialect.json (SnesEventHost reads whatever the package names).
 """
 import base64
+import bisect
 import json
 import os
 import re
@@ -87,6 +88,9 @@ VEHICLE_GRAPHICS = {(6, 21): 17}
 VEHICLE_WORLDS = {(1, 2): 9, (6, 2): 19, (6, 4): 13}
 # and in the rooms that are flown through: the airship around the flying Ronka Ruins (sc_e_0072_1, sc_e_0485_4)
 VEHICLE_ROOMS = {(6, 221): 12}
+# ... while the one that climbed there (11) waits on the world below: the remaster's way down puts the party back on it
+# (sc_30190_to_world), and without it leaves them in the grass
+VEHICLE_WAITS = {12: 11}
 VEHICLE_ROWS = {1: (3, 9), 2: (5,), 3: (4,), 4: (8,), 5: (2, 10, 14, 15, 18), 6: (6, 7, 11, 12, 13, 17, 19, 20)}
 # the remaster's own SysCalls that put the party on a row, as its scenes use them after a SetVehicle on the party's cell
 # (sc_e_0005, sc_e_0202: Boko; sc_map_30450: a chocobo; sc_e_0025_2: the pirate ship), and the one that takes it off without
@@ -431,6 +435,11 @@ def branch_reach(code, pos, op, n):
 
 def is_actor(op):
     return op <= 0x6F or 0x80 <= op <= 0x9F
+
+
+def prim(dl, op):
+    """What a command does: its dialect primitive; "actor": the party's step or pose; "object": another figure's."""
+    return "actor" if op <= 0x6F else "object" if is_actor(op) else (dl["ops"].get(f"{op:02X}") or {}).get("prim")
 
 
 walk = FE.walk
@@ -828,6 +837,24 @@ class Rom:
                 out.setdefault(m, []).append((x, y, "exit", (lo | hi << 8) & 0x3FF, dx & 0x3F, dy))
         return out
 
+    def arrival_facing(self):
+        """{map: [[x, y, way]]}: the cells a door leads to whose event trigger goes by the way the party faces, with the
+        way that door has it look (0 up, 1 right, 2 down, 3 left). A cell whose doors disagree is left out. The field
+        looks at the cell the party rests on, so such a trigger runs, or not, as the party arrives."""
+        conds, asks, ways = self.cond_lists(), set(), {}
+        for m, rows in self.map_triggers().items():
+            asks |= {(m, x, y) for x, y, kind, a, _b, _c in rows if kind == "event" and a < len(conds)
+                     and any(c[0] == "facing" for cs, e in conds[a][0] if e for c in cs)}
+        for s, e in self.records("entranceTrigger"):
+            for j in range(s, e - 5, 6):
+                _x, _y, lo, hi, dx, dy = self.data[j:j + 6]
+                ways.setdefault(((lo | hi << 8) & 0x3FF, dx & 0x3F, dy), set()).add(dx >> 6)
+        out = {}
+        for m, x, y in sorted(asks & set(ways)):
+            if len(ways[m, x, y]) == 1:
+                out.setdefault(str(m), []).append([x, y, *ways[m, x, y]])
+        return out
+
 
 # --- PR rooms --------------------------------------------------------------------------------------------------------
 
@@ -995,26 +1022,38 @@ def npc_looks():
 match_object = C.match_object
 
 
-def place_vehicle(v, graphic, m, x, y, mn, *args):
+# SetVehicle's layer on a world map (3 the remaster's "UpperLayer", 2 its "GroundLayer"): the one the party walks on there,
+# the first world's another than the others' (their entrances' in entity_default, and the remaster's scenes for the third
+# world). 0 would be the one the party stands on at that moment: a scene in some room's upper part left its vehicle where
+# the world map neither shows it nor lets anybody board it.
+WORLD_LAYER = {0: 3, 1: 2, 2: 2, 3: 2, 4: 2}
+
+
+# SetVehicle's facing (0 up, 1 right, 2 down, 3 left), as the remaster's scenes give it: an airship is parked
+# facing left. The first world's map has an airship of its own whose facing is used instead, the others have none.
+FACES, FACES_LEFT = 2, (6, 7, 11, 17, 18, 19, 20)
+
+
+def place_vehicle(v, graphic, m, x, y, mn, layer):
     """The PR ops that stand vehicle v (its graphic, None unknown) on a cell of SNES map m, a world map or a room that is
     flown through: any other row it can be off the maps first (the SNES has one of each: the airship the game turned into a
-    ship is another row), then SetVehicle [row, PR map, x, y, *args]. Returns (row, ops), or (None, None)."""
+    ship is another row), then SetVehicle [row, PR map, x, y, layer, facing]. Returns (row, ops), or (None, None)."""
     rows = alignment().get(m)
     row = VEHICLE_ROOMS.get((v, m)) if m >= WORLDS else \
         VEHICLE_GRAPHICS.get((v, graphic)) or VEHICLE_WORLDS.get((v, m)) or VEHICLES.get(v)
     if not rows or not row:
         return None, None
     pid, _name, dx, dy, _aligned = rows[0]
-    return row, [mn("LoseVehicle", i=[t]) for t in VEHICLE_ROWS[v] if t != row] + \
-        [mn("SetVehicle", i=[row, pid, x + dx, y + dy, *args])]
+    return row, [mn("LoseVehicle", i=[t]) for t in VEHICLE_ROWS[v] if t not in (row, VEHICLE_WAITS.get(row))] + \
+        [mn("SetVehicle", i=[row, pid, x + dx, y + dy, layer, 3 if row in FACES_LEFT else FACES])]
 
 
 def vehicle_ops(op, b, mn):
-    """D2 (show vehicle: world map, x, y, vvvaaagg) -> SetVehicle [PR transportation, PR world map, x, y, 0], the rows
+    """D2 (show vehicle: world map, x, y, vvvaaagg) -> SetVehicle [PR transportation, PR world map, x, y, layer, facing], the rows
     vehicle v could also be off the maps; C2 (hide vehicle v) -> LoseVehicle per row v can be. mn(name, i): a PR script
     command. None for anything else."""
     if op == 0xD2 and len(b) >= 4:
-        return place_vehicle(b[3] >> 5, b[3] & 0x1F, b[0], b[1], b[2], mn, 0)[1]
+        return place_vehicle(b[3] >> 5, b[3] & 0x1F, b[0], b[1], b[2], mn, WORLD_LAYER.get(b[0], 0))[1]
     if op == 0xC2 and b and b[0] in VEHICLE_ROWS:
         return [mn("LoseVehicle", i=[t]) for t in VEHICLE_ROWS[b[0]]]
     return None
@@ -1026,7 +1065,9 @@ def arrival_ops(op, b, mn):
     BOARD). None on foot, and in a room that isn't flown through: the party walks there on the SNES too, whatever the
     warp says (Fork Tower's 403, seen in the emulator)."""
     v = b[4] >> 5 if op in WARP_OPS and len(b) == 5 else 0
-    row, ops = place_vehicle(v, None, (b[0] | b[1] << 8) & 0x3FF, b[2], b[3], mn, 0, 2) if v in VEHICLES else (None, None)
+    m = (b[0] | b[1] << 8) & 0x3FF if v in VEHICLES else 0
+    # (in a room the column's top bits are the way the party faces)
+    row, ops = place_vehicle(v, None, m, b[2] if m < WORLDS else b[2] & 0x3F, b[3], mn, 0) if v in VEHICLES else (None, None)
     return ops and [*ops, mn("SysCall", s=[BOARD[row]], comment=f"SNES {op:02X}: arrives on vehicle {v}")]
 
 
@@ -1133,6 +1174,40 @@ def timer_ops(op, b, events, mn, unchanged=lambda e: True):
                                   comment=f"SNES {op:02X}: {seconds} s")]
 
 
+def fleet_landings(maps, owned):
+    """The Hiryuu can land anywhere on Xezat's ships. The remaster gives each landing
+    its own entity in a story layer embedded in the world package. All run the one
+    SNES trigger. Leave passage overhead and the PR's other vehicle actions alone."""
+    world = maps.get("1")
+    if not world or 1 not in owned:
+        return
+    entry = next((e for x, y, e in world["tiles"] if (x, y) == (178, 163)), None)
+    if entry is None:
+        return
+    for room in world["rooms"]:
+        if room["name"] != "Map_10020":
+            continue
+        path = os.path.join(os.path.dirname(room_dir(room["name"])), "package.json")
+        with open(path, encoding="utf-8-sig") as f:
+            package = json.load(f)
+        area = next(a for a in package["map"] if a["name"] == room["name"])
+        layer = next(a for a in area["entity"] if a["name"] == "ev_e_0372")
+        if layer.get("inline"):
+            doc = json.loads(base64.b64decode(layer["inline"]))
+        else:
+            with open(os.path.join(room_dir(room["name"]), "ev_e_0372.json"), encoding="utf-8-sig") as f:
+                doc = json.load(f)
+        claimed = {t[6] for t in room["triggers"]}
+        for group in doc["layers"]:
+            for obj in group.get("objects", []):
+                props = {p["name"]: p["value"] for p in obj.get("properties", [])}
+                eid = props.get("entity_id", 0)
+                if (eid > 0 and eid not in claimed and props.get("object_type") == 21
+                        and str(VEHICLES[3]) in str(props.get("target_transportation_ids", "")).split(",")):
+                    room["triggers"].append(["tile", 178, 163, entry, -1, -1, eid])
+                    claimed.add(eid)
+
+
 def step_riding(rom):
     """Which transportation the world maps' event triggers answer (the package's "step_riding"): on foot, on a chocobo
     and in the ship (C0/061E: $0ADC 0, 1 or 5 while the map's number is below 3), and the cells the mod's own code opens
@@ -1203,6 +1278,18 @@ def map_events(rom):
         got = FE.map_events(rom, Rom.cond_lists, Rom.npc_scripts)
         rom._map_events = got
     return got
+
+
+def run_from(rom, maps, entries):
+    """{event: {(SNES map, x, y)}}: the cells of the triggers and people whose case lists run it, the events it is called
+    by included."""
+    out = {}
+    for m, d in maps.items():
+        for x, y, entry in [t[:3] for t in d.get("tiles", [])] + [n[1:4] for n in d.get("npcs", [])]:
+            for _conds, first in entries.get(str(entry), {}).get("cases", []):
+                for e in calls(rom, first) if first else ():
+                    out.setdefault(e, set()).add((int(m), x, y))
+    return out
 
 
 def calls(rom, e, seen=None):
@@ -1277,6 +1364,7 @@ def scene_cells(rom, m):
 
 NO_SPRITE = 0     # the SNES sprite of an NPC with no picture (a spot that is talked to): its PR look draws nothing
 UNSEEN = (NO_SPRITE, 0xFF)
+OBSTACLE = 0x12   # ... of one that is only in the way: a counter to talk over, the lock of a door
 
 
 def left_to_the_game(vanilla, maps, entries, landed={}, must_hear=()):
@@ -1305,7 +1393,8 @@ def _answer_untied(rom, vrom, maps, owned, entries, code, events, add_npc, flags
     ev = Events(SimpleNamespace(dl=rom.dl, pkg={"entries": entries}, code=code, events=events, owned=owned))
     same = left_to_the_game(vanilla_triggers(rom, vrom), maps, entries, landed, must_hear)
     met = FE.layouts(flags)
-    left = FE.unanswered(maps, owned, entries, same, lambda entry: {b for b, _v in ev.entry_effects(entry).bits}, met)
+    left = FE.unanswered(maps, owned, entries, same, lambda entry: {b for b, _v in ev.entry_effects(entry).bits}, met,
+                         known={row[2] for row in flags or ()})
     sprites = rom.npc_sprites()
 
     def add(m, slot, entry, x, y, r, at, look):
@@ -1458,7 +1547,15 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
     if vrom is not None:
         tally.update(_answer_untied(rom, vrom, maps, owned, entries, code, events, add_npc, flags, landed, must_hear))
         tally["people_gone"] = NS.left_behind(rom, vrom, maps, owned)
+    fleet_landings(maps, owned)
     tally["room_changes"] = NS.room_changes(rom, maps, owned, entries)
+    tally["gates"] = NS.gates(rom, maps, owned, entries)
+    tally["doors"] = NS.doors(rom, maps, owned)
+    at, size = INIT_NPC_SWITCH
+    switches = bytes(rom.data[hirom(at):hirom(at) + size])
+    tally["stands"] = NS.stands(maps, owned, lambda bit: bool(switches[(bit - NPC_BIT) >> 3] >> ((bit - NPC_BIT) & 7) & 1),
+                                lambda m, slot: sprites.get(m, {}).get(slot) not in (*UNSEEN, None),
+                                lambda m, slot: sprites.get(m, {}).get(slot) == OBSTACLE, OPEN_DOORS)
     # warps and PR ops, per command
     warps, ops = {}, {}
     added_points = {}   # FrontEnd.landing's: the arrival points the rooms lack
@@ -1466,6 +1563,9 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
     def as_the_game(e):
         return vrom is None or _body_bytes(rom, rom.events[e]) == _body_bytes(vrom, vrom.events[e])
 
+    runs = run_from(rom, maps, entries)
+    at_start = {at: {e for e in range(1, len(events)) if events[e] == at} for at in set(events[1:])}
+    starts, linked = sorted(at_start), {}
     for pos, op, n in FE.each_command(code, events, dl):
         if at := warp_at(code, pos, op, n):
             dest, wx, wy = at
@@ -1475,6 +1575,11 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
                            HOST_SIZE.get(dest)) or warp(dest, wx, wy)
             if w:
                 warps[str(pos)] = w
+                mine = at_start[starts[bisect.bisect_right(starts, pos) - 1]]
+                for start, r in ({} if dest < WORLDS else
+                                 FE.linked(maps, set().union(*(runs.get(e, ()) for e in mine)), dest, wx, wy)).items():
+                    if way := FE.landing([r], dest, wx, wy, added_points, code[pos + 3] >> 6, HOST_SIZE.get(dest)):
+                        linked.setdefault(str(pos), {})[str(start)] = way[:2]
                 if got := arrival_ops(op, bytes(code[pos + 1:pos + n]), pr_op):
                     ops[str(pos)] = {"ops": got}
         elif got := timer_ops(op, bytes(code[pos + 1:pos + n]), events, pr_op, as_the_game):
@@ -1512,7 +1617,9 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
         # the maps that load under another's id (their triggers and NPCs above are that map's): the SNES names them
         # by that id (the port audit's records)
         extra["loads_as"] = {str(m): k for m, k in sorted(rom.loads_as().items())}
+    extra["warp_rooms"] = linked        # {warp command: {the PR map its scene starts in: [PR map, point]}} (FrontEnd.linked)
     extra["step_riding"] = step_riding(rom)
+    extra["arrival_facing"] = rom.arrival_facing()
     extra["ride_off"] = ride_off(pr_op)
     added_spots = rom.added_triggers()[0]
     if added_spots:
@@ -1531,13 +1638,14 @@ def package(data, name="ff5_vanilla", *, vanilla=None, own="changed", items=None
         extra["npc_overrides"] = [{"snes_map": m, "npc": s, "entry": NPC_BASE + k} for (m, s), k in sorted(talks.items())]
     # the NPC switches a new game starts with (the game copies the table into its NPC flags): the VM starts from them, so
     # NPCs the mod shows from the start (its warp area's stars) aren't hidden
-    a, n = INIT_NPC_SWITCH
-    extra["init_bits"] = {"first": NPC_BIT, "hex": bytes(rom.data[hirom(a):hirom(a) + n]).hex()}
+    extra["init_bits"] = {"first": NPC_BIT, "hex": switches.hex()}
     left = actors_left(rom, maps, owned)
     if left:
         extra["actors_left"] = left
     if flags:
         extra["native_flags"] = flags
+    if by_world := SM.world_songs(data):
+        extra["world_songs"] = {str(w): row for w, row in by_world.items()}
     if added_points:
         # the port writes these arrival points into the rooms (added_points)
         extra["added_points"] = C.points_document(added_points)
@@ -1586,6 +1694,13 @@ def scene_cut(rom, e):
     that cut the scene left bit writes in its place."""
     steps = [op for x in sorted(calls(rom, e)) for _pos, op, _n in walk(_body_bytes(rom, rom.events[x]), 0, rom.dl)]
     return bool(steps) and not C.plays_scene(steps, rom.dl)
+
+
+# doors the remaster keeps shut with story flags of its own until one of the original's scenes has been played, while on
+# the SNES the door itself is open from the start and only the scene stands before it: (SNES map, x, y) of the exit.
+# Tried in the emulator, 2026-12-27.
+OPEN_DOORS = {(119, 16, 15),        # the Walse Meteorite's way in (the PR's flag 0:38, the King of Walse's scene)
+              (194, 12, 46)}        # below the desert, on to the catapult (its flag 0:63, the scene after the Sandworm)
 
 
 RARE_ODDS = 64          # of 256: how often an event battle is its group's second formation

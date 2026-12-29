@@ -21,6 +21,7 @@ namespace PrKit
             Ff5.PartyPlaces.Enable(Harmony);
             Ff5.EndingCards.Enable(Harmony);
             Ff5.OneEachJobs.Start(Harmony);
+            Ff5.AirshipForms.Enable(Harmony);
             Ff5.WeaponRules.Start(Harmony);
             Ff5.SnesRulesFf5.Start(Harmony);
 #if FF5_BUILD
@@ -44,6 +45,7 @@ namespace PrKit.Events
     public static partial class SnesEventRunner
     {
         static partial void EnableForGame(Harmony h, Func<bool> loaded) => SnesEventPrHost.StartJobs = Ff5.StartingJobs.Apply;
+        static partial void UpdateForGame() => Ff5.AirshipForms.Update();
     }
 }
 #endif

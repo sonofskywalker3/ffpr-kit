@@ -34,8 +34,10 @@ namespace PrKit.Events
             ItemEvents.Update();
 #if FF4_BUILD || FF5_BUILD
             SnesEventWalker.Update();
+            SnesEventStory.Update();
 #endif
             FieldTimers.Update();
+            UpdateForGame();
             if (asked != null && !Busy && !MapScripts.Busy)
             {
                 string entry = asked;
@@ -169,6 +171,7 @@ namespace PrKit.Events
         // tiles, shops, unequips, timers, parties, level averages), answered while a package is loaded. A timer's expiry event runs on the VM:
         // the package writes its script as "snesev:<event address>".
         static partial void EnableForGame(HarmonyLib.Harmony h, Func<bool> loaded);   // a game's own (its folder's PortHosts.cs)
+        static partial void UpdateForGame();                                         // and its own each frame
 
         static void EnableScriptCommands(HarmonyLib.Harmony h)
         {
@@ -179,6 +182,7 @@ namespace PrKit.Events
             FieldTimers.Starters["snesev"] = TimerEvent;
             WorldReturn.Start(h);
             ItemEvents.Enable(h, loaded);      // items whose field use runs an event (package "item_events")
+            SnesRoomSong.InstallWorldSongs(h);
             NativeStoryFlags.Enable(h);        // the remaster's scenario flags for scenes the VM plays (package "native_flags")
             FieldTint.Enable(h, loaded);       // an event's color over the room and not the people
             TaughtSpells.Enable(h, loaded);    // a spell an event writes into a character's list, whoever is there
@@ -455,7 +459,7 @@ namespace PrKit.Events
             Host.Missing.Clear();
             Host.TestBattles = TestRun.Running;
 #if FF4_BUILD || FF5_BUILD
-            if (SnesEventWalker.OwnFights) Host.TestBattles = false;     // the request fights with the monsters' own HP
+            if (SnesEventWalker.OwnFights || SnesEventStory.On) Host.TestBattles = false;     // the request fights with the monsters' own HP
 #endif
             Host.Log = l => Kit.Info("[snesev] " + l);
 #if FF6_BUILD
@@ -468,6 +472,7 @@ namespace PrKit.Events
             foreach (var a in answers) Vm.Answers.Enqueue(a);
             Vm.Trace.Echo = l => Kit.Info("[snesev] " + l);
             Vm.Began = Began;
+            SnesEventRouter.Began();
             Vm.Start(addr);
             if (!Package.Entries.ContainsKey(addr))     // an event run by its own address, not from a trigger's case list
                 foreach (var id in Package.Events.Where(e => e.Value == addr).Select(e => e.Key).ToArray()) Began(id);
@@ -518,6 +523,8 @@ namespace PrKit.Events
                 "default the package's first item event; " +
                 "walk base | start ID MAP POINT SNESMAP e<entity>|enter [bits=HEX] [secs=N] [near=X,Y] | status | stop: the port audit's walker, " +
                 "one candidate played and what the game did (Events/SnesEventWalker.cs); " +
+                "play on|off | ID TARGET [...] | status | stop: a story played on, stop by stop, nothing put back (Events/SnesEventStory.cs); " +
+                "way X,Y [X,Y ...]: how many steps the game's own route search takes there from the party's cell (and to the nearest cell beside it); " +
                 "host: the installed port's package the plugins' host loaded (SnesEventHost; another plugin's kit copy that hosts it answers every snesev command)");
         }
 
@@ -663,6 +670,10 @@ namespace PrKit.Events
 #if FF4_BUILD || FF5_BUILD
                     case "walk":
                         return SnesEventWalker.Command(a);
+                    case "play":
+                        return SnesEventStory.Command(a);
+                    case "way":
+                        return a.Length < 2 ? "error: snesev way X,Y [X,Y ...]" : SnesEventStory.Ways(a);
 #endif
                     case "start":
                         return "start: " + (Package?.Start is { } st ? $"event {st.Event} on SNES map {st.SnesMap}, PR map {st.Map} point {st.Point}; " : "none; ") + PortStart.State;

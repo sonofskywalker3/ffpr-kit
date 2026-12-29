@@ -4,6 +4,7 @@ what leads there arrives.
   no-room   an SNES map a way leads to, or one the port owns, that no PR room stands for
   warp      an event's warp that arrives nowhere, or on another cell than the SNES's: the scene goes on from there
   door      a PR door on an SNES exit's cell that leads to a room which doesn't stand for the exit's map
+  shut      an SNES exit whose PR way is one object with a step trigger beside it: once that has no event, nobody gets through
 
 The ways are the package's: its maps' exits, and the warps of the events their triggers, NPCs and items can run, followed
 from the new game's event. A warp's arrival is read from the port's own room files.
@@ -104,6 +105,37 @@ def _doors(seed, ways, m):
     return out
 
 
+def _shut(seed, ways, m):
+    """[(exit row, PR room, entity, the trigger's cell)] of SNES map m: the exits the PR's way through is a script of an
+    object that is tied to a step trigger on another cell, where the room row has no way out for it ("scripted_doors") and the
+    trigger's own events don't warp there."""
+    names, out = seed.script_names(), []
+
+    def way(room, o):
+        d = seed.room_script(room, names.get(o["props"].get("script_id") or 0))
+        return d and any(op.get("mnemonic") == "ChangeMap" for op in d.get("Mnemonics", []))
+    for x, y, to, *_ in ways.exits.get(m, ()):
+        ways_out, dead = 0, []
+        for r in (ways.maps.get(m) or {}).get("rooms", []):
+            at = C.row_cell(r, x, y)
+            for o in seed.room_objects(r["name"]) if at else ():
+                if (o["x"] - at[0], o["y"] - at[1]) not in NEAR:
+                    continue
+                eid = o["props"].get("entity_id")
+                tied = [t for t in r["triggers"] if t[6] == eid]
+                if o["type"] == C.DOOR_TYPE:
+                    ways_out += 1
+                elif way(r["name"], o):
+                    events = {e for t in tied for run in ways.ev.entry_events(t[3]) for e in ways.ev.calls(run)}
+                    if not tied or any(t[0] == "tile" and (t[1], t[2]) == (x, y) for t in tied) or \
+                            r.get("scripted_doors", {}).get(str(eid), [[], None])[1] or any(w[2] == to for w in ways.warps(events)):
+                        ways_out += 1
+                    else:
+                        dead.append(((x, y, to), r["name"], eid, (tied[0][1], tied[0][2])))
+        out += dead[:1] if not ways_out else []
+    return out
+
+
 def cases(seed):
     """[{"from": [SNES map, x, y], "set": ["+bit"], "map", "point", "cell", "snes_map"}]: one way into each SNES map that
     shares a PR room with others, and into each that has a room of the port's own (its warps), for a run in the game: the
@@ -185,4 +217,8 @@ def run(seed):
             out.append(finding(AUDIT, "door", f"m{m}:{x},{y}:{room}", "medium",
                                f"{seed.place(m)}: the exit at ({x},{y}) leads to {seed.place(to)}, the door there in {room} "
                                f"to {leads}, which doesn't stand for it", snes_map=m, cell=[x, y]))
+        for (x, y, to), room, eid, at in _shut(seed, ways, m):
+            out.append(finding(AUDIT, "shut", f"m{m}:{x},{y}", "high",
+                               f"{seed.place(m)}: the exit at ({x},{y}) to {seed.place(to)} is entity {eid} in {room}, which answers for the "
+                               f"trigger at {at}: with no event left there, nothing lets the party through", snes_map=m, cell=[x, y]))
     return out
