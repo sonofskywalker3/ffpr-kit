@@ -534,6 +534,7 @@ namespace PrKit
             }, "idle <minutes>: quit after that many minutes with no client and no command, or when Wow.exe starts then (0: off)");
             Add("slots", _ => Slots(), "slots: the save slots (read only)");
             AddTick("load", Load, "load [slot|party] [goto]: the latest save, a slot, or the newest with 3+ in its party (at the title the title's load; goto: the in-game load)");
+            Add("save", Save, "save <slot>: the game's own save of the field as it is, into a slot (only in a run with writesaves=1, in its savesandbox)");
             AddTick("warp", Warp, "warp <map> [point] [nofade]: to a map's entrance, as ChangeMap does (nofade: EventGotoMap's skipFade), " +
                                   "once the field has settled (no script or map change on its way; 20 s at most)");
             AddTick("mapload", MapLoad, "mapload [pump] [seconds]: whether the map load (MapLoadProcessor) has finished, and the field's state; " +
@@ -551,6 +552,7 @@ namespace PrKit
                 "Never for timing checks");
             HarnessHookTime.Register();
             HarnessSounds.Register();
+            HarnessUnityErrors.Register();
             HarnessTaskTree.Register();
 #if PRKIT_PORTS
             HarnessSaves.Register();
@@ -930,6 +932,18 @@ namespace PrKit
             return why == null ? $"loading save {slot.Id} ({slot.TimeStamp}) from the title" : $"error: {why}";
         }
 
+        static string Save(string[] a)
+        {
+            if (!TestRun.WritesSaves) return "error: this run writes no saves (savesandbox=DIR writesaves=1)";
+            if (a.Length != 1 || !int.TryParse(a[0], out int slot) || slot < 1 || slot > 22) return "error: save <slot 1-22>";
+            if (FieldBusy() is { } busy) return "error: " + busy;
+            var mgr = SaveSlotManager.Instance();
+            if (mgr == null) return "error: no save manager";
+            mgr.Save(slot, null, false);
+            var sd = slot == 21 ? mgr.AutoSlot : slot == 22 ? mgr.SuspendedSlot : mgr.GetTargetSaveSlotData(slot);
+            return $"saved slot {slot}: {sd?.TimeStamp} {sd?.CurrentArea}/{sd?.CurrentLocation}, map {ModSaves.MapId(sd)}";
+        }
+
         // warp, polled: the game's own map change first. A warp sent while one is on its way (a script's ChangeMap after
         // its last line: a mod's New Game opening, sc_e_0001's ChangeMap 3, warped at the hand-off) raced it, and the
         // game's change never finished (a QA run, 2026-11-21); runs that waited reached map 3. So the warp waits while a map
@@ -1024,7 +1038,7 @@ namespace PrKit
             // warps sent in its opening then fired at the 20 s cap, mid-scene, and map 112's own script never let go
             // (a QA run, 2026-11-21), where a warp sent at once had always come up clean. So those warp at once.
             if (InBattle && !StaleBattle()) return "a battle";
-            if (Object.FindObjectOfType<global::FieldMap>() == null) return "no field map";
+            if (FieldMaps.Current == null) return "no field map";
             var st = FieldState();
             if (st == SubSceneManagerMainGame.State.ChangeMap || st == SubSceneManagerMainGame.State.FieldReady ||
                 st == SubSceneManagerMainGame.State.Init)
@@ -1044,7 +1058,9 @@ namespace PrKit
         {
             try
             {
-                var mg = Object.FindObjectOfType<MainGame>();
+                // (kept: a search of every object takes 30 ms and more on a test machine, and the steps that ask each frame
+                // ran the game at 5 frames a second)
+                var mg = mainGame != null && mainGame.gameObject.activeInHierarchy ? mainGame : mainGame = Object.FindObjectOfType<MainGame>();
                 return mg == null ? (SubSceneManagerMainGame.State?)null : mg.CurrentState<SubSceneManagerMainGame.State>();
             }
             // the title still has the main game while a save loads: no field state yet, and nothing to warn about (a won fight
@@ -1052,6 +1068,8 @@ namespace PrKit
             catch (Exception e) when (e.Message.Contains("SubSceneManagerTitle")) { return null; }
             catch (Exception e) { Hooks.WarnOnce("harness-field-state", e); return null; }
         }
+
+        static MainGame mainGame;
 
         // resolution: a launch's -screen-width/-height doesn't hold (the game sets its window from its own config as it
         // starts, 2026-12-10), so the size asked is set again whenever the game's differs (every half second at most)
@@ -1889,11 +1907,24 @@ namespace PrKit
         {
             var p = u?.BattleUnitDataInfo?.Parameter;
             if (p == null) return false;
+#if FF4_BUILD
+            // Several rows share a type (e.g. the four durations of Stop). Cure the actual
+            // row on the fighter. Removal mutates CurrentConditionList, so snapshot it first.
+            bool changed = false;
+            if (p.CurrentConditionList != null)
+                foreach (var c in p.CurrentConditionList.ToArray())
+                    if (c != null && (c.GameOverTarget != 0 || Disabling.Contains((Last.Defaine.ConditionType)c.ConditionType)))
+                    {
+                        cc.InterruptRemoveCondition(u, c.Id);
+                        changed = true;
+                    }
+#else
             HashSet<Last.Defaine.ConditionType> has = new HashSet<Last.Defaine.ConditionType>(), fallen = new HashSet<Last.Defaine.ConditionType>();
             if (p.CurrentConditionList != null) foreach (var c in p.CurrentConditionList) if (c != null)
                     { has.Add((Last.Defaine.ConditionType)c.ConditionType); if (c.GameOverTarget != 0) fallen.Add((Last.Defaine.ConditionType)c.ConditionType); }
             bool changed = false;
             foreach (var t in Disabling.Union(fallen)) if (has.Contains(t)) { cc.InterruptRemoveCondition(u, t); changed = true; }
+#endif
             if (p.CurrentHP < p.ConfirmedMaxHp()) { p.CurrentHP = p.ConfirmedMaxHp(); changed = true; }
             return changed;
         }

@@ -32,6 +32,28 @@ def whole(rom, van, monsters=None):
     return p
 
 
+class EquipmentOrder(unittest.TestCase):
+    def test_power_wins_over_the_template_without_mixing_bows_or_arrows(self):
+        def weapon(key, attack, category):
+            return dict(type_id="1", sort_id=str(key), attack=str(attack), category_type=str(category))
+
+        rows = {1: weapon(703, 112, 1), 2: weapon(792, 7, 1), 3: weapon(801, 112, 6),
+                4: weapon(90, 125, 13), 5: weapon(100, 10, 13), 6: weapon(210, 5, 12)}
+        self.assertEqual(dict(R.equipment_order(rows, "attack")), {1: 792, 2: 703, 4: 100, 5: 90})
+
+    def test_defense_and_empty_slots(self):
+        rows = {1: dict(type_id="1", sort_id="1011", defense="30"),
+                2: dict(type_id="1", sort_id="1020", defense="5"),
+                3: dict(type_id="2", sort_id="1030", defense="0")}
+        self.assertEqual(dict(R.equipment_order(rows, "defense")), {1: 1020, 2: 1011})
+
+    @unittest.skipUnless(data.GameData("ff4").extracted, "no FF IV PR tables")
+    def test_vanilla_already_has_this_order(self):
+        gd = data.GameData("ff4")
+        for table, stat in (("weapon", "attack"), ("armor", "defense")):
+            self.assertEqual(list(R.equipment_order(gd.table(table).rows, stat)), [])
+
+
 @unittest.skipUnless(READY, "no vanilla ROM or FF IV PR tables")
 class WholeVanilla(unittest.TestCase):
     @classmethod
@@ -73,6 +95,23 @@ class WholeVanilla(unittest.TestCase):
     def test_world_battles_are_the_remasters(self):
         sets = [f"monster_set{k}{x}" for k in range(1, 9) for x in ("", "_rate")]
         self.assertLessEqual(len(self.other("monster_set", *sets)), 1)      # (one square is the ROM's own)
+
+    def test_snes_ai_replaces_the_pr_script_hp_floor(self):
+        import ff4_ai
+        p = whole(self.van, self.van)
+        monsters = p.mm.table("monster")
+        shared = p.flag_group({1, 18})
+        self.assertEqual(int(monsters[163]["monster_flag_group_id"]), shared)
+        self.assertEqual(int(monsters[166]["monster_flag_group_id"]), shared)
+        script = monsters[166]["script_id"]
+        monsters.set(162, "monster_flag_group_id", p.flag_group({18}))
+        ff4_ai.assign_scripts(p.mm, [163, 162])
+        self.assertEqual(int(monsters[163]["script_id"]), ff4_ai.SHIM_ID)
+        self.assertEqual(int(monsters[163]["monster_flag_group_id"]), p.flag_group({1}))
+        self.assertEqual(int(monsters[162]["monster_flag_group_id"]), 0)
+        self.assertEqual(monsters[166]["script_id"], script)
+        self.assertEqual(int(monsters[166]["monster_flag_group_id"]), shared)
+        self.assertEqual(p.flag_group({1, 18}), shared)
 
     def test_monsters_live_where_the_remaster_says(self):
         """The bestiary's points, made from the ROM: for nine monsters in ten the places the PR's own have."""

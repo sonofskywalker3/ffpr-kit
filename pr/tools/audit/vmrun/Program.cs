@@ -71,7 +71,7 @@ namespace VmRun
                 case "actor_hide": Act(ins.Prim.Substring(6), ins, ins.Arg("obj")); return null;
                 case "fade": Act("fade", ins, ins.Name.Contains("in") ? "in" : "out"); return null;
                 case "warp":
-                    if (!vm.Package.TryWarp(ins.Addr, vm.SnesMap, out _)) { Act("none", ins, ins.Name); return null; }
+                    if (!vm.Package.TryWarp(ins.Addr, vm.SnesMap, -1, out _)) { Act("none", ins, ins.Name); return null; }
                     if (riding > 0 && vm.Package.RideOff.TryGetValue(riding, out var down)) Play(ins, down);
                     riding = 0;
                     var own = Row(vm, ins);

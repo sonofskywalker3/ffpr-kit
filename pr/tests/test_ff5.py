@@ -731,6 +731,12 @@ class MapTwinsTest(unittest.TestCase):
         self.assertEqual(rooms({0: al[0], 5: rows}), {5: ["A"], 6: ["B"]})
         # a map whose rooms are written by hand keeps them
         self.assertEqual(rooms(al, fixed={6}), {5: ["A"], 6: ["A", "B"]})
+        # a cell whose event can warp to four maps is one door: the place where the two ordinary doors fit wins (FF V's
+        # airship deck, whose wheel was laid two cells off)
+        ways = [(5, 3, 4, b, 1, 1) for b in (0, 6, 7, 8)] + [(5, 5, 5, 6, 2, 2), (5, 6, 5, 7, 2, 2)]
+        room = {(5, 4): {("World", (1, 1))}, (5, 5): {("B", (2, 2))}, (6, 5): {("C", (2, 2))}}
+        put = T.Settle({5: []}, {}, ways, lambda name: room, lambda *cell: True, [0]).place_at(5, "A", (3, 3), (3, 3), {})
+        self.assertEqual(put[0], ("A", 0, 0))
 
     @unittest.skipUnless(HAVE_ROM, "needs the RPGe ROM")
     def test_ff5(self):
@@ -1049,6 +1055,157 @@ class FieldCommandsTest(unittest.TestCase):
         got = EV.FE.body(body, 0, EV.dialect())
         self.assertEqual(len(got), 1 + 4 * 15)
 
+    def test_underwater_approaches(self):
+        import ff5_events as EV
+        owned = {3}
+        maps = {"3": {}, "4": {}}
+        EV.underwater_approaches(maps, owned)
+        self.assertEqual(owned, {3})
+        owned.add(343)
+        EV.underwater_approaches(maps, owned)
+        self.assertEqual(owned, {3, 4, 343})
+
+    def test_pyramid_stairs(self):
+        import ff5_events as EV
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        room = {"name": "Map_30461_6", "triggers": [["tile", 57, 21, 23, -1, -1, 4]]}
+        door = {"name": "Map_30461_9", "triggers": [["tile", 40, 55, 23, -1, -1, 6, 1]]}
+        maps = {"383": {"rooms": [room]}, "382": {"rooms": [door]}}
+        exits = []
+        rom = SimpleNamespace(map_triggers=lambda: {381: exits})
+        entries = {"23": {"cases": [[[], 707]]}}
+        objects = [("door", 3, 12, 20, {"entity_id": 6, "map_id": 421, "point_id": 1})]
+        with patch.object(EV, "room_objects", return_value=objects):
+            self.assertEqual(EV.pyramid_stairs(rom, maps, {383}, entries), 0)
+            exits.extend([(57, 21, "exit", 374, 0), (40, 55, "exit", 383, 0)])
+            self.assertEqual(EV.pyramid_stairs(rom, maps, set(), entries), 0)
+            self.assertEqual(EV.pyramid_stairs(rom, maps, {382, 383}, {"23": {"cases": [[[], 99]]}}), 0)
+            self.assertEqual(EV.pyramid_stairs(rom, maps, {382, 383}, entries), 2)
+            self.assertEqual(EV.pyramid_stairs(rom, maps, {382, 383}, entries), 0)
+        self.assertEqual(room["scripted_doors"]["4"][1], ["sc_30461_6_to_30461_7_1", 417, 1, 57, 21])
+        self.assertEqual(door["scripted_doors"]["6"][1], ["", 421, 1, 40, 55])
+
+    def test_shrine_levers(self):
+        import ff5_events as EV
+        room = {"name": "Map_30471_4", "triggers": []}
+        maps = {"387": {"rooms": [room], "npcs": [[12, 53, 11, 71, 1089], [13, 55, 11, 72, 1090],
+                                                  [14, 20, 57, 73, 1150]]}}
+        EV.shrine_levers(maps, set())
+        self.assertFalse(room["triggers"])
+        EV.shrine_levers(maps, {387})
+        EV.shrine_levers(maps, {387})
+        self.assertEqual(room["triggers"], [["npc", 53, 11, 71, -1, -1, 14, EV.C.STAND_IN],
+                                            ["npc", 55, 11, 72, -1, -1, 1, EV.C.STAND_IN]])
+
+    def test_airship_deck(self):
+        import ff5_events as EV
+        lift, deck = {"id": 296}, {"id": 601}
+        from types import SimpleNamespace
+        from audit.native import StoryState
+        flags = StoryState(SimpleNamespace(pkg={"native_flags": EV.native_flags(), "room_flags": EV.ROOM_FLAGS},
+                                           room_ids=lambda: {"lift": 296, "tycoon": 70}))
+        self.assertIsNone(flags.in_room("lift")(0, 65))
+        self.assertEqual(flags.in_room("tycoon")(0, 65), 0)
+        self.assertIs(EV.airship_deck([lift, deck], 296, 190, 30, 22, lift), deck)
+        self.assertIs(EV.airship_deck([lift, deck], 296, 190, 30, 21, lift), lift)
+        self.assertIs(EV.airship_deck([lift], 296, 190, 30, 22, lift), lift)
+
+    def test_void_portals(self):
+        import ff5_events as EV
+        maps = {str(m): {} for m in range(504, 511)}
+        owned = {504}
+        EV.void_portals(maps, owned)
+        self.assertEqual(owned, {504})
+        owned.add(508)
+        EV.void_portals(maps, owned)
+        self.assertEqual(owned, set(range(504, 510)))
+
+    def test_rift_step_doors(self):
+        import ff5_events as EV
+        from unittest.mock import patch
+        r = dict(name="Map_30550", id=525, dx=0, dy=0, steps=[[53, 14, 77]])
+        desert = [{"id": 300}, {"id": 525, "copy": True}]
+        maps = {"476": {"rooms": [r]}, "195": {"rooms": desert}}
+        with patch.object(EV, "room_objects", return_value=[
+                ("", 3, 53, 13, {"map_id": 526, "point_id": 1})]):
+            EV.rift_step_doors(maps, set())
+            self.assertEqual(len(desert), 2)
+            EV.rift_step_doors(maps, {476})
+        self.assertEqual(r["step_doors"], [[53, 14, 53, 13, 526, 1]])
+        self.assertEqual(desert, [{"id": 300}])
+
+    def test_sunken_tower(self):
+        import ff5_events as EV
+        maps = {"343": {"rooms": [{"name": "Map_30531_11", "id": 622}]},
+                "424": {"rooms": [{"name": "Map_30531_1", "id": 485}]}}
+        linked = {"123": {"620": [475, 1]}}
+        EV.sunken_tower(maps, linked, 123, 311, 8, 5)
+        self.assertEqual(linked["123"], {"620": [475, 1]})
+        EV.sunken_tower(maps, linked, 123, 311, 8, 4)
+        self.assertEqual(linked["123"], {"620": [475, 1], "622": [485, 1]})
+
+    def test_rift_approaches(self):
+        import ff5_events as EV
+        from unittest.mock import Mock, patch
+        rom = Mock()
+        rom.added_triggers.return_value = ({(492, 44, 56): 711}, [])
+        room = dict(name="Map_30571_7", dx=-41, dy=-53, triggers=[
+            ["tile", 44, 56, 1049287, -1, -1, 6], ["tile", 44, 56, 1049287, -1, -1, 4]])
+        maps = {"492": {"rooms": [room]}}
+        with patch.object(EV, "room_objects", return_value=[
+                ("", 8, 3, 2, {"entity_id": 6}), ("", 3, 3, 2, {"entity_id": 4})]):
+            EV.rift_approaches(rom, maps, set())
+            self.assertNotIn("steps", room)
+            EV.rift_approaches(rom, maps, {492})
+            EV.rift_approaches(rom, maps, {492})
+        self.assertEqual(room["steps"], [[44, 56, 1049287]])
+        self.assertEqual([t[6] for t in room["triggers"]], [4])
+
+    def test_desert_crossing(self):
+        import ff5_events as EV
+        step = ["tile", 53, 13, 1048646, -1, -1, 65]
+        npc = ["npc", 55, 13, 2097355, -1, -1, 61, 2]
+        room = {"name": "Map_30170", "triggers": [step, npc], "cut": [62]}
+        maps = {"199": {"rooms": [room]}}
+        EV.desert_crossing(maps, set())
+        self.assertEqual(room["triggers"], [step, npc])
+        EV.desert_crossing(maps, {199})
+        EV.desert_crossing(maps, {199})
+        self.assertEqual(room["steps"], [[53, 13, 1048646]])
+        self.assertEqual(room["triggers"], [npc])
+        self.assertEqual(room["cut"], [62, 65])
+
+    def test_fleet_landings(self):
+        import base64
+        import tempfile
+        from unittest.mock import patch
+        import ff5_events as EV
+
+        def obj(eid, kind=21, ride="4"):
+            props = {"object_type": kind, "entity_id": eid, "target_transportation_ids": ride}
+            return {"properties": [{"name": k, "value": v} for k, v in props.items()]}
+
+        room = {"name": "Map_10020", "triggers": []}
+        world = {"tiles": [[178, 163, 77]], "rooms": [room]}
+        doc = {"layers": [{"objects": [obj(1), obj(2, 5), obj(3, ride="6")]}, {"objects": [obj(4)]}]}
+        layer = {"name": "ev_e_0372", "inline": base64.b64encode(json.dumps(doc).encode()).decode()}
+        with tempfile.TemporaryDirectory() as root, patch.object(EV, "room_dir", lambda name: os.path.join(root, name)):
+            with open(os.path.join(root, "package.json"), "w", encoding="utf-8") as f:
+                json.dump({"map": [{"name": room["name"], "entity": [layer]}]}, f)
+            EV.fleet_landings({"1": world}, set())
+            self.assertEqual(room["triggers"], [])
+            EV.fleet_landings({"1": world}, {1})
+            self.assertEqual(room["triggers"], [["tile", 178, 163, 77, -1, -1, e] for e in (1, 4)])
+        self.assertIn([0, 104, 489], EV.native_flags())
+        self.assertIn([0, 115, 491], EV.native_flags())
+
+    def test_rift_return(self):
+        import ff5_events as EV
+        flags = EV.native_flags()
+        for pair in ((133, 501), (137, 501), (139, 382), (153, 382)):
+            self.assertIn([0, *pair], flags)
+
     def test_step_riding(self):
         import ff5_events as EV
         from types import SimpleNamespace
@@ -1150,7 +1307,8 @@ class OwnedMapsTest(unittest.TestCase):
 
     def test_room_changes(self):
         tiles = {5}
-        EV = self.patched(room_objects=self.objs((1, 5, 5, 2), (2, 9, 9, 3), (3, 12, 9, 3), (4, 5, 6, 4)),
+        EV = self.patched(room_objects=self.objs((1, 5, 5, 2), (2, 9, 9, 3), (3, 12, 9, 3), (4, 5, 6, 4),
+                                                 (1, 5, 5, 0)),      # (the wall again in a story layout, with no script)
                           calls=lambda rom, e: {e}, _body_bytes=lambda rom, a: bytes([0xF3 if a in tiles else 0x70]),
                           walk=lambda b, pos, dl: iter([(0, b[0], 1)]))
 
@@ -1165,6 +1323,51 @@ class OwnedMapsTest(unittest.TestCase):
         self.assertEqual(room["shows"], {"1": ["sc_wall", [5]], "2": ["sc_stairs_1", [5]]})
         self.assertEqual(room["triggers"][-1], ["tile", 10, 10, 101, -1, -1, 2, 4])
         self.assertEqual(room["cut"], [3])
+
+    def test_gates(self):
+        # (what each event holds: the opening itself; the opening after a fight; a line; the party's step through it; a warp)
+        codes = {5: [0xF3, 0xA4], 6: [0xBD, 0xF3], 7: [0xC8], 8: [0x01], 9: [0xF3, 0xE0]}
+        EV = self.patched(room_objects=lambda name: [("f", t, 1, 1, {"entity_id": e} if e else {}) for t, e in
+                                                     ((8, 1), (8, 2), (3, 3), (8, 0), (8, 4))],
+                          calls=lambda rom, e: {e}, _body_bytes=lambda rom, a: bytes(codes[a]),
+                          walk=lambda b, pos, dl: iter([(i, op, 1) for i, op in enumerate(b)]))
+
+        class Rom:
+            dl = {"ops": {"F3": {"prim": "tiles"}, "A4": {"prim": "event_bit"}, "BD": {"prim": "battle"}, "C8": {"prim": "message"},
+                          "E0": {"prim": "warp"}}}
+            events = list(range(10))
+        room = {"name": "R", "triggers": [["tile", 1, 1, 100, -1, -1, 1], ["tile", 1, 2, 101, -1, -1, 1], ["tile", 2, 1, 102, -1, -1, 2],
+                                          ["tile", 3, 1, 100, -1, -1, 3]]}
+        entries = {"100": {"cases": [[[], 0], [[], 5], [[], 6]]}, "101": {"cases": [[[], 8]]}, "102": {"cases": [[[], 7], [[], 9]]}}
+        self.assertEqual(EV.NS.gates(Rom, {"30": {"rooms": [room]}}, {30}, entries), 2)
+        # the second opens once the SNES has nothing left to say; the door (3) is none, the last gate nobody's
+        self.assertEqual(room["gates"], {"1": [5, 8], "2": []})
+
+    def test_doors_with_a_step_trigger_in_front(self):
+        # 1 leads to map 31's room, one cell on; 2 only sets the switch its other side is drawn from; 3's script gives
+        # something; 4 leads somewhere else than the exit beside it; 5 is a scene; 6 answers for a person
+        names = {i: f"sc_{i}" for i in range(1, 7)}
+        EV = self.patched(room_objects=lambda name: [("f", 2, 0, 0, {"entity_id": i, "script_id": i}) for i in names],
+                          names=lambda: names, weights=lambda: {"sc_3": "reward"},
+                          doc=lambda: {"doors": {"sc_1": [[[51, 2]], []], "sc_2": [[[60, 1]], [[1, 182, 1]]], "sc_3": [[[51, 1]], []],
+                                                 "sc_4": [[[60, 1]], []], "sc_6": [[[51, 1]], []]}})
+
+        class Rom:
+            map_triggers = staticmethod(lambda: {30: [(5, 4, "exit", 31, 1, 1), (9, 4, "exit", 31, 1, 1), (5, 5, "event", 100)]})
+        room = {"id": 50, "name": "R", "triggers": [["tile", 5, 5, 100, -1, -1, 1], ["tile", 20, 5, 100, -1, -1, 2], ["tile", 9, 5, 100, -1, -1, 3],
+                                          ["tile", 5, 3, 100, -1, -1, 4], ["tile", 5, 5, 100, -1, -1, 5], ["npc", 5, 5, 100, -1, -1, 6]]}
+        maps = {"30": {"rooms": [room]}, "31": {"rooms": [{"id": 51}]}}
+        self.assertEqual(EV.NS.doors(Rom, maps, {30}), 3)
+        self.assertEqual(room["scripted_doors"], {"1": [[], ["sc_1", 51, 2, 5, 4]], "2": [[[1, 182, 1]], None], "3": [[], ["", 51, 1, 9, 4]]})
+
+    def test_a_bosss_own_object_goes_with_the_cell_in_front_of_it(self):
+        import snes_event_common as C
+        # 1 is the cell the airship stops on; 2 the boss there; 3 runs another script, 4 is far off, 5 a person, 6 has a trigger
+        objs = [("f", t, x, y, {"entity_id": e, "script_id": s}) for e, t, x, y, s in
+                ((1, 10, 16, 14, 7), (2, 10, 16, 13, 7), (3, 10, 16, 12, 8), (4, 10, 16, 20, 7), (5, 6, 15, 14, 7), (6, 10, 17, 14, 7))]
+        trig = [["npc", 1, 2, 100, -1, -1, 1, C.STAND_IN], ["tile", 9, 9, 101, -1, -1, 6]]
+        self.assertEqual(C.same_script(objs, trig), [["npc", 1, 2, 100, -1, -1, 2, C.STAND_IN]])
+        self.assertEqual(C.same_script(objs, trig[1:]), [])
 
     def test_people_the_mod_took_off_a_map_are_gone(self):
         from types import SimpleNamespace
@@ -1184,6 +1387,41 @@ class OwnedMapsTest(unittest.TestCase):
         self.assertEqual((room["gone"], room["cut"]), ([1, 5, 7, 11], [4, 7, 11]))
         self.assertNotIn("gone", maps["31"]["rooms"][0])
 
+    def test_objects_that_stand_in_a_persons_place_go_with_them(self):
+        objs = lambda *rows: lambda name: [(f, t, x, y, {"entity_id": e, "collision": t == 5}) for f, t, e, x, y in rows]      # noqa: E731
+        # the boss of three NPCs: his figure (1, which answers for the tile) and the walls beside it (2, 3); 4 is a person;
+        # 5 a step trigger; 6 stands aside and answers for NPC 3; 7 is beside a door that gives way; 8 is on a spot without a
+        # picture, off when a game starts (the room's crystal); 9 on nobody's cell; 10 on the unused slot's; 11 (in the way)
+        # and 12 (a picture) are on somebody's who starts away
+        EV = self.patched(room_objects=objs(("ev", 10, 1, 14, 11), ("ev", 5, 2, 13, 11), ("ev", 5, 3, 15, 11), ("d", 6, 4, 13, 11), ("d", 2, 5, 14, 11),
+                                            ("ev", 10, 6, 3, 2), ("d", 5, 7, 6, 5), ("ev", 11, 8, 9, 9), ("d", 5, 9, 1, 1), ("d", 5, 10, -36, -4),
+                                            ("ev", 5, 11, 20, 20), ("ev", 11, 12, 20, 20)))
+        npcs = [[0, 49, 15, 1, 0x24A], [1, 50, 15, 1, 0x24A], [2, 51, 15, 1, 0x24A], [3, 40, 7, 2, 0x250], [4, 41, 9, 3, 0x251],
+                [5, 45, 13, 4, 0x280], [6, 0, 0, 5, 0x24A], [7, 50, 15, 6, 0x281],
+                [8, 56, 24, 7, 0x280]]
+        room = {"name": "R", "dx": -36, "dy": -4, "triggers": [["tile", 50, 16, 9, -1, -1, 1], ["npc", 40, 7, 2, -1, -1, 6, EV.C.STAND_IN],
+                                                               ["npc", 41, 9, 3, -1, -1, 7, EV.C.PASS]]}
+        maps = {"29": {"npcs": npcs, "rooms": [room]}, "31": {"npcs": npcs, "rooms": [{"name": "R", "dx": 90, "dy": 90, "triggers": []}]}}
+        self.assertEqual(EV.NS.stands(maps, {29, 31}, lambda bit: bit < 0x280, lambda m, slot: slot != 5), 5)
+        self.assertEqual(room["stands"], {"1": [1, 7], "2": [0], "3": [2], "6": [3], "11": [8]})
+        self.assertNotIn("stands", maps["31"]["rooms"][0])
+
+    def test_locks_go_with_their_npc_and_doors_open_on_the_snes_stay_open(self):
+        objs = lambda *rows: lambda name: [(f, t, x, y, {"entity_id": e, "collision": t == 5}) for f, t, e, x, y in rows]      # noqa: E731
+        # doors at (5, 5), (8, 8) and (3, 3). 2 locks the first, on its cell; 4 the second, a row above its NPC; 5 shuts
+        # the third, on nobody's cell; 6 is a wall next to it and 7 one below an unseen NPC that no door is near
+        EV = self.patched(room_objects=objs(("d", 3, 1, 5, 5), ("d", 5, 2, 5, 5), ("d", 3, 3, 8, 8), ("d", 5, 4, 8, 8), ("d", 3, 8, 3, 3),
+                                            ("d", 5, 5, 3, 3), ("d", 5, 6, 3, 4), ("d", 5, 7, 20, 20)))
+        npcs = [[0, 5, 5, 1, 0x240], [1, 8, 9, 1, 0x241], [2, 20, 20, 1, 0x242], [3, 3, 3, 1, 0x243], [4, 3, 3, 1, 0x280]]
+        row = lambda: {"npcs": npcs, "rooms": [{"name": "R", "dx": 0, "dy": 0, "triggers": []}]}      # noqa: E731
+        maps = {"40": row(), "41": row(), "42": {**row(), "npcs": []}}
+        # NPC 3 is a person before the door, 4 is off when a game starts: neither is a lock
+        EV.NS.stands(maps, {41, 42}, lambda bit: bit < 0x280, lambda m, slot: slot == 3, lambda m, slot: slot != 3,
+                     {(42, 3, 3), (40, 3, 3)})
+        self.assertEqual(maps["40"]["rooms"][0]["stands"], {"2": [0], "4": [1]})      # left alone: the locks, no more
+        self.assertEqual(maps["42"]["rooms"][0]["stands"], {"5": []})
+        self.assertEqual(maps["41"]["rooms"][0]["stands"], {"2": [0], "5": [3], "7": [2]})
+
 
 class OwnClearsTest(unittest.TestCase):
     """The flags the game clears itself, with no event command (the dialect's step_clears and load_clears)."""
@@ -1191,7 +1429,7 @@ class OwnClearsTest(unittest.TestCase):
     def test_dialect(self):
         import ff5_events as EV
         d = EV.dialect()
-        self.assertEqual((d["step_clears"], d["load_clears"]), ([0x1FC, 0x1FD], [0x1F1, 0x1FD]))
+        self.assertEqual((d["step_clears"], d["load_clears"]), ([0x1FC, 0x1FD], [*range(256, 272), 0x1F1, 0x1FD]))
         # a trigger that waits for the party's next step doesn't run under a party a warp put on it
         self.assertTrue(all(EV.quiet_on_arrival([[392, 1], [b, 0]]) for b in d["step_clears"]))
         self.assertFalse(EV.quiet_on_arrival([[392, 1], [0x1F1, 0]]))
@@ -1623,10 +1861,10 @@ class HostCommandsTest(unittest.TestCase):
             # world 0 is the PR's map 1 (offset 0): the ship, then the airship slot drawn as the ship (graphic 21)
             # (the vehicle's other rows leave the map first: the SNES has one of each)
             got = EV.vehicle_ops(0xD2, bytes([0x00, 0x54, 0x4F, 0xB5]), mn)
-            self.assertEqual(got[-1]["operands"]["iValues"][:5], [2, 1, 84, 79, 0])
+            self.assertEqual(got[-1]["operands"]["iValues"][:6], [2, 1, 84, 79, 3, 2])   # (on the first world's own layer)
             self.assertEqual({o["mnemonic"] for o in got[:-1]}, {"LoseVehicle"})
             got = EV.vehicle_ops(0xD2, bytes([0x02, 0x57, 0x69, 0xD5]), mn)
-            self.assertEqual(got[-1]["operands"]["iValues"][:5], [17, 19, 87, 105, 0])
+            self.assertEqual(got[-1]["operands"]["iValues"][:6], [17, 19, 87, 105, 2, 3])
             self.assertIsNone(EV.vehicle_ops(0xD2, bytes([0x40, 1, 1, 0xB5]), mn))   # not a world map
 
 
@@ -1703,9 +1941,18 @@ class SongMapTest(unittest.TestCase):
         self.assertEqual(songs[0x0D], 4)            # Lenna's Theme: the PR's "Reina's Theme" (scene votes)
         self.assertEqual((songs[0x10], songs[0x30]), (24, 28))      # what the scenes play, whatever fans call them
         self.assertEqual(songs[0x11], SM.SILENCE)
+        self.assertEqual((songs[0x46], SM.AMBIENCE[0x46]), (SM.SILENCE, 110))
         self.assertTrue(all(songs[k] == SM.SILENCE for k in SM.AMBIENCE))       # no music under a place's own sound
         for picked, got in ((SM.SONGS, songs), (SM.SOUNDS, sounds)):
             self.assertEqual({k: got.get(k) for k in picked}, picked)   # the data file is the tool's current output
+
+    def test_world_songs(self):
+        import ff5_song_map as SM
+        rom = bytearray(0x5000)
+        self.assertEqual(SM.world_songs(bytes(rom)), {})            # no such code: the PR's own songs stay
+        rom[SM.WORLD_RULE:SM.WORLD_RULE + 20] = bytes.fromhex("a97f203ccac900f002a905186dd60aaabfe445c0")
+        rom[SM.WORLD_SONGS:SM.WORLD_SONGS + 10] = bytes.fromhex("2346231e1e23273f1e1e")
+        self.assertEqual(SM.world_songs(bytes(rom)), {0: [0x7F, 0x23, 0x23], 1: [0x7F, 0x46, 0x27], 2: [0x7F, 0x23, 0x3F]})
 
 
 class NamesTest(unittest.TestCase):

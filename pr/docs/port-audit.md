@@ -394,6 +394,71 @@ follows, a part that stays invisible, a battle script that holds the end, a rewa
   monsters: the first port kept the game's attack count on 79 of a seed's bosses, and nobody had noticed.
 - **Results**: `build/audit/fights/results.json`, `fights.md` (the table), `shots/<seed>/<case>.png`.
 
+## The story run
+
+The walker and the fight runner start each case from a state of their own. What an earlier scene leaves behind (a member
+missing, a vehicle on the wrong shore, a song, a dark screen, a door shut from the inside) only shows when nothing is put
+back. `tools/audit/story.py` plays one seed from New Game to its end, in an order a player can follow, as one game: the
+party, the items, the flags, the vehicles and the story carry over, and it loads no save but its own.
+
+It skips the walking. At each stop `snesev play` (plugin/PrKit/Events/SnesEventStory.cs) puts the party on a cell beside the
+target and then takes the last step, or turns and presses the action key, for real: the game itself starts the event, opens the
+door, boards the ship. Maps are changed only that way. The stops of a leg are lines of a route file (the grammar is at the top
+of story.py):
+
+    leg wind The Wind Shrine
+    ride
+    fly182,53
+    land
+    c182,52 -> 202
+    c14,12 side=below -> fight, key Bracelet
+
+A target is a cell to step on or to press the action key at (`c`), an object (`e`), or a vehicle's move: `ride` boards the one
+that stands on this map, `fly` steers it to a cell, `climb` takes it up with the action key (to a ruin in the sky, or off the sea),
+`land` leaves it, or puts it on the water. A room of several floors is entered on the floor a way leads from: the record says
+"floor X to Y" where the party had to change floors first, so the stairs between are part of the walking the run doesn't show.
+`side=below` picks the side to stand on.
+
+What stands after the arrow must come of the stop; a fight, a change of the party or a map it doesn't name is a fault, and so
+are a screen left dark, a hidden player, a battle that doesn't end in a win, a monster that stands undrawn, and an error line.
+
+**The way.** Each record says how many steps the game's own route search (the one a tap on the field walks by) needs from where
+the last scene left the party to where the stop starts. "way none" is listed for a look: the party may be shut in, or a bridge or
+a stair fools the search. `snesev way X,Y ...` asks it for any cell. What a run can't show is the walk itself: write the steps
+out by hand (one `c` stop a cell) where the path is what may be wrong.
+
+**Its saves.** Each leg ends with a picture and a save made on the field (`save SLOT`). A test run never writes the save folder;
+this one has a sandbox of its own (`savesandbox=<dir>` with `writesaves=1`, which does nothing without one), so its saves and
+the mods' files beside them are written there as for a player. The folder comes back after the launch, and `--from LEG` goes on
+from the save the leg before it left.
+
+**The help it gives** is the mod's to name (Career Day: tools/cd_story.py `PARTY`): levels, gear, auto battle, no fall in battle,
+no random battles. The bosses keep their HP and nobody ends a battle for the party.
+
+## Where the party ends up
+
+Three rules of the SNES field that the remaster doesn't share, all found by the story run (12-27):
+
+- **The cell a door leads to is looked at too.** The SNES checks the cell the party rests on every turn, so a step trigger under
+  the party answers with no step taken, also after a door or a warp. The remaster only fires on a step. The router asks once
+  after each arrival (`SnesEventRouter.Underfoot`; the package's `arrival_facing` has the direction a condition asks for).
+- **Which of the look-alike rooms.** An SNES map can be several rooms of the remaster's (each meteorite is the same map three
+  times). A warp of a scene goes to the room the scene's own room is joined to: itself, the room behind the remaster's door on
+  the trigger's cell, or the nearest one by doors (`snes_event_common.linked`; the package's `warp_rooms`, by start room).
+- **A vehicle's cells.** An object answers only the vehicles it is laid out for. The router lets the port answer a cell whose
+  object doesn't hear the vehicle ridden (a ship's gate, with the airship as the ship).
+
+An exit with a step trigger in front of it can be one object in the remaster, a door with a script. The port ties the
+trigger to it, so it answers for the exit as well (`NativeScripts.doors`, the room row's `doors`): when the trigger has no
+event for a party that faces that way, or none any more after the one that ran, the way out is taken, by the remaster's
+script or, where that script plays a scene, by the kit itself. The same row holds the switches of the place that the
+script sets before the change of map (`ScenarioFlag2`: a wall that stands open for the party that comes back), which the
+kit sets before the SNES's own warp. Without it a house in Crescent never let the party out, the top of the Phoenix Tower
+couldn't be reached and the way back from the ruins' last fight was walled up (Career Day, 2026-12-28).
+
+FF V's airship also has forms (climbing, diving) and a map of its own that the remaster sets in scripts a mod may have cut:
+plugin/PrKit/Ff5/AirshipForms.cs goes by the SNES's flags instead.
+
 ## The remaster's own events in a room the mod owns
 
 The event router runs the mod's event for a PR object the package ties to an SNES trigger, and the remaster's own
@@ -491,6 +556,13 @@ the missing object's look. Where the object does come, it wins: `SnesEventRouter
 port's NPC stays hidden. An object beside a step cell that only shows the event's change of the room has the eighth
 column 4 (beside) and takes nothing from the cell. The audit reads the same `Layouts` (`Port.met`), so a trigger tied
 only to objects that never come is `native/unfired`. (Career Day: 190 of 1,312 tied triggers, 21 of them fights.)
+
+A wall of the remaster's in a doorway goes by its story flags too, or by a switch's own script, and a port sets the first
+only where `native_flags` says so. `native/shut` lists the doors where such a wall stands in every story the port can
+show, nothing tied to a trigger takes it away and the SNES map has a way there (Castle Exdeath's front door, Career Day
+2026-12-27). What settles one: the lock's NPC (the room row's `stands`, on maps the mod left alone too), a
+`native_flags` row, or the game's own list of doors that are always open (`ff5_events.OPEN_DOORS`). It can't see a wall
+the room's load script moves into the door (`SetPos`: the Tycoon Meteorite).
 
 What stays `native/unfired` after that is a cell no room of the map draws (a map with no PR room, or a part of it
 the rooms leave out): the alignment's business, not a trigger's. For FF V that is `data/ff5_room_pairs.json`: a pair is

@@ -20,6 +20,7 @@ static class Program
         if (args.Length == 2 && args[0] == "snesai") return SnesAiFf5Checks.Judge(args[1]);      // tools/romjudge/ai_ff5.py
         if (args.Length == 2 && args[0] == "snesblow") return SnesBlowFf5Checks.Judge(args[1]);  // tools/romjudge/blow_ff5.py
         Test("game from process name", GameNames);
+        Test("field choices keep the message beside Select", ChoiceQuestions);
         Test("area music gives a reused track its volume back once", AreaMusic);
         Test("request file parsing", Requests);
         Test("request file is taken once", RequestTakenOnce);
@@ -67,6 +68,7 @@ static class Program
         Test("event actors: what each action takes, together and one after the other", ActorChecks.Times);
         Test("event actors: jumps and turns by the game's numbers", ActorChecks.Numbers);
         Test("event scenes: played for a command, the room back when it is needed", SceneChecks.Plays);
+        Test("event tiles: shared gate routine and ambiguous switches", SceneChecks.TileChanges);
         Test("event scenes and vehicles by the story", SceneChecks.ByTheStory);
         Test("where Teleport returns to on a world map, and its place in the save", WorldReturnSpot);
         Test("event VM: the bits the game clears itself at a step and a map load", EventVmOwnClears);
@@ -403,6 +405,17 @@ static class Program
         public void ClearTargettingTarget(int unit) { }
     }
 
+    static void ChoiceQuestions()
+    {
+        const string rest = "S9999_999_a_04";
+        foreach (string key in new[] { rest, "S9998_999_a_01", "E0077_00_048_c_01", "E0218_00_375_a_01",
+                                       "E0474_00_999_a_25", "E0781_00_020_a_01", "S0012_999_a_01" })
+            Eq(true, ChoicePrompts.Repeated(key, key, "Select"), key);
+        Eq(false, ChoicePrompts.Repeated("intro", rest, "Select"), "two different lines");
+        Eq(false, ChoicePrompts.Repeated(rest, rest, "Wait"), "no choice");
+        Eq(false, ChoicePrompts.Repeated("story", "story", "Select"), "unrelated dialogue");
+    }
+
     static void Test(string name, Action body)
     {
         try { body(); passes++; Console.WriteLine($"PASS  {name}"); }
@@ -643,6 +656,9 @@ static class Program
         Eq((1, 8), p.WorldArrival(0, 104, 50), "the nearest point");
         Eq(null, p.WorldArrival(1, 100, 50), "none in reach");
         Eq(null, p.WorldArrival(2, 9, 9), "a world without points");
+        using var songs = System.Text.Json.JsonDocument.Parse(
+            @"{""code"":"""",""entries"":{},""maps"":{},""world_songs"":{""2"":[127,35,63]}}");
+        Eq((127, 35, 63), PrKit.Events.SnesEventPackage.Parse(songs.RootElement).WorldSongs[2], "a world map's songs");
 
         var a = new PrKit.Events.SnesEventState { Left = (1, 9, 8) };
         var b = new PrKit.Events.SnesEventState();

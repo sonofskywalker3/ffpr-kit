@@ -38,7 +38,7 @@ POINT, REGION, EVENT, DOOR, TO_LAYER, SPOT, PERSON, CHEST, OPENER, SAVE_POINT, E
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 16, 18
 NAMES = {POINT: "PointIn", REGION: "TileAnimRegion", DOOR: "GotoMap", TO_LAYER: "ToLayer", CHEST: "TreasureBox", OPENER: "OpenTrigger",
          SAVE_POINT: "SavePoint", ICON: "Icon"}
-GIDS = {POINT: 2021, DOOR: 2020, TO_LAYER: 2018, CHEST: 2047, OPENER: 2023, SAVE_POINT: 2026, ICON: 1993}     # (Tiled's pictures)
+GIDS = {POINT: 2021, EVENT: 2022, DOOR: 2020, TO_LAYER: 2018, CHEST: 2047, OPENER: 2023, SAVE_POINT: 2026, ICON: 1993}     # (Tiled's pictures)
 LAYER_NO = {"Bottom": 0, "Ground": 1, "Upper": 2}       # MapConstants.ChangeLayer
 DECOR = {REGION, OPENER, EFFECT, COUNTER}       # objects that belong to a tile of the room, whichever room it is
 OWN_PROPS = ("entity_id", "object_id", "link_object_id")
@@ -128,6 +128,7 @@ class RoomFile:
         self.source = source            # the game's folder its files come from
         self.docs, self.scripts, self.touched = {}, {}, set()
         self.levels = None              # {"Ground"/"Bottom"/"Upper": open cells}, when a room of ours says so
+        self.entry_only = {}            # cells open only to let the player step onto a layer change
         self._objects = None            # objects()'s, kept up by add, set and remove
         self.cleared = False            # without the remaster's story: none of its layers (ff4_people.clear)
 
@@ -224,6 +225,17 @@ class RoomFile:
     def is_open(self, layer, at):
         lay = self.grids().get(layer)
         return bool(lay) and 0 <= at[0] < lay["width"] and 0 <= at[1] < lay["height"] and lay["data"][at[1] * lay["width"] + at[0]] != SHUT
+
+    def standing_layers(self):
+        """The grids for people and arrival points. A step onto a different floor ends on that floor."""
+        layers = []
+        for name, grid in self.grids().items():
+            data, width = grid["data"][:], grid["width"]
+            for x, y in self.entry_only.get(name, ()):
+                if 0 <= x < width and 0 <= y < grid["height"]:
+                    data[y * width + x] = SHUT
+            layers.append((name + "Object", width, data))
+        return layers
 
     def object_layer(self, at):
         """The object layer something on a cell belongs to: the one its cell, else one beside it, is walked on."""
@@ -478,11 +490,13 @@ class MapPort:
             room.docs["tilemap"] = self.R.drawn_map(tm, built.room, far=built.far, water=built.water)
             room.touched |= {"collision", "entity_default"}
             w, h = built.room.width, built.room.height
-            levels = {"Ground": {(x + built.dx, y + built.dy) for x, y in built.levels.open["Ground"]},
-                      "Bottom": {(x + built.dx, y + built.dy) for x, y in built.levels.open["Bottom"]}}
+            levels = {n: {(x + built.dx, y + built.dy) for x, y in built.levels.collision_cells(n)}
+                      for n in ("Ground", "Bottom")}
             for at, last in self.world.backs(m):          # the step off the map
                 if at != last:
                     levels["Ground"].add((at[0] + built.dx, at[1] + built.dy))
+            room.entry_only = {n: {(x + built.dx, y + built.dy) for x, y in changes.keys() - built.levels.open[n]}
+                               for n, changes in built.levels.switch.items() if changes}
             room.docs["collision"] = {"id": 6, "name": "CollisionGroup", "opacity": .44, "type": "group", "visible": True, "x": 0, "y": 0, "layers": [
                 {"data": [OPEN if (x, y) in cells else SHUT for y in range(h) for x in range(w)], "height": h, "id": 7 + i, "name": n + "Collision",
                  "opacity": 1, "type": "tilelayer", "visible": True, "width": w, "x": 0, "y": 0}
@@ -784,9 +798,15 @@ class MapPort:
             mine = {r[0] for r in self.place[m]}
             found.sort(key=lambda f: not any(p.get("map_id") in mine for _l, _o, p, _c in f[0].objects(DOOR)))
         room, at = found[0]
-        if way.source is not None and any(c == at for _l, _o, _p, c in room.objects(OPENER)):
-            at = at[0], at[1] + 1               # out of a door that opens: before it, as the remaster has it
+        if way.source is not None:
+            if any(c == at for _l, _o, _p, c in room.objects(OPENER)):
+                at = self.door_arrival(room, at, face)
+            elif not E.is_world(to):
+                people = {(a - x + at[0], b - y + at[1]) for _, _, a, b in self.world.rom.npcs().get(to, ())}
+                at, face = self.npc_door_arrival(room, at, face, people)
         at = self.stand(room, at)
+        if way.source is not None:
+            at = self.stair_arrival(room, at, {r[0] for r in self.place[m]})
         direction = 1 << face
         for _lay, o, p, c in room.objects(POINT):
             if c == at and p.get("direction") == direction:
@@ -796,6 +816,72 @@ class MapPort:
         room.add(POINT, at, {"direction": direction, "link_object_id": 0, "object_id": new, **titles})
         self.stats["arrival points added"] += 1
         return room.pid, new
+
+    @staticmethod
+    def npc_door_arrival(room, at, face, people):
+        """A door that fights the party can be back when the room reloads.
+        Use the room's own landing one step clear, facing away from the door."""
+        if at not in people:
+            return at, face
+        gates = {c for _l, _o, _p, c in room.objects(DOOR)}
+        if at not in gates:
+            return at, face
+        points = {(c, p.get("direction")) for _l, _o, p, c in room.objects(POINT)}
+        for d in dict.fromkeys((face, *FW.STEPS)):
+            dx, dy = FW.STEPS[d]
+            cell = (at[0] + dx, at[1] + dy)
+            if (cell, 1 << d) not in points or cell in gates or cell in people:
+                continue
+            if any(room.is_open(layer, at) and room.is_open(layer, cell) for layer in room.grids()):
+                return cell, d
+        return at, face
+
+    @staticmethod
+    def stair_arrival(room, at, source_ids):
+        """A return stair can sit one tile farther into the room than in the original.
+        If the only step goes straight back, land across it on the same floor."""
+        x, y = at
+        exits = room.objects(DOOR)
+        if not exits or any(c == at for _l, _o, _p, c in exits):
+            return at
+        floors = [l for l in room.grids() if room.is_open(l, at)]
+        steps = {(dx, dy) for dx, dy in FW.STEPS.values()
+                 if any(room.is_open(l, (x + dx, y + dy)) for l in floors)}
+        if len(steps) != 1:
+            return at
+        dx, dy = next(iter(steps))
+        door, inside = (x + dx, y + dy), (x + 2 * dx, y + 2 * dy)
+        destinations = {p.get("map_id") for _l, _o, p, c in exits if c == door}
+        if not destinations or any(c == inside for _l, _o, _p, c in exits):
+            return at
+        # A remapped floor's door may still name its old destination when we
+        # get here. The original arrival point marks the stairs in that case.
+        if not destinations.intersection(source_ids) and not any(c == door for _l, _o, _p, c in room.objects(POINT)):
+            return at
+        gates = {c for _l, _o, _p, c in exits}
+        for layer in floors:
+            if room.is_open(layer, door) and room.is_open(layer, inside):
+                if any((c := (inside[0] + a, inside[1] + b)) not in gates and room.is_open(layer, c)
+                       for a, b in FW.STEPS.values()):
+                    return inside
+        return at
+
+    @staticmethod
+    def door_arrival(room, door, face):
+        """Normally the party stands below an opening door. On a return through a south exit
+        that can leave only one step, straight back out of the room (both wings of Troia)."""
+        x, y = door
+        below = x, y + 1
+        if face != FW.UP:
+            return below
+
+        def leads_inside(at):
+            a, b = at
+            beside = [(a + dx, b + dy) for dx, dy in FW.STEPS.values() if (a + dx, b + dy) != door]
+            return any(room.is_open(layer, at) and any(room.is_open(layer, c) for c in beside) for layer in room.grids())
+
+        above = x, y - 1
+        return above if not leads_inside(below) and leads_inside(above) else below
 
     @staticmethod
     def stand(room, at):
@@ -906,7 +992,9 @@ class MapPort:
             for c in body:
                 c["type"] = 2                                   # what a puppet does
             doc = script_doc(script, main, body)
-            doc["SystemFlag"].update(KeepPlayerPuppet=1, KeepBadStatusVisual=1)
+            # This standalone script returns straight to walking. Keeping the puppet would leave
+            # the field player hidden and unable to walk through the open door.
+            doc["SystemFlag"].update(KeepPlayerPuppet=0, KeepBadStatusVisual=1)
             doc.update(ScriptLocal=["0"], ScriptLocalValue=[0])
             self.script(room, script, doc, row=True)
             moves(room.doc("tilemap", False), {(x + i, y + k) for i in range(int(o["width"]) // CELL) for k in range(int(o["height"]) // CELL)},

@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import unittest
+from types import SimpleNamespace
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PR = os.path.dirname(HERE)
@@ -29,6 +30,32 @@ OTHERS = {0x39, 0x3C, *E.SONG_SCENES}          # the endings, the reset (the par
 
 
 class Commands(unittest.TestCase):
+    def test_cabin_exits_follow_the_whale_and_leave_internal_doors(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with open(os.path.join(folder, "entity_default.json"), "w", encoding="utf-8") as f:
+                json.dump({"id": 1, "layers": []}, f)
+            room = MP.RoomFile("Map_1_2", 7, "map_1", folder)
+            for xy in [(2, 12), (12, 12), (7, 21)]:
+                room.add(MP.DOOR, xy, {"map_id": 100}, layer="BottomObject")
+            scenes = object.__new__(FC.Scenes)
+            scripts = {k - E.TRIGGER_BASE: ([([], k)], []) for k in (FC.TAKE_OFF, FC.LANDING)}
+            scenes.rom = SimpleNamespace(triggers_scripts=lambda: scripts)
+            world = SimpleNamespace(landings=lambda e: [(303, 3, 13)],
+                                    backs=lambda m: [((x, 13), (x, 13)) for x in (2, 12)])
+            scenes.mp = SimpleNamespace(world=world, place={303: [(7, room.name, 0, -1)]}, room=lambda n: room,
+                                        ids={FC.GROUND: 1, FC.MOON: 3},
+                                        script=lambda r, n, d, row: r.scripts.setdefault(n, d) and 501)
+            scenes.whale_exits()
+            self.assertEqual([cell for _, _, _, cell in room.objects(MP.DOOR)], [(7, 21)])
+            self.assertEqual({cell: p["script_id"] for _, _, p, cell in room.objects(MP.EVENT)},
+                             {(2, 12): 501, (12, 12): 501})
+            for _, obj, _, (_, y) in room.objects(MP.EVENT):
+                self.assertEqual((obj["gid"], obj["y"]), (2022, (y + 1) * MP.CELL))
+            ops = room.scripts["sn_whale_exit"]["Mnemonics"]
+            self.assertEqual(ops[1]["operands"]["iValues"][:3], [FC.FLAGS[FC.ON_MOON], 1, 4])
+            self.assertEqual([(c["operands"]["iValues"][0], c["operands"]["sValues"][0])
+                              for c in ops if c["mnemonic"] == "ChangeMap"], [(1, "sc_ship_0007_1"), (3, "sc_ship_0008_1")])
+
     def test_puppets(self):
         main, blocks = FC.puppets([(7, [FC.op("Hide")]), (-1001, [FC.op("Hide"), FC.op("Wait", r=(1,))])], "x", wait=False)
         self.assertEqual([(c["mnemonic"], c["operands"]["iValues"][:3]) for c in main],
@@ -37,6 +64,18 @@ class Commands(unittest.TestCase):
         self.assertEqual([b[0]["label"] for _n, b in blocks], ["x0", "x1"])
         run = FC.inline(main, blocks, "@vanilla")
         self.assertEqual([c["mnemonic"] for c in run[3:6]], ["Jump", "Nop", "Hide"])
+
+    def test_effect_sounds_use_the_vm_script_local(self):
+        scenes = object.__new__(FC.Scenes)
+        scenes.sounds = {FC.EXPLODES: 109, FC.BURNS: 122}
+        self.assertEqual(scenes.sound(FC.EXPLODES)[0]["operands"]["iValues"][:3], [109, 1, 0])
+        for f, sound in ((0x06, 206), (0x07, 117), (0x08, 122)):
+            row = scenes.effect_row(f)
+            cmds = row["ops"] + [c for _, body in row["blocks"] for c in body]
+            plays = [c["operands"]["iValues"][:3] for c in cmds if c["mnemonic"] == "PlaySE"]
+            stops = [c["operands"]["iValues"][0] for c in cmds if c["mnemonic"] == "StopSE"]
+            self.assertEqual(plays, [[sound, 1, 0]])
+            self.assertEqual(stops, [0] if f == 0x07 else [])
 
     def test_who_is_nobody(self):
         part = FC.Part("sc_x", drop=(1019,))
@@ -121,6 +160,15 @@ class VanillaTest(unittest.TestCase):
             hides = [c for c in cmds if c["mnemonic"] == "SetPuppet" and c["operands"]["iValues"][1] == FC.PARTY]
             self.assertTrue(hides, name)
 
+    def test_damcyan_leaves_track_zero_free_for_the_raid(self):
+        commands = self.scripts()["sn_e_0015"]["Mnemonics"]
+        tracks = [c["operands"]["iValues"] for c in commands if c["mnemonic"] == "SetPuppet"]
+        # The port still hides the party. The PR's second puppet sent that hidden figure walking.
+        party, = [entry for _, entity, entry, *_ in tracks if entity == FC.PARTY]
+        self.assertEqual(commands[party + 1]["mnemonic"], "Hide")
+        self.assertEqual([entity for track, entity, *_ in tracks if track == 0 and entity != FC.PARTY],
+                         [161, 161, FC.CAMERA, 160])
+
     def test_every_figure_of_an_effect_has_its_block(self):
         """A row's @names are labels of its own blocks: a script with a loose one is never built, and all its scene is lost."""
         rows = [r for row in self.rows.values() for r in (row, row.get("else") or {}) if r.get("blocks")]
@@ -151,6 +199,36 @@ class VanillaTest(unittest.TestCase):
         self.assertEqual(self.scenes.stays(), [])               # (the chocobos go home)
         self.assertIsNone(self.scenes.renaming())
 
+    def test_falcon_with_drill_boards_normally(self):
+        vehicles = self.mp.mm.table("transportation")
+        original = self.mp.gd.table("transportation").rows
+        drill, = [row for first, bit, row in FC.ROWS if first == FC.FALCON and bit == FC.DRILL]
+        self.assertEqual(int(vehicles[drill]["start_takeoff"]), 0)
+        self.assertEqual(vehicles[drill]["start_landing"], original[drill]["start_landing"])
+        for other in (FC.FALCON, 8, FC.ENTERPRISE, 10):
+            self.assertEqual(vehicles[other]["start_takeoff"], original[other]["start_takeoff"])
+
+    def test_wreck_leaves_the_underground_arrival_open(self):
+        layer = self.mp.room(FC.UNDER).scripts["ev_sn_wreck"]
+        obj, = [o for lay in MP.walk(layer["layers"]) for o in lay.get("objects", [])
+                if MP.props(o).get("entity_id") == FC.WRECK_FIGURE]
+        at = next((x, y) for v, _, x, y, _ in self.scenes.vehicle_writes(FC.WRECK_COMMAND) if v == FC.ENTERPRISE)
+        x, y = self.scenes.cell(1, *at)
+        u, v = MP.cell_of(obj)
+        self.assertEqual(abs(x - u) + abs(y - v), 1)
+        foot = next(l for l in WD.tile_layers(self.mp.room(FC.UNDER).doc("transportation", False))
+                    if l["name"] == "Transportation01")
+        # All four sides are open in the original terrain. On an altered coast,
+        # prefer a blocked cell so the only route past the wreck stays open.
+        self.assertEqual((u, v), (x, y - 1))
+        i = y * foot["width"] + x + 1
+        old = foot["data"][i]
+        try:
+            foot["data"][i] = 1
+            self.assertEqual(self.scenes.wreck_cell(), (x + 1, y))
+        finally:
+            foot["data"][i] = old
+
     def test_where_the_whale_is(self):
         """The flights begin and end where the whale is, not at the point their map opens on: the vehicles stay for them, and the
         landing opens in the airships' view."""
@@ -164,6 +242,22 @@ class VanillaTest(unittest.TestCase):
         views = {s["script"]: s.get("view", 0) for s in scenes}
         for name, view in (("sn_whale_there", 1), ("sn_whale_back", 1), ("sn_whale", 1), ("sn_e_0001_6", 1), ("sn_ship_0003_1", 0)):
             self.assertEqual(views[name], view, name)
+
+    def test_first_lunar_flight_places_the_whale_before_boarding(self):
+        script = self.mp.room(FC.MOON).scripts["sn_whale_there"]["Mnemonics"]
+        kinds = [c["mnemonic"] for c in script]
+        place, = [i for i, kind in enumerate(kinds) if kind == "SetVehicle"]
+        board = kinds.index("OnTheVehicle")
+        self.assertLess(place, board)
+        self.assertEqual(script[place]["operands"]["iValues"][:6], [FC.WHALE_MOON, 3, 13, 51, 2, 3])
+        self.assertEqual(script[board]["operands"]["iValues"][0], FC.WHALE_MOON)
+        # A later flight must leave the saved parking position alone.
+        branch = script[kinds.index("Branch")]
+        self.assertLess(kinds.index("Branch"), place)
+        bit, value, target = branch["operands"]["iValues"][:3]
+        self.assertEqual(branch["operands"]["sValues"][:3], ["TreasureFlag4", "＝", "imm"])
+        self.assertEqual((bit, value), (142, 1))
+        self.assertTrue(place < target <= board)
 
     def test_the_way_there(self):
         """A warp to a world: the vehicle it names carries the party, or waits where an event has it get off."""
@@ -206,6 +300,7 @@ class VanillaTest(unittest.TestCase):
 
     def test_the_package_s_words(self):
         x = self.scenes.extra()
+        self.assertEqual(x["flight_entries"], [[507, 3, 0x10002D], [508, 3, 0x10002F]])
         self.assertEqual({int(k) for k in x["vehicle_calls"]}, set(range(2, 12)))
         self.assertEqual({r[0] for r in x["vehicle_rows"]}, {FC.ENTERPRISE, FC.FALCON})
         self.assertEqual({(f, b) for _s, f, b in x["native_flags"]}, {(f, b) for b, f in FC.FLAGS.items()})

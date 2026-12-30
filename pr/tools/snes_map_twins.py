@@ -102,9 +102,11 @@ class Settle:
         for ax in range(-OFF, OFF + 1):
             for ay in range(-OFF, OFF + 1):
                 at = room, cell[0] - land[0] + ax, cell[1] - land[1] + ay
-                n = KNOWN * (at in known) + DOOR * sum(
-                    1 + bool({t for t, _c in to} & {r[0] for r in got.get(b, ())})
-                    for x, y, b, *_ in self.out[m] if (to := d.get((x + at[1], y + at[2]))))
+                fits = {}           # (a cell whose event can warp to several maps is one door all the same)
+                for x, y, b, *_ in self.out[m]:
+                    if to := d.get((x + at[1], y + at[2])):
+                        fits[x, y] = max(fits.get((x, y), 0), 1 + bool({t for t, _c in to} & {r[0] for r in got.get(b, ())}))
+                n = KNOWN * (at in known) + DOOR * sum(fits.values())
                 rank = n, -abs(ax) - abs(ay)
                 if best is None or rank > best[0]:
                     best = rank, at

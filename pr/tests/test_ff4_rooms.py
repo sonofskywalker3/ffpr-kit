@@ -50,7 +50,7 @@ def props(*rows):
 def room_of(lv):
     """A remaster room of a map's levels, as MapPort.build lays its layers and layer changes."""
     grid = lambda n: {"type": "tilelayer", "name": n + "Collision", "width": 32, "height": 32,  # noqa: E731
-                      "data": [0 if (x, y) in lv.open[n] else 1 for y in range(32) for x in range(32)]}
+                      "data": [0 if (x, y) in lv.collision_cells(n) else 1 for y in range(32) for x in range(32)]}
     number = {"Bottom": 0, "Ground": 1}
     objects = [{"name": n + "Object", "type": "objectgroup", "objects": [
         {"id": i, "x": x * 16, "y": y * 16, "width": 16, "height": 16, "properties": [
@@ -112,6 +112,19 @@ class LevelsTest(unittest.TestCase):
         self.assertEqual(FC.snes_path(lv, [(2, 0)], (3, 0)), [(2, 0), (1, 0), (0, 0), (0, 1), (0, 2), (1, 2), (2, 2), (3, 2), (3, 1), (3, 0)])
         self.same_walk(lv)
 
+    def test_stairs_open_on_entry_without_opening_the_whole_ledge(self):
+        lv = FR.Levels(props("1112", "1..2", "1132"))
+        room = room_of(lv)
+        self.assertTrue(room.steps)
+        for (layer, x, y), targets in room.steps.items():
+            self.assertTrue(room.free(layer, x, y))
+            for target in targets:
+                self.assertTrue(room.free(target, x, y))
+        self.assertFalse(room.free(1, 3, 0))
+        self.assertFalse(room.free(0, 2, 0))
+        self.assertNotIn((3, 2), lv.open["Ground"])
+        self.assertEqual(lv.grid((3, 2)), "Bottom")
+
     def test_a_bridge_keeps_the_level(self):
         # the bridge (7) is crossed from side to side on the upper level and walked under on the lower
         lv = FR.Levels(props(".2.", "171", ".2."))
@@ -122,6 +135,13 @@ class LevelsTest(unittest.TestCase):
 
 
 class RoomFileTest(unittest.TestCase):
+    def test_arrivals_use_the_destination_even_when_both_floors_allow_entry(self):
+        room = self.room({"Bottom": [0, 0, 0], "Ground": [1, 0, 0]})
+        room.entry_only = {"Bottom": {(1, 0)}}
+        grids = {name: data for name, _, data in room.standing_layers()}
+        self.assertEqual(grids, {"BottomObject": [0, 1, 0], "GroundObject": [1, 0, 0]})
+        self.assertTrue(room.is_open("Bottom", (1, 0)))
+
     def room(self, grids):
         folder = tempfile.mkdtemp()
         self.addCleanup(lambda: [os.remove(os.path.join(folder, f)) for f in os.listdir(folder)] and os.rmdir(folder))
@@ -155,6 +175,63 @@ class RoomFileTest(unittest.TestCase):
         room = self.room({"Bottom": [0, 1, 1], "Ground": [1, 0, 1]})
         was, now = FR.Levels(props("12.")), FR.Levels(props("121"))
         self.assertEqual(MP.MapPort.like_near(room, now, was, {(2, 0)}, (2, 0), 0, 0), {"Bottom": True, "Ground": False})
+
+
+class DoorArrivalTest(unittest.TestCase):
+    def test_return_through_occupied_door(self):
+        door, landing = (14, 2), (14, 3)
+        floor = {door, landing}
+        doors = [(None, None, {}, door)]
+        points = [(None, None, {"direction": 1 << MP.FW.DOWN}, landing)]
+        room = types.SimpleNamespace(grids=lambda: ["Bottom"], objects=lambda kind: doors if kind == MP.DOOR else points,
+                                     is_open=lambda layer, at: at in floor)
+        arrival = MP.MapPort.npc_door_arrival
+        for face in (MP.FW.UP, MP.FW.DOWN):
+            self.assertEqual(arrival(room, door, face, {door}), (landing, MP.FW.DOWN))
+            self.assertEqual(arrival(room, door, face, set()), (door, face))
+            self.assertEqual(arrival(room, door, face, {door, landing}), (door, face))
+        floor.remove(landing)
+        self.assertEqual(arrival(room, door, MP.FW.DOWN, {door}), (door, MP.FW.DOWN))
+        floor.add(landing)
+        doors.append((None, None, {}, landing))
+        self.assertEqual(arrival(room, door, MP.FW.DOWN, {door}), (door, MP.FW.DOWN))
+        doors.clear()
+        self.assertEqual(arrival(room, door, MP.FW.DOWN, {door}), (door, MP.FW.DOWN))
+
+    def test_return_behind_shifted_stairs(self):
+        floors = {"Ground": {(10, y) for y in range(1, 6)}}
+        doors = [(None, None, {"map_id": 98}, (10, 2))]
+        points = []
+        room = types.SimpleNamespace(grids=lambda: floors, objects=lambda kind: doors if kind == MP.DOOR else points,
+                                     is_open=lambda layer, at: at in floors[layer])
+        arrival = MP.MapPort.stair_arrival
+        self.assertEqual(arrival(room, (10, 1), {98}), (10, 3))
+        self.assertEqual(arrival(room, (10, 1), {99}), (10, 1))
+        points.append((None, None, {}, (10, 2)))
+        self.assertEqual(arrival(room, (10, 1), {99}), (10, 3))
+        self.assertEqual(arrival(room, (10, 2), {98}), (10, 2))
+        floors["Ground"].add((11, 1))
+        self.assertEqual(arrival(room, (10, 1), {98}), (10, 1))
+        floors["Ground"].remove((11, 1))
+        floors["Bottom"] = {(10, 3), (10, 4)}
+        floors["Ground"].remove((10, 4))
+        self.assertEqual(arrival(room, (10, 1), {98}), (10, 1))
+        floors["Ground"].add((10, 4))
+        doors.append((None, None, {"map_id": 99}, (10, 3)))
+        self.assertEqual(arrival(room, (10, 1), {98}), (10, 1))
+
+    def test_return_through_south_exit(self):
+        # A walkable pocket on the far side has no other way out.
+        floor = {(3, y) for y in range(8, 13)}
+        room = types.SimpleNamespace(grids=lambda: ["Ground"], is_open=lambda layer, at: at in floor)
+        arrival = MP.MapPort.door_arrival
+        self.assertEqual(arrival(room, (3, 11), MP.FW.UP), (3, 10))
+        self.assertEqual(arrival(room, (3, 11), MP.FW.DOWN), (3, 12))
+        floor.add((4, 12))     # the usual side connects to a corridor
+        self.assertEqual(arrival(room, (3, 11), MP.FW.UP), (3, 12))
+        floor.remove((4, 12))
+        floor.remove((3, 10))
+        self.assertEqual(arrival(room, (3, 11), MP.FW.UP), (3, 12))
 
 
 class SecretDoorTest(unittest.TestCase):
@@ -200,6 +277,7 @@ class SecretDoorTest(unittest.TestCase):
         regions = {at: p["entity_id"] for _l, _o, p, at in room.objects(MP.REGION)}
 
         def moved(doc):
+            self.assertEqual(doc["SystemFlag"]["KeepPlayerPuppet"], 0)
             code = doc["Mnemonics"]
             self.assertEqual({c["type"] for c in code[doc["Segments"][1]["EntryPoint"]:]}, {2})     # the puppets' own commands
             return [(c["operands"]["iValues"][1], code[c["operands"]["iValues"][2] + 1]["mnemonic"]) for c in code if c["mnemonic"] == "SetPuppet"]

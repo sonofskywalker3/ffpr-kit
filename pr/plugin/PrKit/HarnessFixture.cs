@@ -415,7 +415,7 @@ namespace PrKit
                         return "error: fixture vehicle ID X Y (transportation.csv)";
                     if (MapScripts.Busy) return "error: a script runs";
                     var put = new Events.PrScriptBuilder("fixture_vehicle");
-                    put.Add("SetVehicle", new object[] { at[0], MapScripts.MapId, at[1], at[2], 0 });
+                    put.Add("SetVehicle", new object[] { at[0], MapScripts.MapId, at[1], at[2], 0, 3 });      // (facing left, as the remaster's scenes park an airship)
                     Last.Interpreter.Integrator.Instance.Execute(put.ToJson(), new Last.Battle.EventCallBacks().Cast<Last.Interpreter.ICallbacks>(), true);
                     return $"fixture vehicle: {at[0]} at {at[1]},{at[2]} of map {MapScripts.MapId}";
                 }
@@ -427,6 +427,18 @@ namespace PrKit
                     var rows = new List<string>();
                     foreach (var v in list.ToArray()) if (v != null) rows.Add(v.ToJSON());
                     return "fixture vehicles: " + string.Join(" ", rows);
+                }
+                case "riding":
+                {
+                    // the field's own picture of the vehicle the party is on, and how far a take-off or landing got
+                    var fc = FieldMaps.Controller;
+                    if (fc?.player == null) return "error: no field";
+                    var now = fc.transportation?.CurrentTransportation;
+                    var before = fc.transportation?.oldTransport;
+                    var bird = fc.birdViewController;
+                    return $"fixture riding: row {now?.Id ?? 0} (before {before?.Id ?? 0}), on map {now?.StayMapId ?? -1}; the party moves as {fc.player.moveState}; " +
+                        $"view {bird?.GetCurrentMode()}, take-off state {bird?.transportState?.Current}, height {bird?.heightNormalize:0.00}, {bird?.elapsedSeconds:0.0} s; " +
+                        $"field {FieldMaps.Current?.playerStateMachine?.Current}; script {MapScripts.Busy}";
                 }
                 case "heal":
                 {

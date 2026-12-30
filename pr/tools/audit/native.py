@@ -1,4 +1,4 @@
-"""Two audits of who answers the player in a room the mod owns.
+"""Three audits of who answers the player in a room the mod owns, and what stands in their way.
 
 In a room that stands for an SNES map the port owns, the kit's router gives a PR object's action to the mod's SNES
 event when the package ties that object to an SNES trigger or NPC; any other object keeps the remaster's own script
@@ -11,6 +11,8 @@ event when the package ties that object to an SNES trigger or NPC; any other obj
   unfired   an SNES trigger or NPC of an owned map that no PR object stands for, or a step trigger with a person of the
             remaster's in its place, or tied to an object that acts for the trigger beside it: the mod's event there can
             never start (a check that gives nothing, a lock that doesn't block).
+  shut      a wall of the remaster's stands in a door in every story the port can show, and nothing the port plays takes
+            it away, where the SNES map has a way out (Castle Exdeath's front door: nobody got out of it).
 
 The story state: the remaster's own flags stay as a new game has them, except the ones the port maps to the mod's
 bits or reads as set because the mod cut their scene (the package's native_flags), and the ones a script that still
@@ -26,6 +28,7 @@ from .prscript import Scripts, weight
 
 AUDIT = "native"
 NPC = 6
+STEP, THING = 2, 5  # a trigger one steps on; a thing with a body, or a wall of the story's
 GOTO_MAP = 3      # a door: its map_id and point_id say where to
 CHEST_ACTION = 6
 NEAR = 2          # cells: how far the package looks for an NPC's PR object
@@ -36,11 +39,21 @@ class StoryState:
 
     def __init__(self, seed):
         self.known = {}
+        self.local = {}
+        for mid, seg, idx, _bit in seed.pkg.get("room_flags", []):
+            self.local.setdefault(mid, set()).add((seg, idx))
+        self.ids = seed.room_ids() if self.local else {}
         for row in seed.pkg.get("native_flags", []):
             self.known[(row[0], row[1])] = 1 if len(row) > 3 and row[3] else None
 
     def __call__(self, seg, idx):
         return self.known.get((seg, idx), 0)
+
+    def in_room(self, room):
+        local = self.local.get(self.ids.get(room))
+        if not local:
+            return self
+        return lambda seg, idx: None if (seg, idx) in local else self(seg, idx)
 
     def open(self, keys):
         """Flags a live script can set: either value from here on. -> whether anything changed."""
@@ -84,7 +97,7 @@ class Rooms:
         """(the room's own script's Result or None, the objects on the field, [(SNES map, row, unrouted objects)])
         for the owned SNES maps the room stands for; the last list is empty for a room the port doesn't own."""
         ms = self.seed.map_script(room)
-        res = self.scripts.run(ms, self.state, room=room) if ms else None
+        res = self.scripts.run(ms, self.state.in_room(room), room=room) if ms else None
         layers = {"entity_default"} | (res.layers if res else set())
         objs = [o for o in self.seed.room_objects(room) if o["layer"] in layers]
         # a room can stand for several SNES maps (story copies, the other world's twin), and the router goes by the one
@@ -99,7 +112,7 @@ class Rooms:
         if kind != "script":
             return None
         name = self.names.get(v)
-        return self.scripts.run(name, self.state, room=room) if name else None
+        return self.scripts.run(name, self.state.in_room(room), room=room) if name else None
 
 
 def _near(seed, m, row, o):
@@ -140,7 +153,7 @@ def classify(r, owned):
     return {"reward": ("live-reward", "high"), "scene": ("live-scene", "medium"), "remark": ("live-remark", "low")}[w]
 
 
-def shut(seed):
+def unreachable_rooms(seed):
     """The rooms that stand for no SNES map and that no door leads into, however far one walks from those that do."""
     names, som = seed.rooms(), seed.snes_maps_of()
     met = {room for room in names.values() if som.get(room)}
@@ -162,7 +175,7 @@ def live(seed, rooms=None, depth=0):
     out, sets = [], set()
     after = "" if not depth else f" (only once the remaster's own scenes have set story flags: round {depth})"
     sev_of = (lambda s: s) if not depth else DEMOTE.get
-    som, closed = seed.snes_maps_of(), shut(seed)
+    som, closed = seed.snes_maps_of(), unreachable_rooms(seed)
     for room in sorted(seed.rooms().values()):
         res, objs, owned = rooms.room(room)
         if res:
@@ -276,6 +289,23 @@ def _in_the_way(seed, r, m, x, y):
     return None
 
 
+def _walled(seed, r, kind, x, y, entry):
+    """The entity of a wall object that stands on the step object acting for an SNES trigger in room r, in every story
+    layout the port can show, or None: nobody can step there (Ronka's front: the cannons' wall before the great one). A
+    wall the room's load script handles by itself is left out: it moves it away (Kuza's door)."""
+    tied = {t[6] for t in r["triggers"] if tuple(t[:4]) == (kind, x, y, entry) and len(t) > 6}
+    objs = seed.room_objects(r["name"])
+    own = [o for o in objs if o["props"].get("entity_id") in tied]
+    if not own or any(o["type"] != STEP for o in own):
+        return None                       # (an object that answers the action key needs nobody on its cell)
+    walls = [o["props"]["entity_id"] for o in objs
+             if o["type"] == THING and o["props"].get("collision") and o["props"].get("entity_id") not in tied
+             and any((o["x"], o["y"]) == (w["x"], w["y"]) for w in own)]
+    walls = [e for e in walls if seed.met(r["name"], e) == {True}]
+    handled = seed.puppets(r["name"]) if walls else ()
+    return next((e for e in walls if e not in handled), None)
+
+
 def _for_another(seed, m, r):
     """{(kind, x, y, entry): entity} of the step triggers of room row r whose object stands on the cell of another
     trigger tied to it, and acts for that one alone (the porter's own rule: FrontEnd.untie_beside)."""
@@ -295,6 +325,10 @@ def unfired(seed, rooms=None):
     out = []
     same = {int(m): {tuple(r) for r in rows} for m, rows in (seed.vanilla_triggers or {}).items()}
     mod_reads = _mod_reads(seed, same)
+    # the flags only the port's own events write: the remaster can't tell what the original game's triggers that go by one
+    # would do (the porter's own rule: FrontEnd.unanswered)
+    ours = C.FrontEnd.port_flags(seed.pkg["maps"], seed.owned, seed.pkg["entries"], same,
+                                 lambda e: {b for b, _v in ev.entry_effects(e).bits}, {r[2] for r in seed.pkg.get("native_flags") or ()})
     ids = {int(k): i for k, i in (seed.pkg.get("loads_as") or {}).items()}
     settable = ev.written_bits()
     spots = lambda row: [(r["name"], r["dx"], r["dy"]) for r in (row or {}).get("rooms", [])]      # noqa: E731
@@ -314,7 +348,9 @@ def unfired(seed, rooms=None):
         for kind, x, y, entry in rows:
             fx = ev.entry_effects(entry)
             if (kind, x, y, entry) in tied:
-                block = {r["name"]: e for r in d["rooms"] for e in [_in_the_way(seed, r, m, x, y)] if e} if kind == "tile" else {}
+                block = {r["name"]: e for r in d["rooms"]
+                         for e in [(_in_the_way(seed, r, m, x, y) if kind == "tile" else None) or
+                                   _walled(seed, r, kind, x, y, entry)] if e}
                 for r, e in [(r, asleep[r["name"]].get((kind, x, y, entry))) for r in d["rooms"]]:
                     if e and fx.events:
                         out.append(finding(AUDIT, "unfired", f"m{m}:{kind}:{x},{y}:{r['name']}", "high" if fx.progress() else "medium",
@@ -324,7 +360,7 @@ def unfired(seed, rooms=None):
                                            rewards=sorted(set(fx.rewards)), events=sorted(fx.events)[:8], objects=[e]))
                 if block and fx.progress():
                     out.append(finding(AUDIT, "unfired", f"m{m}:{kind}:{x},{y}", "high",
-                                       f"{seed.place(m)}: nobody can step on the mod's tile at ({x},{y}): "
+                                       f"{seed.place(m)}: nobody can step on the mod's {kind} at ({x},{y}): "
                                        + ", ".join(f"object {e} of {n}" for n, e in block.items())
                                        + f" stands there: {fx.summary()}",
                                        snes_map=m, cell=[x, y], entry=entry, rewards=sorted(set(fx.rewards)),
@@ -333,13 +369,15 @@ def unfired(seed, rooms=None):
             if not fx.progress():
                 lines_only += bool(fx.lines)
                 continue
-            waits = []
+            waits, blind = [], []
             if (kind, x, y, entry) in same.get(m, ()):
                 # the original game's own trigger, untouched by the mod: the port has nothing of the mod's to carry
                 # here, as in a map the mod didn't change (the remaster plays its own version of the place). It still
                 # counts when it sets a flag one of the mod's own case lists goes by: then the mod's event waits on it.
+                # So does a tile that goes by a flag only the port knows (`blind`).
                 waits = sorted({b for b, _v in fx.bits} & mod_reads)
-                if not waits:
+                blind = sorted(C.FrontEnd.goes_by(seed.pkg["entries"], entry) & ours) if kind == "tile" else []
+                if not waits and not blind:
                     left.append((kind, x, y))
                     continue
             elsewhere = bool(fx.events) and fx.events <= reach
@@ -353,7 +391,9 @@ def unfired(seed, rooms=None):
                                f"{seed.place(m)}: the mod's {kind} at ({x},{y}) can never fire ({why}): {fx.summary()}"
                                + ("; another trigger can still start the same events" if elsewhere else "")
                                + (f"; the original game's own trigger, but it sets flag(s) "
-                                  f"{', '.join(f'{b:X}' for b in waits[:4])} the mod's own triggers go by" if waits else ""),
+                                  f"{', '.join(f'{b:X}' for b in waits[:4])} the mod's own triggers go by" if waits else
+                                  f"; the original game's own trigger, but it goes by flag(s) "
+                                  f"{', '.join(f'{b:X}' for b in blind[:4])} only the port's events write" if blind else ""),
                                snes_map=m, cell=[x, y], entry=entry, rewards=sorted(set(fx.rewards)),
                                events=sorted(fx.events)[:8], objects=_objects_on(seed, d, kind, x, y)))
         if left:
@@ -368,6 +408,35 @@ def unfired(seed, rooms=None):
     return out
 
 
+def shut(seed):
+    """The doors a wall of the remaster's keeps shut for good, in the rooms of every SNES map with a way there."""
+    out, names = [], seed.script_names()
+    for room, rows in sorted(seed.snes_maps_of().items()):
+        objs = seed.room_objects(room)
+        doors = {(o["x"], o["y"]): o["props"]["map_id"] for o in objs if o["type"] == GOTO_MAP and (o["props"].get("map_id") or 0) > 0}
+        walls = [o for o in objs if o["type"] == THING and o["props"].get("collision") and (o["x"], o["y"]) in doors
+                 and (o["props"].get("entity_id") or 0) > 0]
+        if not walls:
+            continue
+        # what stands for one of the SNES maps' triggers, and what those objects' scripts can take away
+        tied = {t[6] for _m, r in rows for t in r["triggers"] if len(t) > 6}
+        plays = {names.get(o["props"].get("script_id") or 0) for o in objs if o["props"].get("entity_id") in tied}
+        handled = tied.union(*(seed.moved_by(d) for d in (seed.room_script(room, n) for n in plays) if d),
+                             *({int(e) for e in {**r.get("stands", {}), **r.get("gates", {})}} for _m, r in rows))
+        for m, r in rows:
+            # (x: an exit's cell, then the SNES map behind it, -1 where an event decides)
+            to = lambda n: {q["id"] for q in (seed.pkg["maps"].get(str(n)) or {}).get("rooms", [])}      # noqa: E731
+            exits = {(C.row_cell(r, *x[:2]), pr) for x in seed.pkg.get("exits", {}).get(str(m), []) for pr in (to(x[2]) if x[2] >= 0 else (None,))}
+            for o in walls:
+                e, at = o["props"]["entity_id"], (o["x"], o["y"])
+                if e in handled or not exits & {(at, doors[at]), (at, None)} or seed.met(room, e) != {True}:
+                    continue
+                out.append(finding(AUDIT, "shut", f"m{m}:{room}:{at[0]},{at[1]}", "high",
+                                   f"{seed.place(m)}: the door at ({at[0]},{at[1]}) of {room} to PR map {doors[at]} never opens: object {e} "
+                                   f"({o['name']}) stands in it for good, and the SNES has a way there", snes_map=m, cell=list(at), objects=[e]))
+    return out
+
+
 def run(seed, rounds=8):
     rooms = Rooms(seed)
     out, seen = [], set()
@@ -379,4 +448,4 @@ def run(seed, rounds=8):
                 out.append(f)
         if not rooms.state.open(sets):
             break
-    return out + unfired(seed, rooms)
+    return out + unfired(seed, rooms) + shut(seed)

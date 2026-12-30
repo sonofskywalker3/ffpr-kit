@@ -758,6 +758,18 @@ class Weight(Tmp):
         self.assertIsNone(shows(op("Hide"), op("GetItem", i=[2, 1])))
         self.assertIsNone(shows(op("PlaySE", i=[3]), flag))                                  # nothing changes in the room
 
+    def test_scripts_that_are_a_door(self):
+        def door(*ms):
+            self.n = getattr(self, "n", 0) + 1
+            script(self.van, "Map_1_1", f"sc_d{self.n}", list(ms) + [op("Exit")])
+            return prscript.door(prscript.Scripts(model.Port(self.port, self.van)), f"sc_d{self.n}")
+        way, wall, story = op("ChangeMap", i=[96, 1]), op("SetFlag", i=[182], s=["ScenarioFlag2"]), op("SetFlag", i=[9], s=["ScenarioFlag1"])
+        self.assertEqual(door(op("PlaySE", i=[3]), way), [[(96, 1)], []])
+        self.assertEqual(door(wall, story, way, op("ResetFlag", i=[7], s=["ScenarioFlag2"])), [[(96, 1)], [[1, 182, 1]]])     # only what is set by then
+        self.assertEqual(door(op("Branch"), wall, way, op("ChangeMap", i=[97, 2])), [[(96, 1), (97, 2)], []])                 # by the story: untold
+        self.assertIsNone(door(op("Msg", s=["L1"]), way))
+        self.assertIsNone(door(wall))
+
 
 class NeverShown(unittest.TestCase):
     """An NPC whose show switch a new game leaves clear and no event sets isn't one the port misses."""
@@ -808,8 +820,37 @@ class NeverShown(unittest.TestCase):
         self.assertEqual(found(), ["native/unfired/m5:tile:8,8:R"])
         room.update(steps=[[8, 8, 100]], triggers=room["triggers"][1:])
         self.assertEqual(found(), [])
+        # a wall of the remaster's on the step object's own cell, unless the room's load script moves it away
+        wall = {"layer": "ev_a", "type": 5, "x": 9, "y": 9, "props": {"entity_id": 7, "collision": True}}
+        seed.room_objects = lambda name: [{"layer": "ev_a", "type": 2, "x": 9, "y": 9, "props": {"entity_id": 6}}, wall]
+        seed.puppets = lambda name: set()
+        self.assertEqual(found(), ["native/unfired/m5:tile:8,9"])
+        seed.puppets = lambda name: {7}
+        self.assertEqual(found(), [])
         del seed.pkg["init_bits"]                                                   # not told: every one counts
         self.assertIsNone(Events.written_bits(Events(seed)))
+
+    def test_a_door_shut_for_good(self):
+        from audit import native
+        door = lambda x, to: {"type": 3, "x": x, "y": 5, "name": "", "props": {"entity_id": 100 + x, "map_id": to}}      # noqa: E731
+        wall = lambda e, x, **p: {"type": 5, "x": x, "y": 5, "name": "wall", "props": {"entity_id": e, "collision": True, **p}}      # noqa: E731
+        objs = [door(1, 70), door(2, 70), door(3, 70), door(4, 70), door(5, 70), door(6, 71),
+                wall(1, 1), wall(2, 2), wall(3, 3), wall(4, 4), wall(6, 6), {"type": 5, "x": 9, "y": 9, "name": "", "props": {"entity_id": 9, "script_id": 8}}]
+        room = {"name": "R", "dx": 0, "dy": 0, "stands": {"2": [0]}, "triggers": [["tile", 9, 9, 100, -1, -1, 9]]}
+
+        class Seed:
+            pkg = {"maps": {"5": {"rooms": [room]}, "7": {"rooms": [{"id": 70, "name": "S"}]}},
+                   "exits": {"5": [[x, 5, 7] for x in (1, 2, 3, 5, 6)]}}
+            place, script_names = staticmethod(lambda m: f"map {m}"), staticmethod(lambda: {8: "sc_switch"})
+            snes_maps_of = staticmethod(lambda: {"R": [(5, room)]})
+            room_objects = staticmethod(lambda name: objs)
+            room_script = staticmethod(lambda name, script: {"moves": [3]} if script == "sc_switch" else None)
+            moved_by = staticmethod(lambda script: set(script["moves"]))
+            met = staticmethod(lambda name, entity: {True})
+        # 2 goes with an NPC, the tied switch opens 3, the SNES has no way at 4, 5 is open and 6 leads somewhere else
+        self.assertEqual([f["key"] for f in native.shut(Seed)], ["native/shut/m5:R:1,5"])
+        Seed.met = staticmethod(lambda name, entity: {True, False})
+        self.assertEqual(native.shut(Seed), [])
 
 
 class RoomWays(unittest.TestCase):
@@ -840,17 +881,23 @@ class RoomWays(unittest.TestCase):
         class Seed:
             owned, events = {5, 6, 9}, [0] * 6
             pkg = {"start": {"event": 1}, "item_events": {},
-                   "maps": {"5": {"rooms": [{"id": 50, "name": "A", "dx": 1, "dy": 0, "triggers": []}],
+                   "maps": {"5": {"rooms": [{"id": 50, "name": "A", "dx": 1, "dy": 0, "scripted_doors": {"8": [[], ["sc_way", 80, 1, 40, 40]]},
+                                             "triggers": [["tile", 30, 31, 400, -1, -1, 7], ["tile", 40, 41, 400, -1, -1, 8],
+                                                          ["tile", 50, 51, 200, -1, -1, 9]]}],
                                   "tiles": [[3, 3, 100]], "npcs": [[0, 7, 7, 200, 0x201], [1, 8, 8, 300, 0x202]]},
                             "8": {"rooms": [{"id": 80, "name": "B", "dx": 0, "dy": 0, "triggers": []}]}},
                    # (map 9: the port owns it, nothing leads there)
-                   "exits": {"5": [[12, 12, 8], [20, 20, 8], [3, 3, -1, 100]], "9": [[1, 1, 5]]},
+                   "exits": {"5": [[12, 12, 8], [20, 20, 8], [3, 3, -1, 100], [30, 30, 8], [40, 40, 8], [50, 50, 7]], "9": [[1, 1, 5]]},
                    "warps": {"10": [50, 1, 5], "50": [50, 2, 5]}}
             place = staticmethod(lambda m: f"map {m}")
             rooms = staticmethod(lambda: {50: "A", 80: "B", 81: "C"})
             room_objects = staticmethod(lambda room: {"A": [
                 obj(0, 5, 5, object_id=1), obj(0, 5, 20, object_id=2),
-                obj(3, 13, 13, map_id=80), obj(3, 21, 20, map_id=81)]}.get(room, []))
+                obj(3, 13, 13, map_id=80), obj(3, 21, 20, map_id=81),
+                # (scripts beside an exit, tied to the step trigger in front: 7 has no way out, 8 has, 9's event warps there)
+                *(obj(2, x + 1, x + 1, entity_id=e, script_id=1) for e, x in ((7, 30), (8, 40), (9, 50)))]}.get(room, []))
+            script_names = staticmethod(lambda: {1: "sc_way"})
+            room_script = staticmethod(lambda room, name: name and {"Mnemonics": [{"mnemonic": "ChangeMap"}]})
         with mock.patch.object(rooms, "Events", Events):
             return {f["key"].split("/", 1)[1]: f for f in rooms.run(Seed())}
 
@@ -877,6 +924,9 @@ class RoomWays(unittest.TestCase):
 
     def test_doors(self):
         self.assertEqual([k for k in self.found() if k.startswith("door")], ["door/m5:20,20:A"])
+
+    def test_exits_behind_a_step_trigger(self):
+        self.assertEqual([k for k in self.found() if k.startswith("shut")], ["shut/m5:30,30"])
 
 
 class Unanswered(unittest.TestCase):
@@ -906,6 +956,21 @@ class Unanswered(unittest.TestCase):
                           ("npc", 10, 10, 200), ("npc", 11, 11, 201), ("npc", 50, 50, 202)])
         # the second room has no object for the trigger the first one ties
         self.assertIn(("tile", 9, 9, 100, -1), got[5][1])
+
+    def test_a_way_out_that_goes_by_a_flag_only_the_port_knows(self):
+        # the lifts of the Fire-Powered Ship: the port pulls the lever (its event sets 134), so the lift's door, the original
+        # game's own, is the port's too; and the door that goes by what that one's event sets (135). Not the one that goes by
+        # a flag the remaster has as well (136), nor by one no event of the port's writes (137)
+        import snes_event_common as C
+        maps = {"5": {"tiles": [[1, 1, 100], [2, 2, 101], [3, 3, 102], [4, 4, 103], [5, 5, 104]], "npcs": [],
+                      "rooms": [{"id": 31, "name": "R", "dx": 0, "dy": 0, "entities": {}, "triggers": [["tile", 1, 1, 100, -1, -1, 4]]}]}}
+        ways = lambda bit: {"cases": [[[[bit, 0]], 8], [[], 9]]}                                                    # noqa: E731
+        entries = {"100": {"cases": [[[["facing", "==", [3]]], 7]]}, "101": ways(0x134), "102": ways(0x135), "103": ways(0x136),
+                   "104": ways(0x137)}
+        same = {5: {("tile", t[0], t[1], t[2]) for t in maps["5"]["tiles"]}}
+        writes = lambda entry: {100: {0x134, 0x136}, 101: {0x135}}.get(entry, set())                                # noqa: E731
+        got = C.FrontEnd.unanswered(maps, {5}, entries, same, writes, known={0x136})
+        self.assertEqual([r[1:3] for r in got[5][0]], [(2, 2), (3, 3)])
 
     def test_a_monster_its_own_fight_takes_off_the_map(self):
         import snes_event_common as C

@@ -89,8 +89,12 @@ namespace PrKit
             Harness.Register("fights", Run, "fights [on [auto] | off | clear | case NAME | flee on|off | second on|off|draw | step]: every battle from now on written down (who came, " +
                 "whether each was drawn, forms, scripts, the end, what it gave) as a [fight] line in the log; auto: the party fights by auto " +
                 "battle; case: whose battles the next ones are; flee: the party runs from each battle; second: which formation of a battle group is fought; step: the party walks one cell; no argument: the last battle");
-            BattleLifecycle.Entered += _ => { if (on) now = new Fight { N = ++count, Case = caseName, Began = Time.realtimeSinceStartup, Said = Time.realtimeSinceStartup,
-                                                                       NoBlows = last?.End == "Restart" && last.Case == caseName }; };
+            BattleLifecycle.Entered += _ =>
+            {
+                if (!on) return;
+                now = new Fight { N = ++count, Case = caseName, Began = Time.realtimeSinceStartup, Said = Time.realtimeSinceStartup };
+                if (last?.End == "Restart" && last.Case == caseName) PreferHitAll(now);
+            };
             BattleLifecycle.Exited += r => Close(r.ToString());
         }
 
@@ -118,7 +122,8 @@ namespace PrKit
                 case "menu": return GameOverMenu(a.Length > 1 ? a[1] : null);
                 case "random":
                     if (a.Length < 2 || a[1] is not ("on" or "off")) return "error: fights random on|off";
-                    if (!RandomEncounterFrequency.Available) return "error: fights random: no step of this build's asks for a random battle";
+                    // (a build whose own options never asked for the rate: the test hooks the step itself)
+                    if (!RandomEncounterFrequency.Shared && !RandomEncounterFrequency.Apply(new HarmonyLib.Harmony("prkit.harness.random"), null)) return "error: fights random: the game's step can't be hooked";
                     RandomEncounterFrequency.Silence(a[1] == "off");
                     return "fights: random battles " + a[1];
 #if PRKIT_PORTS
@@ -231,7 +236,7 @@ namespace PrKit
                 string key = $"{u.UniqueId}:{id}";
                 bool alive = (u.BattleUnitDataInfo?.Parameter?.CurrentHP ?? 0) > 0;
                 if (!alive) f.Dead.Add(key);
-                else if (f.Dead.Remove(key)) { f.Raised[key] = f.Game; if (++f.Raises >= Misses) f.NoBlows = true; }
+                else if (f.Dead.Remove(key)) { f.Raised[key] = f.Game; if (++f.Raises >= Misses) PreferHitAll(f); }
                 bool raising = f.Raised.TryGetValue(key, out float at) && f.Game - at < RaiseShown;
                 Count(f.Unseen, key, alive && !look.Drawn && !raising);
                 Count(f.Outside, key, alive && look.Drawn && !look.Inside);
@@ -265,6 +270,10 @@ namespace PrKit
             w.Now = holds ? w.Now + Time.deltaTime : 0f;
             w.Worst = Math.Max(w.Worst, w.Now);
         }
+
+        // Only a game with an alternative attack can turn off normal auto attacks.
+        // Otherwise a split that revives several enemies strands the party at the command menu.
+        static partial void PreferHitAll(Fight fight);
 
         // the party's blows hurt nobody: one attack on everybody
         static partial void HitAll(BattlePlugManager battle, BattlePlayerData who, BattleUnitData[] foes, ref bool done);

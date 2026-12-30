@@ -41,7 +41,7 @@ BITS = E.NPC_BIT + 512
 ON_MOON, SHIP, WRECK = BITS, BITS + 1, BITS + 2     # the whale is at the moon; a ship lies at Fabul; the Enterprise is down below
 # The story flags the worlds' load scripts ask for, each the remaster's own that nothing else of a port reads: {flag: event bit}
 DRILL, HOOK, LAVA, TANKS, TOWER, HOLE = 0x3D, 0x36, 0x39, 0x3E, 0x42, WD.STORY["agart"][0]
-FLAGS = {DRILL: 63, TANKS: 46, TOWER: 61, SHIP: 32, WRECK: 37}
+FLAGS = {DRILL: 63, TANKS: 46, TOWER: 61, SHIP: 32, WRECK: 37, ON_MOON: 108}
 
 # --- vehicles ----------------------------------------------------------------------------------------------------------
 # FE's vehicle on a world -> the remaster's transportation, as it is at first
@@ -75,7 +75,10 @@ OPENS, CLOSES = "opens", "closes"       # FD 0E: the hole at Agart, as the event
 PICTURES = {
     0x00: [P("sc_e_0001")],
     0x01: [P("sc_e_0001_6")],
-    0x03: [P("sc_e_0015", layers=("ev_e_0015", "ev_e_0015_2"), loaded=("ev_e_0015_1",), hide=(1019,), camera=(125, 54))],
+    # The cut starts with the party hidden and the camera already at Damcyan. The original party's
+    # Route from the PR approach never completes here. It holds track 0 through the raid and into battle.
+    0x03: [P("sc_e_0015", layers=("ev_e_0015", "ev_e_0015_2"), loaded=("ev_e_0015_1",), hide=(1019,),
+             camera=(125, 54), drop=(PARTY,))],
     0x04: [P("sc_e_0008_1")],
     0x09: [P("sc_e_0006_2", room="Map_40001")],
     0x0E: {OPENS: [P("sc_e_0045_1")], CLOSES: [P("sc_e_0053_10")]},
@@ -367,7 +370,7 @@ class Scenes:
 
     # --- scripts and layers of the port's own ---
 
-    def script(self, rname, name, commands, puppet=None, keep=0):
+    def script(self, rname, name, commands, puppet=None, keep=0, row=False):
         """A script of ours in a room: its commands, then an Exit; puppet: [[label, [commands]]] blocks behind them; keep: the
         party's figure stays as the script left it."""
         doc = {"Mnemonics": [PS.label("Main"), *commands, op("Exit")], "SystemFlag": {"SkipInitialize": 0, "KeepPlayerPuppet": keep},
@@ -377,7 +380,7 @@ class Scenes:
             doc["Segments"].append({"Label": lb, "EntryPoint": len(doc["Mnemonics"]), "Count": len(body)})
             doc["Mnemonics"] += body
         PS._resolve(doc["Mnemonics"], 0)
-        self.mp.script(self.mp.room(rname), name, doc)
+        return self.mp.script(self.mp.room(rname), name, doc, row=row)
 
     def layer(self, rname, name, objects):
         """A layer of ours: objects [(object layer, Tiled object)], in the shape of one of the room's own."""
@@ -422,13 +425,36 @@ class Scenes:
 
     # --- the worlds: their layers, their load scripts, what the vehicles start ---
 
+    def wreck_cell(self):
+        """The wreck is a solid figure in the PR. Keep it off the party's disembarkation cell."""
+        at = next((x, y) for v, _s, x, y, _w in self.vehicle_writes(WRECK_COMMAND) if v == ENTERPRISE)
+        x, y = self.cell(1, *at)
+        for e, k, _, f in self.pictures():
+            if f != WRECK_COMMAND:
+                continue
+            for pos, op, size in self.events[e][k + 1:]:
+                warp = E.warp_at(self.rom.code, pos, op, size)
+                if not warp:
+                    continue
+                if warp == (E.WORLD_MAP + 1, *at):
+                    # Use the cliff by the crash site so every approach stays open, even on reload.
+                    foot = next(l for l in WD.tile_layers(self.mp.room(UNDER).doc("transportation", False))
+                                if l["name"] == "Transportation01")
+                    # Some worlds have a plain instead. Prefer the north side there.
+                    width, height = foot["width"], foot["height"]
+                    around = [(u, v) for u, v in ((x, y - 1), (x + 1, y), (x, y + 1), (x - 1, y))
+                              if 0 <= u < width and 0 <= v < height]
+                    return next(((u, v) for u, v in around if foot["data"][v * width + u]), around[0])
+                break
+        return x, y
+
     def worlds(self):
         from ff4_people import EFFECT
         ship = self.of_layer(GROUND, "ev_e_0023", lambda e, p: e == 193)
         self.layer(GROUND, "ev_sn_ship", [(lay, self.put(o, self.cell(0, *SHIP_AT), entity_id=SHIP_FIGURE)) for lay, o in ship])
         wreck = self.of_layer(UNDER, "ev_e_0046", lambda e, p: e == 75)
-        at = next((x, y) for v, _s, x, y, _w in self.vehicle_writes(WRECK_COMMAND) if v == ENTERPRISE)
-        self.layer(UNDER, "ev_sn_wreck", [(lay, self.put(o, self.cell(1, *at), entity_id=WRECK_FIGURE)) for lay, o in wreck])
+        at = self.wreck_cell()
+        self.layer(UNDER, "ev_sn_wreck", [(lay, self.put(o, at, entity_id=WRECK_FIGURE)) for lay, o in wreck])
         self.tunnels()
         self.layer(UNDER, "ev_sn_tower", self.of_layer(UNDER, "ev_e_0060", lambda e, p: p["object_type"] == EFFECT))
         fight = {k: self.of_layer(UNDER, "ev_e_0048", lambda e, p, k=k: e and (e in range(41, 46) or e in range(157, 162)) == k and p["object_type"] != 2)
@@ -458,8 +484,49 @@ class Scenes:
         gets_on = lambda row: [op("ShowPlayer"), op("OnTheVehicle", (row,)), op("SysCall", s=[CALLS[row]])]     # noqa: E731
         self.script(GROUND, "sn_whale", [*gets_on(WHALE), fade])
         self.script(MOON, "sn_whale", [*gets_on(WHALE_MOON), fade])
-        self.script(MOON, "sn_whale_there", [*gets_on(WHALE_MOON), op("SysCall", s=["GPSの対象を魔導船(月面用)に"]), op("Wait", r=(1.05,)), fade])
+        self.script(MOON, "sn_whale_there", [*self.first_moon_arrival(), *gets_on(WHALE_MOON),
+                                             op("SysCall", s=["GPSの対象を魔導船(月面用)に"]), op("Wait", r=(1.05,)), fade])
         self.script(GROUND, "sn_whale_back", [*gets_on(WHALE), op("SysCall", s=["GPSの対象を魔導船に"]), op("Wait", r=(1.05,)), fade])
+
+        self.whale_exits()
+
+    def whale_exits(self):
+        """The cabin has no fixed parent. Its return doors lead to the parked
+        ship on the current world, even after loading a save inside it."""
+        scripts = self.rom.triggers_scripts()
+
+        def cabins(entry):
+            cases, _ = scripts[entry - E.TRIGGER_BASE]
+            return {m for _, event in cases for m, _, _ in self.mp.world.landings(event)}
+
+        for m in sorted(cabins(TAKE_OFF) & cabins(LANDING)):
+            backs = {cell for cell, _ in self.mp.world.backs(m)}
+            for _, name, dx, dy in self.mp.place.get(m, ()):
+                room = self.mp.room(name)
+                doors = [d for d in room.objects(MP.DOOR) if (d[3][0] - dx, d[3][1] - dy) in backs]
+                if not doors:
+                    continue
+                sid = self.script(name, "sn_whale_exit", [
+                    op("Branch", (FLAGS[ON_MOON], 1, "@moon"), ("ScenarioFlag1", "＝", "imm")),
+                    op("ChangeMap", (self.mp.ids[GROUND], 1), ("sc_ship_0007_1",)), op("Exit"),
+                    PS.label("moon"), op("ChangeMap", (self.mp.ids[MOON], 1), ("sc_ship_0008_1",))], row=True)
+                for layer, obj, props, at in doors:
+                    room.remove(obj)
+                    room.add(MP.EVENT, at, {"action_id": 2, "direction": 0, "entity_id": props["entity_id"],
+                                            "script_id": sid, "gimmick": False, "link_object_id": 0,
+                                            "ignore_route_link_object_id": -1}, layer=layer, name="WhaleExit")
+
+    def first_moon_arrival(self):
+        """The remaster first places the lunar copy of the Whale in a story scene
+        the port never runs. Give it its berth once, before OnTheVehicle can
+        read the unused slot. Later flights return to where the party parked."""
+        path, _ = self.script_file(P("sc_e_0072_8"))
+        place, = (c for c in PS.load_path(path)["Mnemonics"]
+                  if c["mnemonic"] == "SetVehicle" and c["operands"]["iValues"][0] == WHALE_MOON)
+        flag = int(self.mp.mm.table("transportation")[WHALE_MOON]["release_flag"])
+        group, bit = divmod(flag, 256)
+        return [op("Branch", (bit, 1, "@aboard"), (f"TreasureFlag{group + 1}", "＝", "imm")),
+                op("SetVehicle", place["operands"]["iValues"][:6]), PS.label("aboard")]
 
     def tunnels(self):
         """The ways through the hole at Agart: with any airship (the remaster has them for two), and the first time up through
@@ -596,6 +663,9 @@ class Scenes:
         table = self.mp.mm.table("transportation")
         if BLACK in self.stays():
             table.set(BLACK, "start_takeoff", 0)
+        # The Tower of Babil take-off puts the camera in flight but can leave
+        # the party on foot after the drill is fitted. Use ordinary boarding.
+        table.set(9, "start_takeoff", 0)
         self.log("rooms: pictures and vehicles: " + ", ".join(f"{n} {k}" for k, n in sorted(self.stats.items())) + f", {len(self.sails)} passages at sea")
 
     def dwarves(self):
@@ -837,7 +907,9 @@ class Scenes:
 
     def sound(self, n):
         se = self.sounds.get(n)
-        return [op("PlaySE", (se, 1, 2))] if isinstance(se, int) and se > 0 else []
+        # PrScriptBuilder declares only local 0. Writing a sound handle to another
+        # slot terminates the whole event script, including any party changes.
+        return [op("PlaySE", (se, 1))] if isinstance(se, int) and se > 0 else []
 
     def effect_row(self, f):
         on = lambda dx=0, dy=0: op("SetPos", (dx, dy, 3, 1, PARTY))            # noqa: E731
@@ -847,7 +919,7 @@ class Scenes:
         if f == 0x06:
             before, bodies = [op("PlaySE", (206, 1))], [(HEAL, [on(), once])]
         elif f == 0x07:
-            bodies = [(MIST, [on(), op("PlaySE", (117, 1, 1)), once, op("StopSE", (1,))])]
+            bodies = [(MIST, [on(), op("PlaySE", (117, 1)), once, op("StopSE", (0,))])]
         elif f == 0x02:
             bodies = [(BOMB, [on(), once]), (DANCE, [*wait(330), on(), always]), (PARTY, wait(380))]
         elif f == 0x08:
@@ -885,6 +957,10 @@ class Scenes:
                 if points:
                     rooms[str(pid)] = min(points)
         return {"scene_back": rooms, "vehicle_rows": ROWS, "vehicle_calls": {str(k): v for k, v in CALLS.items()}, "vehicles_stay": self.stays(),
+                # Field CheckTriggerWorld dispatches the Enterprise's script at cruising altitude.
+                # The overworld and underground scripts each choose their own event by switch.
+                "flight_entries": [[E.WORLD_MAP + world, ENTERPRISE, E.TRIGGER_BASE + script]
+                                   for world, script in enumerate((0x2D, 0x2F))],
                 "ride_off": {str(k): {"ops": [C.pr_op("SysCall", s=[OFF], comment="off the vehicle")]} for k in CALLS},
                 "native_flags": [[0, flag, bit] for bit, flag in FLAGS.items()]}
 

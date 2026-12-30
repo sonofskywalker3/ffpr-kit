@@ -175,6 +175,7 @@ namespace PrKit.Events
             heldFrom = 0;
             script.Clear();
             OpeningMap = null;
+            startMap = FieldMaps.Active?.MapId ?? -1;
             afterWarp.Clear();
             Landing = null;
             left = null;
@@ -373,8 +374,12 @@ namespace PrKit.Events
                     }
                     Note(ins.Prim);
                     return null;
+                case "tiles":
+                    if (p.TryOps(ins.Addr, Room?.Id ?? -1, out _)) goto default;
+                    if (!SnesEventRouter.TileChange(vm, Room)) Note(ins.Prim);
+                    return null;
                 case "sound":
-                    if (SnesEventRouter.ShowsRoomChange) return null;
+                    if (SnesEventRouter.TileChange(vm, Room, queue: false)) return null;
                     if (p.Sounds.TryGetValue(ins.Arg("sound"), out var se)) script.Add("PlaySE", new object[] { se, 1 }, comment: $"SNES sound {ins.Arg("sound"):X2}");
                     else Note($"sound {ins.Arg("sound"):X2} (no PR sound)");
                     return null;
@@ -497,6 +502,7 @@ namespace PrKit.Events
                         }
                         else if (Room == null) { Note("object_pos (no PR room)"); return null; }
                         else (x, y) = Room.Cell(x, y);
+                        if (Unseen(vm, obj, e)) { parked = (x, y); vm.Trace.Add("parked", $"e{e}@{x},{y}"); return null; }
                         vm.Trace.Add("pos", $"e{e}@{x},{y}");
                         var body = new List<PrScriptBuilder.Op> { PrScriptBuilder.Make("SetPos", new object[] { x, y }) };
                         if (ins.Args.TryGetValue("dir", out var dir)) body.Add(PrScriptBuilder.Make("LookAt", new object[] { dir }));
@@ -506,7 +512,7 @@ namespace PrKit.Events
                 case "battle": return Battle(vm, ins);
                 case "warp": return Warp(vm, ins);
                 default:
-                    // party, shop, tiles, tints, naming, party menu ...: the package's PR ops for this command (the porter's
+                    // party, shop, tints, naming, party menu ...: the package's PR ops for this command (the porter's
                     // translation), else nothing yet
                     if (!Splice(vm, ins)) Note(ins.Prim);
                     return Volumes(vm, ins);
@@ -612,21 +618,32 @@ namespace PrKit.Events
         public bool Mirror(SnesEventVm vm, SnesEventInstr ins)
         {
             bool done = Splice(vm, ins);
-            if (ins.Prim == "event_bit") VehicleRows.Written(vm.Package, vm.State, ins.Arg("bit"));
+            if (ins.Prim == "event_bit") VehicleRows.Written(vm.Package, vm.State, ins.Arg("bit"), script);
             if (ins.Prim == "event_bit" && !vm.Dialect.NpcSwitchesAtLoad && Room != null && vm.SnesMap >= 0 && vm.Package.Maps.TryGetValue(vm.SnesMap, out var m))
             {
                 int bit = ins.Arg("bit");
                 bool on = !ins.Name.EndsWith("clear", StringComparison.Ordinal);
                 foreach (var npc in m.Npcs)
                 {
-                    if (npc.ShowBit != bit || !Room.Entities.TryGetValue(vm.Dialect.NpcFirst + npc.Index, out var e) || !OnField(e)) continue;
-                    if (!SnesEventRouter.Stage(e, on)) continue;        // (not there: nothing to hide)
-                    SnesEventRouter.SentOff(e, !on);
-                    script.Puppet(e, new List<PrScriptBuilder.Op> { PrScriptBuilder.Make(on ? "Show" : "Hide") }, true, $"SNES NPC {npc.Index} show bit {bit:X3}");
-                    done = true;
+                    if (npc.ShowBit != bit || !Room.Entities.TryGetValue(vm.Dialect.NpcFirst + npc.Index, out var e)) continue;
+                    done |= Appear(e, on, $"SNES NPC {npc.Index} show bit {bit:X3}");
                 }
+                // the objects that stand in such an NPC's place go with the last of the NPCs they stand for
+                foreach (var row in Room.Stands)
+                    if (m.Npcs.Exists(n => n.ShowBit == bit && Array.IndexOf(row.Value, n.Index) >= 0) &&
+                        (on || !SnesEventRouter.StandsFor(m, row.Value, bit)))
+                        done |= Appear(row.Key, on, $"stands for an SNES NPC, show bit {bit:X3}");
             }
             return done;
+        }
+
+        // an NPC's object comes on the field or leaves it, in step with the scene -> whether it did
+        bool Appear(int e, bool on, string why)
+        {
+            if (!OnField(e) || !SnesEventRouter.Stage(e, on)) return false;        // (not there: nothing to hide)
+            SnesEventRouter.SentOff(e, !on);
+            script.Puppet(e, new List<PrScriptBuilder.Op> { PrScriptBuilder.Make(on ? "Show" : "Hide") }, true, why);
+            return true;
         }
 
         void PlaceParty(int x, int y) =>
@@ -635,12 +652,21 @@ namespace PrKit.Events
                     ? new List<PrScriptBuilder.Op> { PrScriptBuilder.Make("SetPos", new object[] { x, y }) } : null);
 
         internal SnesEventPackage.StartInfo OpeningMap;
+        int startMap = -1;      // the PR map the event started in
+
+        // the game's own map change
+        internal static void Goto(int prMap, int point)
+        {
+            var ld = new LoadData();
+            ld.NextMapData(prMap, point, ViewType.Normal);
+            Object.FindObjectOfType<MainGame>()?.eventProcedure?.EventGotoMap(ld, false, false);
+        }
 
         // a warp: what gathered plays, then the PR map change (the package's arrival: map and point); the event goes on
         // once the new room is on the field and its own load script is done
         SnesEventWait Warp(SnesEventVm vm, SnesEventInstr ins)
         {
-            if (!vm.Package.TryWarp(ins.Addr, vm.SnesMap, out var w)) { Note($"warp to SNES map {ins.Arg("map")} (no PR arrival)"); return null; }
+            if (!vm.Package.TryWarp(ins.Addr, vm.SnesMap, startMap, out var w)) { Note($"warp to SNES map {ins.Arg("map")} (no PR arrival)"); return null; }
             if (OpeningMap is { } opening && opening.Warp == ins.Addr && opening.Map == w.PrMap && opening.Point == w.Point &&
                 opening.SnesMap == w.SnesMap && FieldMaps.Active?.MapId == w.PrMap)
             {
@@ -686,8 +712,7 @@ namespace PrKit.Events
                             Raw(vm, down, $"{why}: off vehicle {ridden}");
                             return false;
                         }
-                        var ep = Object.FindObjectOfType<MainGame>()?.eventProcedure;
-                        if (ep == null) return frame > 600;
+                        if (Object.FindObjectOfType<MainGame>()?.eventProcedure is not { } ep) return frame > 600;
                         from = FieldMaps.Active?.Revision ?? -1;
                         var ld = new LoadData();
                         ld.NextMapData(w.PrMap, w.Point, (ViewType)view);
@@ -969,6 +994,14 @@ namespace PrKit.Events
         bool partyHid, walkerOut;       // the party's object is hidden; the walker's own one shows
         (int X, int Y) apart, shown;    // the hidden party's cell from the figure's: now, and where the last script left the view
         int apartDir;                   // the way the hidden party faces
+        (int X, int Y)? parked;         // where the scene put the walker's own object while nobody sees it
+
+        // The walker's own object, off the field on the SNES (its switch is off and no scene has shown it): the figure is the
+        // party's alone, and goes to the object's cell only when the scene brings that on. (FF V's way out of the Wind
+        // Shrine's crystal room parks it in a corner of the entrance: the party stood in the wall there, shut in.)
+        bool Unseen(SnesEventVm vm, int obj, int e) =>
+            Walker != null && e < 0 && !walkerOut && e == -Walker() && vm.Package.Maps.TryGetValue(vm.SnesMap, out var m) &&
+            m.Npcs.Find(n => vm.Dialect.NpcFirst + n.Index == obj) is { } npc && !SnesEventRouter.SwitchOn(npc);
 
         void Apart(bool party, int e, List<PrScriptBuilder.Op> body, string seen, int dx, int dy)
         {
@@ -976,7 +1009,12 @@ namespace PrKit.Events
             void Drop(string mnemonic) => body.RemoveAll(o => o.Mnemonic == mnemonic);
             if (!party)
             {
-                if (seen == "show") walkerOut = true;
+                if (seen == "show")
+                {
+                    walkerOut = true;
+                    if (parked is { } at) body.Insert(0, PrScriptBuilder.Make("SetPos", new object[] { at.X, at.Y }));
+                    parked = null;
+                }
                 if (partyHid && walkerOut) apart = (apart.X - dx, apart.Y - dy);
                 if (seen == "hide" && walkerOut)
                 {
@@ -1043,7 +1081,7 @@ namespace PrKit.Events
             if (op == null) Add(); else script.Before(op, Add);
         }
 
-        void Together() { partyHid = walkerOut = false; apart = shown = (0, 0); }
+        void Together() { partyHid = walkerOut = false; apart = shown = (0, 0); parked = null; }
 
         // how far an object's actions move it
         static (int Dx, int Dy) Steps(SnesEventVm vm, SnesEventAction[] actions)
@@ -1112,6 +1150,12 @@ namespace PrKit.Events
                     case 0:
                         Pump();
                         if (!Idle || MapScripts.Busy) return false;
+#if FF4_BUILD
+                        // The field script can be over but still hold the interpreter after a party
+                        // change. Apply the same release check as Pump before the next script, or
+                        // Execute rejects the battle script and the monsters never get their turns.
+                        if (StillHeld()) return false;
+#endif
                         from = Spot.Now();
                         ViewHere();
                         if (PositionMarks) vm.Trace.Add("pos", "battle " + SnesEventRunner.Positions());
