@@ -34,7 +34,7 @@ def cmd_games(a):
             continue
         s = g.status()
         flags = ", ".join(f"{k} {'yes' if s[k] else 'no'}" for k in ("bepinex", "interop", "magicite"))
-        print(f"{g.id}  {g.title:<18} {g.install}")
+        print(f"{g.id}  {g.title:<18} {g.install}{' (Microsoft Store)' if g.store else ''}")
         print(f"     {flags}; plugins: {', '.join(s['plugins']) or 'none'}; Magicite mods: {', '.join(s['magicite_mods']) or 'none'}")
         print(f"     data extracted: {'yes' if data.GameData(g).extracted else 'no'} ({g.vanilla})")
     if a.write_props:

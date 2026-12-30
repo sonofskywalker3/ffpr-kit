@@ -61,7 +61,7 @@ class Registry(unittest.TestCase):
             touch(os.path.join(lib, "steamapps", "appmanifest_1173810.acf"),
                   '"AppState"\n{\n\t"appid"\t\t"1173810"\n\t"installdir"\t\t"FINAL FANTASY V PR"\n}\n')
             install = fake_game(os.path.join(lib, "steamapps", "common"), "ff5")
-            with mock.patch.dict(os.environ, {"PRKIT_STEAM_LIBRARIES": lib}):
+            with mock.patch.dict(os.environ, {"PRKIT_STEAM_LIBRARIES": lib, "PRKIT_STORE_FOLDERS": ""}):
                 games.forget()
                 g = games.get("ff5")
                 self.assertTrue(g.installed)
@@ -78,6 +78,30 @@ class Registry(unittest.TestCase):
                 self.assertFalse(s["interop"])
                 self.assertFalse(games.get("ff4").installed)
                 self.assertIn("<PrGameDir_ff5>", games.props_text())
+
+    def test_store_copy_discovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lib, xbox = os.path.join(tmp, "steam"), os.path.join(tmp, "XboxGames")
+            touch(os.path.join(lib, "steamapps", "appmanifest_1173810.acf"), '"installdir"\t\t"FINAL FANTASY V PR"\n')
+            steam = fake_game(os.path.join(lib, "steamapps", "common"), "ff5")
+            for title in ("FINAL FANTASY", "FINAL FANTASY V"):
+                touch(os.path.join(xbox, title, "Content", "MicrosoftGame.Config"))
+                os.makedirs(os.path.join(xbox, title, "Content", title + "_Data"))
+            with mock.patch.dict(os.environ, {"PRKIT_STEAM_LIBRARIES": lib, "PRKIT_STORE_FOLDERS": xbox}):
+                games.forget()
+                g = games.get("ff1")
+                self.assertEqual(os.path.normcase(g.install), os.path.normcase(os.path.join(xbox, "FINAL FANTASY", "Content")))
+                self.assertTrue(g.store)
+                self.assertIsNone(g.steam_install)
+                self.assertFalse(games.get("ff2").installed)
+                self.assertFalse(games.get("ff2").store)
+                both = games.get("ff5")                        # Steam's copy comes first
+                self.assertEqual(os.path.normcase(both.install), os.path.normcase(steam))
+                self.assertFalse(both.store)
+
+    def test_gaming_root(self):
+        self.assertEqual(games._gaming_root(b"RGBX\x01\0\0\0" + "XboxGames\0".encode("utf-16-le")), "XboxGames")
+        self.assertIsNone(games._gaming_root(b"something else"))
 
     def test_vdf_paths(self):
         text = '"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"C:\\\\Program Files (x86)\\\\Steam"\n\t}\n\t"1"\n\t{\n\t\t"path"\t\t"D:\\\\SteamLibrary"\n\t}\n}'
@@ -98,6 +122,62 @@ class Registry(unittest.TestCase):
         self.assertEqual(g.process, "FINAL FANTASY VI")
         self.assertTrue(os.path.isdir(g.bundles))
         self.assertEqual(os.path.normcase(g.vanilla), os.path.normcase(os.path.join(PR, "vanilla")))
+
+
+class MessageGroup(unittest.TestCase):
+    """Text is read, written and checked in the group the extract has: Steam's or the Microsoft Store's."""
+
+    def test_text_follows_the_extract(self):
+        for group, folder in [("message", "Message"), ("message_xbox", "MessageXbox")]:
+            with self.subTest(group), tempfile.TemporaryDirectory() as tmp:
+                where = f"Assets/GameAssets/Serial/Data/{folder}"
+                touch(os.path.join(tmp, "vanilla", group, *where.split("/"), "system_en.txt"), "MSG_A\tHello\n")
+                touch(os.path.join(tmp, "vanilla", "master", *data.MASTER_PATH.split("/"), "item.csv"), "id\n1\n")
+                gd = data.GameData("ff1", vanilla=os.path.join(tmp, "vanilla"))
+                self.assertEqual(gd.messages("system"), {"MSG_A": "Hello"})
+                out = os.path.join(tmp, "MyMod")
+                mod = magicite.MagiciteMod(out, gd)
+                mod.text()["MSG_A"] = "Hi"
+                self.assertEqual(mod.write(), {group: 1})
+                self.assertEqual(magicite.validate(out), ([], []))
+                with open(os.path.join(out, group, *where.split("/"), "system_en.txt"), "a", encoding="utf-8") as f:
+                    f.write("no tab here\n")
+                self.assertIn("no tab", "\n".join(magicite.validate(out)[0]))
+
+    def test_bundle_group_names(self):
+        try:
+            import extract
+        except ImportError:
+            self.skipTest("UnityPy isn't installed")
+        self.assertEqual(extract.group_name("x/master_assets_all_" + "0" * 32 + ".bundle"), "master")
+        self.assertEqual(extract.group_name("x/message_xbox_assets_all.bundle"), "message_xbox")
+        self.assertEqual(extract.group_name("x/scene_title_scenes_all.bundle"), "scene_title_scenes_all")
+
+    def test_one_copy_is_not_extracted_over_the_other(self):
+        try:
+            import extract
+        except ImportError:
+            self.skipTest("UnityPy isn't installed")
+        steam, store = {"master", "message"}, {"master", "message_xbox"}
+        with tempfile.TemporaryDirectory() as out:
+            self.assertIsNone(extract.other_copy(store, out))              # nothing there yet
+            os.makedirs(os.path.join(out, "message"))
+            self.assertIn("Steam", extract.other_copy(store, out))
+            self.assertIsNone(extract.other_copy(steam, out))              # the same copy again
+            os.rename(os.path.join(out, "message"), os.path.join(out, "message_xbox"))
+            self.assertIn("Microsoft Store", extract.other_copy(steam, out))
+            self.assertIsNone(extract.other_copy(store, out))
+
+    def test_package_warns_of_store_only_text(self):
+        for groups, warns in [(["message"], False), (["message_xbox"], True), (["message", "message_xbox"], False)]:
+            with self.subTest(groups), tempfile.TemporaryDirectory() as root:
+                touch(os.path.join(root, "modkit.json"), '{"mods": {"t": {"name": "T", "game": "ff1", "magicite": "m"}}}')
+                for group in groups:
+                    touch(os.path.join(root, "m", group, "system_en.txt"), "MSG_A\tHi\n")
+                said = io.StringIO()
+                with mock.patch.object(games.Game, "vanilla", os.path.join(root, "none")), contextlib.redirect_stdout(said):
+                    package.package("t", root=root)
+                self.assertEqual("WARNING" in said.getvalue(), warns)
 
 
 @unittest.skipUnless(FF6_DATA.extracted, "FF6's data isn't extracted (kit.py extract ff6)")
@@ -333,6 +413,23 @@ class ScaffoldPackageDeploy(unittest.TestCase):
         r = subprocess.run([bash, "-n"], input=script, text=True, capture_output=True)
         self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_a_store_copy_is_not_pushed_to_the_deck(self):
+        install = fake_game(os.path.join(self.tmp, "common"))
+        touch(os.path.join(install, "MicrosoftGame.Config"))
+        self.make("Alpha")
+        self.build_fake("alpha", "Alpha")
+        g = games.Game(games.BY_ID["ff6"], install, "FINAL FANTASY VI PR")
+        alpha = mods.get("alpha", self.root)
+        with mock.patch.object(games.Game, "running", return_value=False), \
+                mock.patch.object(mods.Mod, "game", new_callable=mock.PropertyMock, return_value=g), \
+                mock.patch.object(mods, "get", return_value=alpha), \
+                mock.patch.object(deploy, "no_deck", return_value=None), \
+                mock.patch.object(deploy.Deployer, "install_deck") as push:
+            self.assertEqual(deploy.deploy("alpha", build=False, out=self.log.append), 0)
+            self.assertTrue(os.path.exists(os.path.join(g.plugins_dir, "Alpha", "Alpha.PR.dll")))
+            self.assertEqual(deploy.deploy("alpha", pc=False, build=False, out=self.log.append), 1)
+            push.assert_not_called()
+
     def test_msys_path(self):
         self.assertEqual(deploy.msys_path(r"D:\SteamLibrary\x y"), "/d/SteamLibrary/x y")
         self.assertEqual(deploy.msys_path("/home/deck"), "/home/deck")
@@ -374,6 +471,8 @@ class SetupAndRun(unittest.TestCase):
         g = games.get("ff6")
         if not g.installed or not g.status().get("bepinex"):
             self.skipTest("FF6 PR with BepInEx isn't installed here")
+        if g.store:
+            self.skipTest("the Microsoft Store copy isn't run headless")
         log = []
         self.assertEqual(headless.run("ff6", harness=True, minutes=5, settings={"x": "1"}, dry_run=True, out=log.append), 0)
         self.assertIn("harness=1", log[0])
@@ -387,6 +486,16 @@ class SetupAndRun(unittest.TestCase):
             log = []
             self.assertEqual(headless.run("ff5", dry_run=True, out=log.append), 1)
             self.assertIn("isn't installed", log[0])
+
+    def test_run_refuses_a_store_copy(self):
+        install = fake_game(self.tmp, "ff5")
+        touch(os.path.join(install, "MicrosoftGame.Config"))
+        with mock.patch.dict(os.environ, {"PRKIT_FF5_DIR": install}), mock.patch.object(subprocess, "Popen") as popen:
+            games.forget()
+            log = []
+            self.assertEqual(headless.run("ff5", out=log.append), 1)
+            self.assertIn("Microsoft Store", log[0])
+            popen.assert_not_called()
 
 
 @unittest.skipUnless(os.environ.get("PRKIT_BUILD") == "1", "PRKIT_BUILD=1 builds a scaffolded mod with dotnet")

@@ -107,6 +107,10 @@ def run(game_id, harness=False, minutes=30, until=None, settings=None, dry_run=F
     if not g.installed:
         out(f"[run] {g.title} PR isn't installed")
         return 1
+    if g.store:
+        out(f"[run] {g.install} is the Microsoft Store copy: it starts through its package, not its exe, and the save "
+            "block isn't tested on its Xbox saves: not starting a run")
+        return 1
     st = g.status()
     if not st.get("bepinex"):
         out(f"[run] no BepInEx in {g.install} (kit.py setup {g.id})")
