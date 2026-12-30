@@ -18,7 +18,7 @@ import json
 import os
 import zipfile
 
-from . import PR, manifest, mods
+from . import PR, data, manifest, mods
 
 README = """{title}
 {line}
@@ -158,6 +158,10 @@ def package(mod_id, out=None, root=PR):
     if mixed:
         print(f"package: WARNING: {m.name}: {len(mixed)} rooms name more than one tile sheet, and the game draws a room "
               f"from one, so they show wrong tiles: {', '.join(mixed[:8])} (one_sheet.lower, MODDING.md)")
+    groups = {name[len(magicite) + 1:].split("/")[0] for _, name in entries if name.startswith(magicite + "/")}
+    if data.STORE_MESSAGE_GROUP in groups and "message" not in groups:
+        print(f"package: WARNING: {m.name}: its text is only in {data.STORE_MESSAGE_GROUP}, the Microsoft Store copy's group: "
+              f"on Steam none of it shows (MODDING.md, 'Microsoft Store copies')")
     vanilla = m.game.vanilla
     if os.path.isdir(vanilla):
         hits = game_files_in(entries, vanilla)

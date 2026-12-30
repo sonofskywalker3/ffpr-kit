@@ -153,6 +153,32 @@ class MessageGroup(unittest.TestCase):
         self.assertEqual(extract.group_name("x/message_xbox_assets_all.bundle"), "message_xbox")
         self.assertEqual(extract.group_name("x/scene_title_scenes_all.bundle"), "scene_title_scenes_all")
 
+    def test_one_copy_is_not_extracted_over_the_other(self):
+        try:
+            import extract
+        except ImportError:
+            self.skipTest("UnityPy isn't installed")
+        steam, store = {"master", "message"}, {"master", "message_xbox"}
+        with tempfile.TemporaryDirectory() as out:
+            self.assertIsNone(extract.other_copy(store, out))              # nothing there yet
+            os.makedirs(os.path.join(out, "message"))
+            self.assertIn("Steam", extract.other_copy(store, out))
+            self.assertIsNone(extract.other_copy(steam, out))              # the same copy again
+            os.rename(os.path.join(out, "message"), os.path.join(out, "message_xbox"))
+            self.assertIn("Microsoft Store", extract.other_copy(steam, out))
+            self.assertIsNone(extract.other_copy(store, out))
+
+    def test_package_warns_of_store_only_text(self):
+        for groups, warns in [(["message"], False), (["message_xbox"], True), (["message", "message_xbox"], False)]:
+            with self.subTest(groups), tempfile.TemporaryDirectory() as root:
+                touch(os.path.join(root, "modkit.json"), '{"mods": {"t": {"name": "T", "game": "ff1", "magicite": "m"}}}')
+                for group in groups:
+                    touch(os.path.join(root, "m", group, "system_en.txt"), "MSG_A\tHi\n")
+                said = io.StringIO()
+                with mock.patch.object(games.Game, "vanilla", os.path.join(root, "none")), contextlib.redirect_stdout(said):
+                    package.package("t", root=root)
+                self.assertEqual("WARNING" in said.getvalue(), warns)
+
 
 @unittest.skipUnless(FF6_DATA.extracted, "FF6's data isn't extracted (kit.py extract ff6)")
 class GameDataAndMagicite(unittest.TestCase):

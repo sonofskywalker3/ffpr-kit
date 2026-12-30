@@ -25,6 +25,7 @@ DEFAULT_GAME = r"D:/SteamLibrary/steamapps/common/FINAL FANTASY VI PR"
 BUNDLES = "FINAL FANTASY VI_Data/StreamingAssets/aa/StandaloneWindows64"
 STORE_BUNDLE = "_assets_all.bundle"
 BOM = b"\xef\xbb\xbf"
+TEXT_GROUPS = {"message": "Steam", "message_xbox": "Microsoft Store"}   # each copy has its own
 
 
 def group_name(bundle_path):
@@ -32,6 +33,15 @@ def group_name(bundle_path):
     if name.endswith(STORE_BUNDLE):
         return name.removesuffix(STORE_BUNDLE)
     return name.split("_assets_all_")[0] if "_assets_all_" in name else os.path.splitext(name)[0]
+
+
+def other_copy(groups, out):
+    """Why a game with these groups can't be extracted into out: it holds the other copy's extract, and with both text
+    groups there prkit/data.py would read the wrong copy's. None when it can."""
+    for group, copy in TEXT_GROUPS.items():
+        if group not in groups and groups & TEXT_GROUPS.keys() and os.path.isdir(os.path.join(out, group)):
+            return f"{out} holds the {copy} copy's extract: move or delete that folder first (extract.py --out: another one)"
+    return None
 
 
 def main():
@@ -58,6 +68,9 @@ def main():
     bundles = sorted(glob.glob(os.path.join(bundle_dir, "*.bundle")))
     if not bundles:
         sys.exit(f"no bundles in {bundle_dir}")
+    why = other_copy({group_name(b) for b in bundles}, args.out)
+    if why:
+        sys.exit(why)
     keys = defaultdict(dict)
     count = 0
     for n, path in enumerate(bundles, 1):

@@ -63,9 +63,10 @@ November and December 2026; of FF3 to FF6 only the files were read). `kit.py gam
 in Python it's `g.store`. What differs:
 
 - **Text** is the group `message_xbox` (`Serial/Data/MessageXbox`); there is no `message` group. `GameData`
-  and `MagiciteMod` follow the extract they're given (one with both groups counts as Steam's, so don't
-  extract one copy over the other), and a mod for both copies needs its text in both groups. `LiveData`
-  reads `message` only, so it doesn't apply a Store mod's text live.
+  and `MagiciteMod` follow the extract they're given (one with both groups counts as Steam's, so
+  `kit.py extract` stops rather than put one copy over the other), and a mod for both copies needs its text
+  in both groups (`kit.py package` warns when only the Store's has it). `LiveData` reads `message` only, so
+  it doesn't apply a Store mod's text live.
 - **Bundles** are named `<group>_assets_all.bundle`, without Steam's hash, and their text can start with a
   byte-order mark. `kit.py extract` handles both; the tools that look for `<group>_assets_all_*.bundle`
   themselves (the art and tile ones, `gamedata.py`) don't yet.
