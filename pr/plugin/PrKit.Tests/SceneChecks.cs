@@ -99,6 +99,87 @@ static class SceneChecks
         Eq("slide,slide,-", Run(), "the switch delegates to the same helper");
     }
 
+    public static void Curtain()
+    {
+        static SnesEventInstr Act(int who, params string[] acts) => new SnesEventInstr
+        {
+            Op = new SnesEventOp { Name = "actor", Prim = "actor", Cls = "" }, Prim = "actor", Object = who,
+            Actions = acts.Select(a => new SnesEventAction { Name = a, Args = Array.Empty<int>() }).ToArray(),
+        };
+        static SnesEventInstr Do(string prim) => new SnesEventInstr { Op = new SnesEventOp { Name = prim, Prim = prim, Cls = "" }, Prim = prim };
+        var c = new SnesEventCurtain();
+        Eq("False", c.Down.ToString(), "nothing is hidden without a warp");
+        c.Lower();
+        bool[] setup = { c.Shows(Act(1, "hide")), c.Shows(Act(2, "face_left", "show")), c.Shows(Act(1, "pose")),
+                         c.Shows(Do("set")), c.Shows(Do("song")), c.Shows(Act(3, "walk_anim_toggle")) };
+        Eq("False,False,False,False,False,False", string.Join(",", setup), "setting up is not seen");
+        Eq("True", c.Shows(Act(1, "show")).ToString(), "who is hidden and shown again blinks");
+        Eq("True", c.Shows(Act(2, "face_right")).ToString(), "who turns twice looks around");
+        c.Lift();
+        c.Lower();
+        Eq("False", c.Shows(Act(1, "hide")).ToString(), "the next room starts anew");
+        foreach (var move in new[] { "move", "jump", "spin", "spin_fast" }) Eq("True", c.Shows(Act(5, move)).ToString(), move);
+        foreach (var seen in new[] { "message", "choice", "battle", "wait", "shake", "flash" }) Eq("True", c.Shows(Do(seen)).ToString(), seen);
+        Eq("True,False", $"{SnesEventCurtain.Asks(Do("message"))},{SnesEventCurtain.Asks(Do("wait"))}", "only what is answered shows a black screen");
+    }
+
+    public static void WarpFromBlack()
+    {
+        // on a black screen: a warp that fades in by itself, then one that doesn't
+        static string Go(string code, bool curtain)
+        {
+            using var j = JsonDocument.Parse("{\"game\":\"t\",\"bit_count\":8,\"word_count\":1," + (curtain ? "\"rooms_open_black\":true," : "") +
+                "\"ops\":{\"FE\":{\"name\":\"map\",\"prim\":\"warp\",\"size\":3,\"args\":[[\"map\",\"b\"],[\"fades\",\"b\"]]}," +
+                "\"FF\":{\"name\":\"end\",\"prim\":\"return\",\"size\":1,\"args\":[]}}}");
+            var d = SnesEventDialect.Parse(j.RootElement);
+            var host = new Stage();
+            var vm = new SnesEventVm(d, Package(code, "\"pr_ops\":{}"), new SnesEventState(d.BitCount, d.WordCount), host) { SnesMap = 5 };
+            vm.Start(0);
+            vm.OnBlack();
+            for (int i = 0; i < 50 && vm.Running; i++) vm.Tick();
+            if (vm.Running || vm.Error != null) throw new Exception("the event did not end: " + vm.Error);
+            return string.Join(",", host.Did) + (vm.Dark ? " dark" : " lit");
+        }
+        Eq("warp 0,fade lit", Go("FE0701FF", false), "without a curtain the picture comes on with the warp");
+        Eq("warp 0 lit", Go("FE0701FF", true), "with one the room is lit once it is set up");
+        Eq("warp 0 dark", Go("FE0700FF", true), "a warp that doesn't fade leaves the screen black");
+    }
+
+    public static void LightByCommand()
+    {
+        // FF V's way: each command says what it does to the light ("light")
+        static string Go(string code)
+        {
+            using var j = JsonDocument.Parse("{\"game\":\"t\",\"bit_count\":8,\"word_count\":1,\"rooms_open_black\":{\"set_up\":[\"tiles\"]}," +
+                "\"ops\":{\"E0\":{\"name\":\"map\",\"prim\":\"warp\",\"size\":2,\"light\":\"in\",\"args\":[[\"map\",\"b\"]]}," +
+                "\"E1\":{\"name\":\"map_cut\",\"prim\":\"warp\",\"size\":2,\"light\":\"keep\",\"args\":[[\"map\",\"b\"]]}," +
+                "\"E3\":{\"name\":\"map_fade_out\",\"prim\":\"warp\",\"size\":2,\"light\":\"out\",\"args\":[[\"map\",\"b\"]]}," +
+                "\"C3\":{\"name\":\"fade_in\",\"prim\":\"fade\",\"size\":1,\"light\":\"in\",\"args\":[]}," +
+                "\"C4\":{\"name\":\"fade_out\",\"prim\":\"fade\",\"size\":1,\"light\":\"out\",\"args\":[]}," +
+                "\"EA\":{\"name\":\"map_title\",\"prim\":\"nop\",\"size\":1,\"light\":\"in\",\"args\":[]}," +
+                "\"FF\":{\"name\":\"end\",\"prim\":\"return\",\"size\":1,\"args\":[]}}}");
+            var d = SnesEventDialect.Parse(j.RootElement);
+            Eq("True,True", $"{d.RoomsOpenBlack},{d.SetUp.Contains("tiles")}", "the dialect's own list");
+            var host = new Stage();
+            var vm = new SnesEventVm(d, Package(code, "\"pr_ops\":{}"), new SnesEventState(d.BitCount, d.WordCount), host) { SnesMap = 5 };
+            vm.Start(0);
+            for (int i = 0; i < 50 && vm.Running; i++) vm.Tick();
+            if (vm.Running || vm.Error != null) throw new Exception("the event did not end: " + vm.Error);
+            return string.Join(",", host.Did) + (vm.Dark ? " dark" : " lit");
+        }
+        Eq("warp 0 lit", Go("E007FF"), "fades out and in");
+        Eq("warp 0 dark", Go("E307FF"), "leaves the room black");
+        Eq("warp 0,fade lit", Go("E307C3FF"), "until the event lights it");
+        Eq("fade,warp 1 dark", Go("C4E107FF"), "a room cut to on a black screen");
+        Eq("warp 0 lit", Go("E107FF"), "and on a lit one");
+        Eq("warp 0,fade lit", Go("E307EAFF"), "a map's title is seen");
+        Eq("fade,warp 1 lit", Go("C4E007FF"), "the warp that lights the room does so from black too");
+        var tiles = new SnesEventInstr { Op = new SnesEventOp { Name = "tiles", Prim = "tiles", Cls = "" }, Prim = "tiles" };
+        var c = new SnesEventCurtain();
+        c.Lower();
+        Eq("True,False", $"{c.Shows(tiles)},{c.Shows(tiles, new[] { "tiles" })}", "tiles that take no time are setting up");
+    }
+
     public static void Plays()
     {
         const string flight = "\"0\":{\"scenes\":[{\"map\":1,\"point\":2,\"script\":\"up\"},{\"map\":3,\"script\":\"over\"}]}";

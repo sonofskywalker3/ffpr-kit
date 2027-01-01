@@ -841,18 +841,19 @@ BG = "battle_background_asset_id"
 _vanilla_parties = None
 
 
-def box_look(tables, f, party, box, made):
+def box_look(tables, f, party, box, made, porter=None):
     """The party a box fights for SNES formation f: `party`, on the box's own background where
     that differs (the SNES fights a box on its map's background, the PR on the party's: Narshe's
     Lobo box with a Phantom Train formation had fought in the train); the music stays the
     formation's, as the SNES plays it. A differing one is a copy under port_encounters'
-    per-formation ids (party_ids: the AI's party checks resolve those too); `made` gets new ids."""
+    per-formation ids (party_ids: the AI's party checks resolve those too); `made` gets new ids.
+    porter: port()'s, which knows where the copy's monsters stand on the SNES."""
     mp = tables.setdefault("monster_party", P.Table("monster_party"))
     own = mp.rows.get(box)
-    return party if own is None else on_ground(mp, f, party, own[BG], made)
+    return party if own is None else on_ground(mp, f, party, own[BG], made, porter)
 
 
-def on_ground(mp, f, party, ground, made):
+def on_ground(mp, f, party, ground, made, porter=None):
     """box_look's party on the background row `ground` (mp: the monster_party table)."""
     import port_encounters as E
     row = mp.rows.get(party)
@@ -868,6 +869,8 @@ def on_ground(mp, f, party, ground, made):
     pid = E.next_party_id(f, mp.rows, _vanilla_parties)
     mp.rows[pid] = dict(want, id=str(pid))
     made.add(pid)
+    if porter:   # (the feet of the game's own parties come with an add-on that draws SNES backgrounds, a copy's don't)
+        porter().note_feet(pid, f)
     return pid
 
 
@@ -1053,7 +1056,7 @@ def port(van, mod, out_dir, log, tables=None, deleted_gifts=None):
                 name = script_name(e["script"]) if e["script"] else None
                 if name in miab:
                     pr_party[miab_party(van, c["contents"])] = miab[name][0]
-    skipped = Counter()
+    skipped, unmatched = Counter(), []
     boxes = []                 # (SNES chest, the mod's box) for item chests the mod made boxes
     fills = {}                 # scripted chest's script -> the seed's [(content_id, num)]
     for bit, b in bc.items():
@@ -1070,7 +1073,11 @@ def port(van, mod, out_dir, log, tables=None, deleted_gifts=None):
         if bit in MERGED:
             continue                               # joins its neighbour's pick-up (below)
         if bit not in flags:
-            skipped["no PR chest (new in BNW or unmatched)"] += 1
+            skipped["no PR chest (new in the mod or unmatched)"] += 1
+            # (gone from another cell of its map, or the same treasure stands in another copy of the room, matched there)
+            if not any(k[0] == bit[0] and c["bit"] == b["bit"] and same_chest(c, b) for k, c in vc.items() if k not in bc) \
+                    and not any(k in flags and c["bit"] == b["bit"] and same_chest(c, b) for k, c in bc.items()):
+                unmatched.append(f"SNES map {bit[0]} at {bit[1]},{bit[2]} ({'changed' if v else 'new'}: type {b['type']:#x}, {b['contents']})")
             continue
         if b["type"] == ITEM:
             new = (M.item_content(b["contents"]), 1)
@@ -1168,7 +1175,7 @@ def port(van, mod, out_dir, log, tables=None, deleted_gifts=None):
             sc = pr_script.load(name)
             if tables is not None:
                 scripts[name] = seed_party(van, mod, forms[name], scripts[name], tables, porter, miab[name][0])
-                scripts[name] = box_look(tables, forms[name], scripts[name], miab[name][0], made)
+                scripts[name] = box_look(tables, forms[name], scripts[name], miab[name][0], made, porter)
             if all(m["operands"]["iValues"][0] == scripts[name] for m in sc.get("Mnemonics", []) if m.get("mnemonic") in BATTLES):
                 kept.append(name)                  # the PR's own battle is the seed's already
                 continue
@@ -1196,7 +1203,7 @@ def port(van, mod, out_dir, log, tables=None, deleted_gifts=None):
                 party = miab_party(mod, b["contents"])
                 party = seed_party(van, mod, b["formation"], party, tables, porter, look or party)
                 if look:
-                    party = box_look(tables, b["formation"], party, look, made)
+                    party = box_look(tables, b["formation"], party, look, made, porter)
                 sid = BOX_SCRIPT_IDS + 1 + len(new_ids)
                 assert sid not in st.rows and sid < 9900, f"box script id {sid}"
                 name, after, folder, sub = new_box(e, party, out_dir)
@@ -1250,4 +1257,6 @@ def port(van, mod, out_dir, log, tables=None, deleted_gifts=None):
         with open(os.path.join(out_dir, group, "keys", f"{P.file_tag()}_chests.json"), "w", encoding="utf-8") as fh:
             json.dump({"keys": [k for k, _ in items], "values": [v for _, v in items]}, fh, indent=1)
     log(f"chests: {n} PR chests changed in {len(set(edits) | set(removals))} map files; skipped {dict(skipped)}")
+    if unmatched:       # (what these hold can't be had in the port: each needs a look)
+        log("  treasures of the mod the remaster has no chest for: " + "; ".join(unmatched))
     return {"monster_party": made, "script": new_ids, **prices}
