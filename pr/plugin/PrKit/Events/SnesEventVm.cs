@@ -171,6 +171,9 @@ namespace PrKit.Events
             Trace.Add("start", $"{addr:X6} map {SnesMap}");
         }
 
+        // the event starts on a black screen (after Start)
+        public void OnBlack() => dark = true;
+
         public void Stop(string why)
         {
             if (!Running) return;
@@ -743,6 +746,9 @@ namespace PrKit.Events
                         return;
                     }
                 case "nop":
+                    if (dark && ins.Op?.Light == "in") Light();
+                    Next(ins);
+                    return;
                 case "player_control":
                     Next(ins);
                     return;
@@ -763,6 +769,7 @@ namespace PrKit.Events
                         return;
                     }
                     fought = -1;
+                    if (dark && ins.Op?.Light == "in") Light();         // (a menu: never in the dark)
                     if ((Host as ISnesEventScenes)?.Scene(this, ins) is { } scene)
                     {
                         Trace.Add("pr", $"{ins.Name} at {ins.Addr:X6}: a scene");
@@ -865,6 +872,7 @@ namespace PrKit.Events
                 case "party_add": Trace.Add("party", $"+{ins.Arg("char")}"); break;
                 case "party_remove": Trace.Add("party", $"-{ins.Arg("char")}"); break;
             }
+            if (ins.Prim == "fade" && ins.Op is { Light.Length: > 0 } fades) dark = fades.Light == "out";
             Next(ins);
             // the party starts a step: the game's own clears (the player's steps: SnesEventRouter.Walked)
             if (ins.Prim == "actor" && ins.Actions != null && d.StepClears.Length > 0 && d.IsParty(ins.Object) &&
@@ -945,6 +953,12 @@ namespace PrKit.Events
         void Fade(bool fadeIn) =>
             Host.Run(this, new SnesEventInstr { Prim = "fade", Op = new SnesEventOp { Name = fadeIn ? "fade_in" : "fade_out", Prim = "fade" } });
 
+        void Light()
+        {
+            Fade(true);
+            dark = false;
+        }
+
         void Told(int line)
         {
             LastDialog = line & Dialect.DialogMask;
@@ -1018,6 +1032,7 @@ namespace PrKit.Events
                     Choose(ins, w?.Value ?? 0);
                     break;
                 case "unsupported": dark = w?.Value != 1 && DarkAfter(ins); break;
+                case "shop": if (ins.Op?.Light == "in") dark = false; break;
                 case "item_ask": Picked(ins, w?.Value ?? -1); break;
                 case "offer":
                     if (Package.TryOps(ins.Addr, -1, out var ops)) Settle(ins, ops.Offer, w?.Value ?? 0);
@@ -1027,6 +1042,7 @@ namespace PrKit.Events
                         lost = w != null && w.Value == 1;
                         Trace.Add("result", lost ? "lost" : "won");
                         if (Dialect.BattleLostBit >= 0) State.SetBattleBit(Dialect.BattleLostBit, lost);
+                        if (ins.Op?.Light == "in") dark = ins.Arg("dark") != 0;
                         break;
                     }
                 case "warp":
@@ -1036,7 +1052,9 @@ namespace PrKit.Events
                                                             Actions = new[] { new SnesEventAction { Name = "hide", Args = Array.Empty<int>() } } });
                     Cleared(Dialect.LoadClears);
                     // a warp that fades in by itself lights a black screen; one without it leaves the screen as it was
-                    if (dark && ins.Arg("fades") != 0) { Fade(true); dark = false; }
+                    // (behind a curtain the room is lit once the event has set it up)
+                    if (ins.Op is { Light: "in" or "out" } comes) dark = comes.Light == "out";
+                    if (dark && ins.Arg("fades") != 0) { if (!Dialect.RoomsOpenBlack) Fade(true); dark = false; }
                     break;
             }
         }

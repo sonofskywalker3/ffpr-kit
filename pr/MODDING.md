@@ -23,6 +23,8 @@ Everything is behind one command: `.venv/Scripts/python tools/kit.py <command>` 
 
 ## A new mod in five commands
 
+Read [what earlier ports got wrong](docs/port-lessons.md) first: what a player saw, why, and what finds or fixes it now.
+
 ```bash
 .venv/Scripts/python tools/kit.py games                          # what's installed, BepInEx/interop/Magicite
 .venv/Scripts/python tools/kit.py new-mod FiveJobs --game ff5    # plugin, feature, data script, test, manifest
@@ -35,6 +37,9 @@ Everything is behind one command: `.venv/Scripts/python tools/kit.py <command>` 
 The scaffold's plugin builds as made (`PRKIT_BUILD=1` in `tests/test_prkit.py` checks that).
 
 ## A new game (FF5 and the others)
+
+[What earlier ports got wrong](docs/port-lessons.md) lists the faults to expect; most came from tables and readers a new game
+needs too (the line map, the room pairs, the ROM's own records of guests and gear).
 
 None but FF6 is installed on this PC (2026-11-11). With one installed through Steam:
 
@@ -1404,6 +1409,8 @@ A player's "this fight did something odd" can't be reproduced without a record o
     `function` (the popup's own battle function), `act` (the action executing, when the unit is one of its targets),
     or empty (a poison or regen tick). `atk_stats` and `tgt_stats` are both units' stats, HP and statuses, so the
     number can be worked out again: `tools/romjudge/log.py` has the mod's ROM do it (`docs/rom-judge.md`).
+  - To see the whole game rather than one rule, play a route on the SNES game and on the port and have them compared, stop by
+    stop (`tools/duet_run.py`, `docs/duet.md`).
   - `status`: a unit's statuses changed and no hit row showed it (a status-only spell, a timer). Written when the
     next action starts.
   The game applies an action's results before the action plays and long before it shows their numbers, so the HP

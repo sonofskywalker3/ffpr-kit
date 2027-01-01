@@ -160,6 +160,14 @@ the routine builds.
   `_c_NN`. They are listed in `build/port_checks/<Mod>_dialogue.json` for the event translator.
 - A turn a mod writes in quotes loses them (`unquote`), as the PR writes speech.
 
+- A turn the PR has no box for gets a box in the PR's scene, and a line the mod's scene doesn't have stays away
+  (`Placement.boxes`, `tools/dialog_boxes.py`). The port lists them in `story_boxes.json`; the mod's plugin calls
+  `StoryBoxes.Apply(harmony, tag)` and `StoryBoxes.Load(MagiciteDir.FolderPath("<Mod>"))`.
+- The gear of whoever leaves the party goes back to the bag, where the mod's events still do that (`tools/port_unequip.py`);
+  the plugin calls `FieldEquip.Enable`.
+
+Before a new port, read [port-lessons.md](port-lessons.md): what earlier ones got wrong and what stops it now.
+
 The step runs when `profile.rom_dialogue` is true, which is the default for a new mod. BNW (its
 scripts), T-Edition (`ted_dialog`), BC and WC turn it off.
 
@@ -263,6 +271,23 @@ none of comes from the mod's ROM through `art.json`), its facing, whether it tur
 `SnesActorPlan` gathers what an event does until it has to wait and keeps the ROM's frames (an NPC's action by its pace, a party's
 step 16 frames, 8 after D7); `SnesActors` plays the plan through the SysCall `KIT:actors`. Poses are the remaster's animations by
 name (`ACTORS["poses"]`). Who was talked to looks the way they did before once their event is over (`talk_turns_back`).
+
+**Rooms and the view.** The remaster fades every room in by itself, so a room an event warps to stood there for half a second with everyone
+in their usual places, the world with the party outside the castle, before the event's next command had played. With `rooms_open_black`
+the room loads on a black picture (`EventGotoMap` with skipFade) and `SnesEventCurtain` decides when it is seen: turning, showing or
+hiding somebody first is setting up, the first step, line, wait or tremor opens it. A screen the SNES keeps black (DA, a warp without
+bit 0x20 of its last byte on a black screen) stays black until the event says so; a line or a fight in the dark opens it and says so in the
+log. A new game starts black too (`PortStart`): the SNES has no map loaded before the first event shows one. The view goes with
+the figure the event walks, not with the player hidden where the script began (`FollowFigure`), which made it jump after each walk. In a scene whose camera
+goes back to the party, the party waits where the scene's picture begins (`Scenes.cut`), not at the map's arrival point,
+and every scene ends on a black picture of its own, so the party's place isn't seen after it. `CheckPicture`
+reports a view that jumps and a room seen too early as faults of the event (`fault:` in the log, `stuck` in a walk's record).
+
+FF V's events say what they do to the light each time, so nothing is guessed there: a dialect row's `light` is `in` (C3, E0, a menu,
+a shop, a fight, the map's title), `out` (C4, E3) or `keep` (E1: the new room comes up on the screen as it was). A room loaded in the
+dark stays black until the event's own C3. After an E1 on a lit screen the first command that takes time shows the room;
+`rooms_open_black` names the ones that take none (`{"set_up": ["tiles"]}`). E0 lights the room before the event goes on, as the
+remaster's own map change does. A seed made before the rows had `light` plays as it did.
 
 **Pictures.** The FD commands run code of the game's own: an airship's flight, a hole that opens, a town that burns. The remaster has
 scripts for nearly all of them, on maps of their own, with its story in them. `ff4_cinematics.Scenes` makes cuts of these (`PICTURES`

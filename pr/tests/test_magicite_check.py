@@ -1,4 +1,4 @@
-"""tools/magicite_check.py: a Magicite folder's packages, scripts, tables and texts, and two folders shipping one file.
+"""tools/magicite_check.py: a Magicite folder's packages, scripts, tables, texts and pictures, and two folders shipping one file.
 
     pr/.venv/Scripts/python -m unittest tests.test_magicite_check -v
 """
@@ -96,6 +96,49 @@ class MagiciteCheck(unittest.TestCase):
         write(self.folder("Mod"), "message/Assets/GameAssets/Serial/Data/Message/system_en.txt", "K_1\tone\nK_1\tagain\n")
         errs = self.run_check("Mod")
         self.assertTrue(errs and "keys twice" in errs[0], errs)
+
+    def test_a_row_wider_than_the_header(self):
+        # a quoted comma is one cell; row 3 has one cell too many
+        write(self.folder("Mod"), "master/Assets/GameAssets/Serial/Data/Master/item.csv", 'id,a,b\n1,"x,y",2\n2,x,y,2\n')
+        errs = self.run_check("Mod")
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("item.csv: row 3 has 4 cells, the header 3", errs[0])
+
+    def test_a_new_text_key_one_language_lacks(self):
+        text = "message_xbox/Assets/GameAssets/Serial/Data/MessageXbox/system_{}.txt"
+        for lang in ("en", "de"):
+            write(self.game, text.format(lang), "K_1\tone\nK_2\ttwo\n")
+        # a changed line of the game's needs no other language: the game has those
+        write(self.folder("Mod"), text.format("en"), "K_1\tchanged\n")
+        write(self.folder("Mod"), text.format("de"), "K_2\tchanged\n")
+        self.assertEqual(self.run_check("Mod"), [])
+        write(self.folder("Mod"), text.format("en"), "K_1\tchanged\nK_NEW\tnew\n")
+        errs = self.run_check("Mod")
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("system_de.txt: lacks 1 keys this folder adds in en: ['K_NEW']", errs[0])
+        # without the game's files a new key can't be told from a changed one: nothing is said
+        self.assertEqual(M.check([self.folder("Mod")], vanilla=None).errors, [])
+
+    def test_sprite_data_beside_a_rooms_picture(self):
+        far = "map_far/Assets/GameAssets/Serial/Res/Map/Map_Far/BG_Far_1"
+        for stem in (f"{PKG}/Map_20071_l", far):
+            write(self.folder("Mod"), stem + ".png", "")
+            write(self.folder("Mod"), stem + ".spritedata", "")
+        errs = self.run_check("Mod")   # (the far background is a Sprite and keeps its file)
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("Map_20071_l.spritedata: beside a room's tile picture", errs[0])
+
+    def test_a_sheet_naming_a_sprite_that_isnt_there(self):
+        walker = "Assets/GameAssets/Serial/Res/Chara/Map/MO_1/walk_0"
+        write(self.folder("Mod"), f"mo_1/{walker}1.png", "")
+        write(self.folder("Mod"), f"mo_1/{walker}1.spritedata", "")
+        write(self.folder("Mod"), "mo_1/Assets/GameAssets/Serial/Res/Chara/Map/MO_1/MO_1.atlas", f"walk_01;{walker}1\n")
+        self.assertEqual(self.run_check("Mod"), [])
+        write(self.folder("Mod"), "mo_1/Assets/GameAssets/Serial/Res/Chara/Map/MO_1/MO_1.atlas",
+              f"walk_01;{walker}1\nwalk_02;{walker}2\n")
+        errs = self.run_check("Mod")
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("MO_1.atlas: 1 of its sprites have no .spritedata in this folder: ['walk_02']", errs[0])
 
     def test_two_folders_one_package(self):
         # A mod's map_20071 package hid a mod's (2026-11-20): the game reads one copy

@@ -5,8 +5,15 @@ pre-flight runs it, so a broken folder bounces back before a launch; the modding
 
 Each folder (a Magicite mod folder: <group>/Assets/GameAssets/Serial/..., keys/, files of the mod's own):
   * every .json parses;
-  * a master table (.csv) has a header and unique ids (its first column); a text file (key<TAB>text lines) has
-    each key once;
+  * a master table (.csv) has a header and unique ids (its first column), and every row has as many cells as the
+    header (the game reads cells by position); a text file (key<TAB>text lines) has each key once;
+  * a text key of the folder's own (one the game's file doesn't have) is in every language the folder ships that
+    file in: a language without it shows no text. Checked only with the game's files (DIR);
+  * a room's tile picture (Res/Map/Map_<id>/.../*.png) has no .spritedata beside it: Magicite then loads the
+    picture as a Sprite where the map needs a texture, and the map draws black or never finishes loading (Magicite's
+    own export writes those files: delete them). The far and near backgrounds (Map_Far, Map_Near) keep theirs;
+  * every sprite a sheet (.atlas, "name;path" lines) names has its .spritedata in this folder: Magicite reads it
+    from there and nowhere else;
   * a map package (Res/Map/Map_<id>/package.json): its maps' names are unique, and so are the names in each of a
     map's lists (script, entity, route_instruction); every asset a map names (tilemap, collision, entity_default,
     each script and entity) is a file of this folder or of the game (DIR, default pr/vanilla, the same path);
@@ -31,6 +38,9 @@ sys.path.insert(0, HERE)
 SCRIPTISH = re.compile(r"^(sc|ev)_.+\.json$")
 LIST_KEYS = ("script", "entity", "route_instruction")
 ASSET_KEYS = ("tilemap", "collision", "entity_default")
+TEXT_DIRS = ("/Message/", "/MessageXbox/")   # the Steam copy's text, the Microsoft Store copy's
+ROOM_FILE = re.compile(r"/Res/Map/Map_\d+/")   # a numbered room's files (Map_Far and Map_Near aren't)
+TEXT_FILE = re.compile(r"^(.+)_([A-Za-z]+)\.txt$")   # system_en.txt: the file, the language
 
 
 def default_vanilla():
@@ -82,7 +92,9 @@ class Checker:
         files = walk(folder)
         self.files += len(files)
         have = set(files)
+        lower = {f.lower() for f in files}
         packages = {}
+        texts = {}   # {(directory, file): {language: (rel, keys)}}: one text file in each language the folder ships
         for rel in files:
             low = rel.lower()
             if low.endswith(".json"):
@@ -91,8 +103,18 @@ class Checker:
                     packages[rel] = data
             elif low.endswith(".csv") and is_asset(rel):
                 self.check_csv(folder, rel)
-            elif low.endswith(".txt") and "/Message/" in rel:
-                self.check_text(folder, rel)
+            elif low.endswith(".txt") and any(d in rel for d in TEXT_DIRS):
+                keys = self.check_text(folder, rel)
+                m = TEXT_FILE.match(rel.rsplit("/", 1)[-1])
+                if keys is not None and m:
+                    texts.setdefault((rel.rsplit("/", 1)[0], m.group(1)), {})[m.group(2)] = (rel, set(keys))
+            elif low.endswith(".spritedata") and ROOM_FILE.search(rel) and low[:-len(".spritedata")] + ".png" in lower:
+                self.err(folder, rel, "beside a room's tile picture: Magicite loads the picture as a Sprite, and the map "
+                                      "draws black or never loads (delete this file, keep the .png)")
+            elif low.endswith(".atlas") and is_asset(rel):
+                self.check_sheet(folder, rel, lower)
+        for _, langs in sorted(texts.items()):
+            self.check_languages(folder, langs)
         for rel, data in packages.items():
             self.check_package(folder, rel, data, have)
         # scripts and entities beside a package must be listed by it (this folder's package, else the game's)
@@ -185,17 +207,67 @@ class Checker:
             seen.add(r[0])
         if dup:
             self.err(folder, rel, f"ids twice: {sorted(set(dup))[:8]}")
+        wide = [(n, len(r)) for n, r in enumerate(rows[1:], 2) if r and len(r) != len(rows[0])]
+        if wide:
+            self.err(folder, rel, f"row {wide[0][0]} has {wide[0][1]} cells, the header {len(rows[0])}"
+                                  + (f" ({len(wide) - 1} more rows like it)" if len(wide) > 1 else ""))
 
-    def check_text(self, folder, rel):
+    def check_sheet(self, folder, rel, lower):
+        """a sprite sheet: "name;path" lines, the path from the group's folder and without an extension"""
         try:
             with open(os.path.join(folder, rel), encoding="utf-8-sig") as f:
                 lines = f.read().splitlines()
         except (OSError, UnicodeDecodeError) as e:
             self.err(folder, rel, f"doesn't read ({e})")
             return
+        group = rel.split("/", 1)[0]
+        missing = []
+        for line in lines:
+            cells = line.split(";")
+            if len(cells) < 2 or not cells[0].strip():
+                continue   # (Magicite skips a line without a name)
+            path = f"{group}/{cells[1].strip()}.spritedata".replace("\\", "/")
+            if path.lower() not in lower:
+                missing.append(cells[0].strip())
+        if missing:
+            self.err(folder, rel, f"{len(missing)} of its sprites have no .spritedata in this folder: {missing[:5]}")
+
+    def check_languages(self, folder, langs):
+        """a key of the folder's own that one of its languages has and another hasn't; langs {language: (rel, keys)}"""
+        if len(langs) < 2:
+            return
+        every = set().union(*(keys for _, keys in langs.values()))
+        for lang, (rel, keys) in sorted(langs.items()):
+            game = self.game_keys(rel) if every - keys else None
+            if game is None:
+                continue   # (without the game's file a new key can't be told from one the game has in every language)
+            lacking = every - keys - game
+            if lacking:
+                others = sorted(o for o, (_, k) in langs.items() if o != lang and lacking & k)
+                self.err(folder, rel, f"lacks {len(lacking)} keys this folder adds in {', '.join(others)}: "
+                                      f"{sorted(lacking)[:5]}")
+
+    def game_keys(self, rel):
+        """the keys of the game's own copy of a text file, or None when its files aren't here or have no such file"""
+        if not self.game_has(rel):
+            return None
+        try:
+            with open(os.path.join(self.vanilla, *rel.split("/")), encoding="utf-8-sig") as f:
+                return {l.split("\t", 1)[0] for l in f.read().splitlines() if "\t" in l}
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    def check_text(self, folder, rel):
+        """-> the file's keys, or None when it isn't key<TAB>text lines"""
+        try:
+            with open(os.path.join(folder, rel), encoding="utf-8-sig") as f:
+                lines = f.read().splitlines()
+        except (OSError, UnicodeDecodeError) as e:
+            self.err(folder, rel, f"doesn't read ({e})")
+            return None
         keys = [l.split("\t", 1)[0] for l in lines if "\t" in l]
         if len(keys) < len([l for l in lines if l.strip()]) // 2:
-            return   # (not key<TAB>text lines)
+            return None   # (not key<TAB>text lines)
         seen, dup = set(), []
         for k in keys:
             if k in seen:
@@ -203,6 +275,7 @@ class Checker:
             seen.add(k)
         if dup:
             self.err(folder, rel, f"keys twice: {sorted(set(dup))[:8]}")
+        return keys
 
     def check_across(self, folders):
         owner = {}
