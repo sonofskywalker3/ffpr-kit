@@ -25,7 +25,8 @@ number ("->#12" when it has no label of its own), so no line changes when comman
 
 "==" lines mark where each routine of the Segments list starts. "#" lines at the top hold the rest of the script, each
 as the game's own JSON: "# script" its Name, "# keys:" the order of its parts when that isn't the usual one, "# <part>:"
-every part that isn't empty. "##" starts a remark of your own, anywhere.
+every part that isn't empty. "##" starts a remark of your own, anywhere. compile takes the text of one script: what show
+writes for several at once is for reading and comparing.
 
 Writing one yourself, you may leave out: the "#" lines (those parts are then empty, and the script takes its name from
 the file), the count after "== Main" (the routine then runs to the next "==" line or the end), zeros and empty texts at
@@ -48,6 +49,7 @@ a command that fits no line at all is written whole after "!".
 """
 import argparse
 import collections
+import copy
 import json
 import math
 import os
@@ -499,7 +501,10 @@ def compile_text(text, name=""):
             continue
         try:
             if row.startswith(HEADER_MARK):
+                named = "Name" in parts
                 _header_line(row, parts, meta)
+                if commands or segments or (named and row.split()[1] == NAME_LINE):
+                    raise ValueError("a second script starts here (the # lines go at the top): compile one script at a time")
             elif row.startswith(SEGMENT_MARK):
                 label, count = SEGMENT.fullmatch(row).groups()
                 for segment in open_ended:
@@ -520,7 +525,7 @@ def compile_text(text, name=""):
     for segment in open_ended:
         segment["Count"] = len(commands) - segment["EntryPoint"]
     keys = meta.get(KEYS_LINE, list(STANDARD_KEYS))
-    held = {**DEFAULTS, "Name": name, SEGMENTS: segments, **parts, MNEMONICS: commands}
+    held = {**copy.deepcopy(DEFAULTS), "Name": name, SEGMENTS: segments, **parts, MNEMONICS: commands}
     missing = [k for k in keys if k not in held]
     if missing:
         raise Unreadable(f"'# keys:' names {missing[0]} and no '# {missing[0]}:' line gives it")

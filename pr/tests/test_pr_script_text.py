@@ -127,6 +127,29 @@ class ScriptText(unittest.TestCase):
         self.assertEqual(caught.exception.line, 2)
         self.assertIn("Nowhere", str(caught.exception))
 
+    def test_scripts_share_nothing(self):
+        # one script's changed part must not be the next one's, nor go unsaid because the default changed with it
+        text = "== Main\nMain: Nop\n    Exit\n"
+        first = T.compile_text(text, "first")
+        first["SystemFlag"]["KeepPlayerPuppet"] = 1
+        first["Animations"].append("walk")
+        self.assertIn('# SystemFlag: {"SkipInitialize":0,"KeepPlayerPuppet":1,', T.show(first))
+        self.assertTrue(T.comes_back(first))
+        second = T.compile_text(text, "second")
+        self.assertEqual(second["SystemFlag"]["KeepPlayerPuppet"], 0)
+        self.assertEqual(second["Animations"], [])
+
+    def test_several_scripts_in_one_text_are_refused(self):
+        # (what show writes for a folder: compiled, the scripts would run together as one)
+        nameless = {k: v for k, v in EVENT.items() if k != "Name"}
+        empty = {**EVENT, "Mnemonics": [], "Segments": []}
+        for one, two in ((EVENT, AI), (AI, EVENT), (EVENT, nameless), (empty, EVENT)):
+            first = "### one.json\n" + T.show(one) + "\n"
+            with self.subTest(one=one.get("Name"), two=two.get("Name")), self.assertRaises(T.Unreadable) as caught:
+                T.compile_text(first + "### two.json\n" + T.show(two))
+            self.assertIn("one script at a time", str(caught.exception))
+            self.assertEqual(caught.exception.line, first.count("\n") + 2)   # the second script's first line
+
     def test_the_command_line(self):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stdout(io.StringIO()) as out:
             source, text, made = (os.path.join(tmp, n) for n in ("sc_new.json", "sc_new.txt", os.path.join("made", "sc_new.json")))
